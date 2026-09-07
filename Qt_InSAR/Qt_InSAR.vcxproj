@@ -134,6 +134,9 @@
     <!-- Data access stubs -->
     <ClCompile Include="dataaccess\impl\BurstCacheSoA.cpp" />
     <ClCompile Include="dataaccess\impl\SentinelDataReader.cpp" />
+    <ClCompile Include="dataaccess\BurstLocator.cpp" />
+    <ClCompile Include="dataaccess\impl\BurstView.cpp" />
+    <ClCompile Include="dataaccess\impl\BurstExtractor.cpp" />
     <ClCompile Include="preprocess\TiffTiler.cpp" />
     <ClCompile Include="dataaccess\impl\GdalSlcReader.cpp" />
     <ClCompile Include="dataaccess\impl\GdalSlcWriter.cpp" />
@@ -183,6 +186,7 @@
     <!-- UI Dialogs -->
     <ClCompile Include="ui\Registration\RegistrationDialog.cpp" />
     <ClCompile Include="ui\Interferogram\InterferogramDialog.cpp" />
+    <ClCompile Include="ui\BurstExtract\BurstExtractDialog.cpp" />
     <ClCompile Include="ui\Filter\FilterUnwrappingDialog.cpp" />
     <ClCompile Include="ui\Geocoding\GeocodingDialog.cpp" />
     <ClCompile Include="ui\Deformation\DeformationDialog.cpp" />
@@ -222,6 +226,7 @@
     <QtMoc Include="ui\ProcessingMonitorPanel.h" />
     <QtMoc Include="ui\Registration\RegistrationDialog.h" />
     <QtMoc Include="ui\Interferogram\InterferogramDialog.h" />
+    <QtMoc Include="ui\BurstExtract\BurstExtractDialog.h" />
     <QtMoc Include="ui\Filter\FilterUnwrappingDialog.h" />
     <QtMoc Include="ui\Geocoding\GeocodingDialog.h" />
     <QtMoc Include="ui\Deformation\DeformationDialog.h" />
@@ -278,6 +283,10 @@
     <ClInclude Include="services\registration\steps\SincResampler.h" />
     <ClInclude Include="dataaccess\ISarProduct.h" />
     <ClInclude Include="dataaccess\SarProductFactory.h" />
+    <ClInclude Include="dataaccess\BurstInfo.h" />
+    <ClInclude Include="dataaccess\BurstLocator.h" />
+    <ClInclude Include="dataaccess\impl\BurstView.h" />
+    <ClInclude Include="dataaccess\impl\BurstExtractor.h" />
     <ClInclude Include="dataaccess\annotation\SlcAnnotation.h" />
     <ClInclude Include="dataaccess\annotation\SlcAnnotationReader.h" />
     <ClInclude Include="dataaccess\impl\Sentinel1Product.h" />

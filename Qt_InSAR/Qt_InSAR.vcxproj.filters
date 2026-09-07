@@ -24,6 +24,7 @@
     <Filter Include="UI"><UniqueIdentifier>{C9D0E1F2-A3B4-5678-CDEF-789012345678}</UniqueIdentifier></Filter>
     <Filter Include="UI\Registration"><UniqueIdentifier>{D0E1F2A3-B4C5-6789-DEFA-890123456789}</UniqueIdentifier></Filter>
     <Filter Include="UI\Interferogram"><UniqueIdentifier>{E1F2A3B4-C5D6-7890-EFAB-901234567890}</UniqueIdentifier></Filter>
+    <Filter Include="UI\BurstExtract"><UniqueIdentifier>{A1B2C3D4-E5F6-7890-ABCD-EF012345678B}</UniqueIdentifier></Filter>
     <Filter Include="UI\Filter"><UniqueIdentifier>{F2A3B4C5-D6E7-8901-FABC-012345678901}</UniqueIdentifier></Filter>
     <Filter Include="UI\Geocoding"><UniqueIdentifier>{A3B4C5D6-E7F8-9012-ABCD-123456789012}</UniqueIdentifier></Filter>
     <Filter Include="UI\Deformation"><UniqueIdentifier>{B4C5D6E7-F8A9-0123-BCDE-234567890123}</UniqueIdentifier></Filter>
@@ -80,11 +81,16 @@
   <ItemGroup>
     <ClInclude Include="dataaccess\ISarProduct.h"><Filter>DataAccess</Filter></ClInclude>
     <ClInclude Include="dataaccess\SarProductFactory.h"><Filter>DataAccess</Filter></ClInclude>
+    <ClInclude Include="dataaccess\BurstInfo.h"><Filter>DataAccess</Filter></ClInclude>
+    <ClInclude Include="dataaccess\BurstLocator.h"><Filter>DataAccess</Filter></ClInclude>
+    <ClCompile Include="dataaccess\BurstLocator.cpp"><Filter>DataAccess</Filter></ClCompile>
   </ItemGroup>
   <!-- DataAccess\Impl -->
   <ItemGroup>
     <ClCompile Include="dataaccess\impl\BurstCacheSoA.cpp"><Filter>DataAccess\Impl</Filter></ClCompile>
     <ClCompile Include="dataaccess\impl\SentinelDataReader.cpp"><Filter>DataAccess\Impl</Filter></ClCompile>
+    <ClCompile Include="dataaccess\impl\BurstView.cpp"><Filter>DataAccess\Impl</Filter></ClCompile>
+    <ClCompile Include="dataaccess\impl\BurstExtractor.cpp"><Filter>DataAccess\Impl</Filter></ClCompile>
     <ClCompile Include="preprocess\TiffTiler.cpp"><Filter>Preprocess</Filter></ClCompile>
     <ClInclude Include="preprocess\TiffTiler.h"><Filter>Preprocess</Filter></ClInclude>
     <ClCompile Include="dataaccess\impl\GdalSlcReader.cpp"><Filter>DataAccess\Impl</Filter></ClCompile>
@@ -103,6 +109,8 @@
     <ClCompile Include="dataaccess\impl\QsarIO.cpp"><Filter>DataAccess\Impl</Filter></ClCompile>
     <ClInclude Include="dataaccess\impl\BurstCacheSoA.h"><Filter>DataAccess\Impl</Filter></ClInclude>
     <ClInclude Include="dataaccess\impl\SentinelDataReader.h"><Filter>DataAccess\Impl</Filter></ClInclude>
+    <ClInclude Include="dataaccess\impl\BurstView.h"><Filter>DataAccess\Impl</Filter></ClInclude>
+    <ClInclude Include="dataaccess\impl\BurstExtractor.h"><Filter>DataAccess\Impl</Filter></ClInclude>
     <ClInclude Include="dataaccess\annotation\SlcAnnotation.h"><Filter>DataAccess\Annotation</Filter></ClInclude>
     <ClInclude Include="dataaccess\annotation\SlcAnnotationReader.h"><Filter>DataAccess\Annotation</Filter></ClInclude>
     <ClInclude Include="dataaccess\impl\Sentinel1Product.h"><Filter>DataAccess\Impl</Filter></ClInclude>
@@ -249,6 +257,8 @@
   <ItemGroup>
     <ClCompile Include="ui\Interferogram\InterferogramDialog.cpp"><Filter>UI\Interferogram</Filter></ClCompile>
     <QtMoc Include="ui\Interferogram\InterferogramDialog.h"><Filter>UI\Interferogram</Filter></QtMoc>
+    <ClCompile Include="ui\BurstExtract\BurstExtractDialog.cpp"><Filter>UI\BurstExtract</Filter></ClCompile>
+    <QtMoc Include="ui\BurstExtract\BurstExtractDialog.h"><Filter>UI\BurstExtract</Filter></QtMoc>
   </ItemGroup>
   <!-- UI\Filter -->
   <ItemGroup>

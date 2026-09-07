@@ -74,6 +74,8 @@ private:
     void createCategoryWorkflow(SARibbonCategory* page);
     // 批处理页
     void createCategoryBatch(SARibbonCategory* page);
+    // 工具页
+    void createCategoryTools(SARibbonCategory* page);
 
     void createQuickAccessBar();
     void createRightButtonGroup();

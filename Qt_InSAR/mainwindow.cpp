@@ -13,6 +13,7 @@
 #include "ui/SarMetadataPanel.h"
 #include "ui/Registration/RegistrationDialog.h"
 #include "ui/Interferogram/InterferogramDialog.h"
+#include "ui/BurstExtract/BurstExtractDialog.h"
 #include "ui/Filter/FilterUnwrappingDialog.h"
 #include "ui/Geocoding/GeocodingDialog.h"
 #include "ui/Deformation/DeformationDialog.h"
@@ -109,6 +110,10 @@ void MainWindow::initUI()
     SARibbonCategory* catBatch = ribbonBar->addCategoryPage(QStringLiteral("批处理"));
     catBatch->setObjectName("catBatch");
     createCategoryBatch(catBatch);
+
+    SARibbonCategory* catTools = ribbonBar->addCategoryPage(QStringLiteral("工具"));
+    catTools->setObjectName("catTools");
+    createCategoryTools(catTools);
 
     createQuickAccessBar();
     createRightButtonGroup();
@@ -864,6 +869,20 @@ void MainWindow::createCategoryBatch(SARibbonCategory* page)
     pnlReport->addLargeAction(actReport);
     QAction* actDetail = createAction(QStringLiteral("详细面板"), ":/icon/icon/layout.svg", "actDetail");
     pnlReport->addLargeAction(actDetail);
+}
+
+// ========================================================================
+// 工具
+// ========================================================================
+void MainWindow::createCategoryTools(SARibbonCategory* page)
+{
+    SARibbonPanel* pnlData = page->addPanel(QStringLiteral("数据工具"));
+    QAction* actBurstExtract = createAction(QStringLiteral("Burst\n提取"), ":/icon/icon/layout.svg", "actBurstExtract");
+    pnlData->addLargeAction(actBurstExtract);
+    connect(actBurstExtract, &QAction::triggered, this, [this]() {
+        BurstExtractDialog dlg(this);
+        dlg.exec();
+    });
 }
 
 // ========================================================================
