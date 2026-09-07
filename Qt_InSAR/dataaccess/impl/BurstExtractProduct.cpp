@@ -138,6 +138,19 @@ bool BurstExtractProduct::open(const QString& path)
     mBand.rangeSpacing = mSensorInfo.rangeSpacing;
     mBand.azimuthSpacing = mSensorInfo.azimuthSpacing;
 
+    // ── DC 多项式 (sidecar burst 段) → 最小 annotation ──
+    const QJsonArray dcArr = burst.value(QStringLiteral("dataDcPoly")).toArray();
+    QVector<double> dcPoly;
+    for (const auto& v : dcArr) dcPoly.append(v.toDouble());
+    const double dcT0 = burst.value(QStringLiteral("dcT0")).toDouble();
+    if (!dcPoly.isEmpty()) {
+        DopplerEstimate de;
+        de.azimuthTime = tAz;
+        de.t0 = dcT0;
+        de.dataDcPoly = dcPoly;
+        mAnnotation.dopplerEstimates.append(de);
+    }
+
     // ── 轨道矢量 (sidecar orbit 段) ──
     const QJsonObject orbit = root.value(QStringLiteral("orbit")).toObject();
     const QJsonArray vecs = orbit.value(QStringLiteral("vectors")).toArray();
@@ -171,6 +184,15 @@ void BurstExtractProduct::close()
     mBand = SarBandDescriptor();
     mSensorInfo = SarSensorInfo();
     mOrbitVectors.clear();
+    mAnnotation = SlcAnnotation();
+}
+
+QMap<QString, SlcAnnotation> BurstExtractProduct::allAnnotations() const
+{
+    QMap<QString, SlcAnnotation> m;
+    if (mBand.subSwath.isEmpty() || mBand.polarization.isEmpty()) return m;
+    m.insert(mBand.subSwath + "/" + mBand.polarization, mAnnotation);
+    return m;
 }
 
 QString BurstExtractProduct::sensorType() const

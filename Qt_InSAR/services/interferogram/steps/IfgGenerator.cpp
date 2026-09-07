@@ -61,7 +61,7 @@ bool IfgGenerator::execute(IfgPipelineContext& ctx)
     qDebug() << "[Ifg-CK1] master" << realW << "x" << realH
              << "slave" << sReader.width() << "x" << sReader.height();
 
-    bool isTopsar = ctx.burstInfo && ctx.burstInfo->burstCount > 1;
+    bool isTopsar = ctx.burstInfo && ctx.burstInfo->burstCount >= 1;
 
     GDALDriverH driver = GDALGetDriverByName("GTiff");
     double gt[6] = {0.0, 1.0, 0.0, 0.0, 0.0, 1.0};

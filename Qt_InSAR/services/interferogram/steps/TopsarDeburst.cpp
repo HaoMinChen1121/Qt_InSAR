@@ -109,7 +109,7 @@ bool fitQuad(const QVector<double>& x, const QVector<double>& y,
 bool TopsarDeburst::execute(IfgPipelineContext& ctx)
 {
     const QsarBand* slave = ctx.burstInfo;
-    if (!slave || slave->burstCount < 2) return true;   // 直通 (服务已条件添加)
+    if (!slave || slave->burstCount < 1) return true;   // 直通 (服务已条件添加)
 
     const int N = slave->burstCount;
     const int L = std::max(1, slave->linesPerBurst);

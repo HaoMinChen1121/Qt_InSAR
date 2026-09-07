@@ -38,6 +38,11 @@ public:
     QString previewImagePath() const override { return QString(); }
     QString originalPath() const override { return mPath; }
 
+    // 从 sidecar 构造的最小 annotation (dopplerEstimates 供干涉图
+    // 解析差分多普勒旋转提取 — InterferogramServiceImpl 零修改)
+    SlcAnnotation annotation() const override { return mAnnotation; }
+    QMap<QString, SlcAnnotation> allAnnotations() const override;
+
     QVector<std::complex<float>> readComplexSamples(
         int bandIndex, int x0, int y0, int w, int h) override;
 
@@ -47,6 +52,7 @@ private:
     SarBandDescriptor mBand;
     SarSensorInfo mSensorInfo;
     QList<OrbitStateVector> mOrbitVectors;
+    SlcAnnotation mAnnotation;
     GdalSlcReader mReader;
 };
 

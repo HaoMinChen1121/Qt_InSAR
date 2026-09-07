@@ -113,7 +113,8 @@ void InterferogramServiceImpl::execute()
 
     QsarProduct slaveQsar = QsarIO::read(mParams.slaveQsarPath);
     if (slaveQsar.bands.isEmpty()) {
-        emit errorOccurred(QStringLiteral("辅影像QSAR无波段数据"));
+        emit errorOccurred(QStringLiteral("辅影像QSAR无波段数据\n路径: %1\n原因: %2")
+            .arg(mParams.slaveQsarPath, QsarIO::lastError()));
         emit finished(false, QString()); mRunning = false; return;
     }
 
@@ -398,7 +399,7 @@ void InterferogramServiceImpl::execute()
         // ── 构建步骤链 (Stage 2: 逐对只做干涉+deburst; flat/topo 移到合并产品) ──
         QVector<IIfgStep*> steps;
         steps << new IfgGenerator;
-        if (pairs[i].slave.burstCount > 1)
+        if (pairs[i].slave.burstCount >= 1)
             steps << new TopsarDeburst;
 
         bool pairOk = true;
@@ -490,7 +491,7 @@ void InterferogramServiceImpl::execute()
         for (auto it = byPol.begin(); it != byPol.end(); ++it) {
             QString pol = it.key();
             auto& iwList = it.value();
-            if (iwList.size() < 2) continue;  // 至少 2 个 IW 才需要 merge
+            if (iwList.size() < 1) continue;  // 至少 1 个 IW (单 burst 实验也走全链)
             // 按 IW1→IW2→IW3 排序
             std::sort(iwList.begin(), iwList.end(),
                 [](const auto& a, const auto& b) { return a.second.swath < b.second.swath; });
@@ -588,11 +589,29 @@ void InterferogramServiceImpl::execute()
             QString mergeBase = outputDir + "/merge/S1_" + pol;
             emit progressChanged(95, QStringLiteral("IW Merge %1...").arg(pol));
             QVector<IWMerger::SeamAlignStat> seamStats;
-            IWMerger::mergePhase(phaseFiles, cohFiles, metas, mergeBase + "_phase.tif",
-                                 mParams.phaseAlign, &seamStats);
-            IWMerger::mergeCoherence(cohFiles, metas, mergeBase + "_coh.tif");
-            IWMerger::mergeComplex(ifgFiles, cohFiles, phaseFiles, metas,
-                                   mergeBase + "_ifg.tif", mParams.phaseAlign);
+            if (iwList.size() == 1) {
+                // 单 IW (单 burst 实验): deburst 输出直接作为 merge 产品 —
+                // 无拼接/对齐/裁剪, 下游 flat/topo/coh/可视化全链零改动复用
+                const QString srcBase = deburstDir + "/" + iwList[0].first;
+                auto copyAs = [](const QString& src, const QString& dst) {
+                    if (QFile::exists(dst)) QFile::remove(dst);
+                    return QFile::copy(src, dst);
+                };
+                if (!copyAs(srcBase + "_ifg.tif", mergeBase + "_ifg.tif")
+                    || !copyAs(srcBase + "_phase.tif", mergeBase + "_phase.tif")
+                    || !copyAs(srcBase + "_coh.tif", mergeBase + "_coh.tif")) {
+                    qWarning() << "[Ifg] single-IW merge copy failed for" << pol;
+                    continue;
+                }
+                qDebug() << "[IWMerge] single IW passthrough:" << srcBase
+                         << "->" << mergeBase;
+            } else {
+                IWMerger::mergePhase(phaseFiles, cohFiles, metas, mergeBase + "_phase.tif",
+                                     mParams.phaseAlign, &seamStats);
+                IWMerger::mergeCoherence(cohFiles, metas, mergeBase + "_coh.tif");
+                IWMerger::mergeComplex(ifgFiles, cohFiles, phaseFiles, metas,
+                                       mergeBase + "_ifg.tif", mParams.phaseAlign);
+            }
 
             // 合并方位裁剪量 (merge 行 r ↔ IW1 deburst 行 r + cropTop)
             int cropTop = 0;
@@ -730,6 +749,7 @@ void InterferogramServiceImpl::execute()
             // 回退: 注册产品落盘的 master 轨道 (主影像为 .qsar 时 masterProduct 为空)
             if (fctx.masterOrbit.isEmpty())
                 fctx.masterOrbit = slaveMeta.orbitMaster.stateVectors.toList();
+            // IW1 优先 (整景); 单 burst 实验 (仅 IW2) 回退到该极化任意波段
             for (int i = 0; i < pairs.size(); ++i) {
                 if (pairs[i].master.subSwath == QStringLiteral("IW1")
                     && pairs[i].master.polarization == pol) {
@@ -737,6 +757,16 @@ void InterferogramServiceImpl::execute()
                     fctx.masterPrf = pairs[i].master.azimuthFrequency > 0
                         ? pairs[i].master.azimuthFrequency : mParams.prf;
                     break;
+                }
+            }
+            if (!fctx.masterBandInfo) {
+                for (int i = 0; i < pairs.size(); ++i) {
+                    if (pairs[i].master.polarization == pol) {
+                        fctx.masterBandInfo = &pairs[i].master;
+                        fctx.masterPrf = pairs[i].master.azimuthFrequency > 0
+                            ? pairs[i].master.azimuthFrequency : mParams.prf;
+                        break;
+                    }
                 }
             }
 

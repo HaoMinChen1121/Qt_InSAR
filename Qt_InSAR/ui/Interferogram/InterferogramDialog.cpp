@@ -36,7 +36,7 @@ InterferogramDialog::InterferogramDialog(QWidget* parent) : QDialog(parent)
     QPushButton* masterBrowse = new QPushButton(tr("浏览..."));
     QHBoxLayout* masterLayout = new QHBoxLayout;
     masterLayout->addWidget(mMasterQsar, 1); masterLayout->addWidget(masterBrowse);
-    f0->addRow(tr("主影像(zip/SAFE):"), masterLayout);
+    f0->addRow(tr("主影像(zip/SAFE/Burst):"), masterLayout);
     auto updateIncAngle = [this]() {
         QString path = mMasterQsar->text().trimmed();
         if (path.isEmpty()) {
@@ -73,7 +73,7 @@ InterferogramDialog::InterferogramDialog(QWidget* parent) : QDialog(parent)
 
     connect(masterBrowse, &QPushButton::clicked, this, [this, updateIncAngle]() {
         QString f = QFileDialog::getOpenFileName(this, tr("选择主影像产品"),
-            QString(), tr("Sentinel-1 (*.zip *.SAFE);;所有 (*.*)"));
+            QString(), tr("Sentinel-1 (*.zip *.SAFE);;Burst 提取工件 (*.tif);;所有 (*.*)"));
         if (!f.isEmpty()) { mMasterQsar->setText(f); updateIncAngle(); }
     });
     connect(mMasterQsar, &QLineEdit::editingFinished, this, updateIncAngle);

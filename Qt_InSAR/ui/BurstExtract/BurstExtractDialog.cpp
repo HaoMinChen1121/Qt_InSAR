@@ -25,6 +25,7 @@
 #include <QCloseEvent>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QDebug>
+#include <limits>
 
 BurstExtractDialog::BurstExtractDialog(QWidget* parent)
     : QDialog(parent)
@@ -232,6 +233,27 @@ QVector<BurstExtractDialog::LoadedBand> BurstExtractDialog::loadFromSafe(
         lb.orbitDirection = mProduct->sensorInfo().orbitDirection;
         lb.source = QStringLiteral("SAFE");
         lb.steeringRate = b.azimuthSteeringRate;
+        // DC 多项式: annotation dopplerEstimates 按 burst 方位时间匹配
+        // (5000ms 窗, 与 InterferogramServiceImpl 的 masterDcPoly 提取同约定)
+        const SlcAnnotation ann =
+            mProduct->allAnnotations().value(b.subSwath + "/" + b.polarization);
+        if (!ann.dopplerEstimates.isEmpty()) {
+            for (int i = 0; i < lb.bursts.size(); ++i) {
+                const QDateTime& bt = lb.bursts[i].azimuthTime;
+                if (!bt.isValid()) continue;
+                const DopplerEstimate* best = nullptr;
+                qint64 bestDt = std::numeric_limits<qint64>::max();
+                for (const auto& de : ann.dopplerEstimates) {
+                    if (!de.azimuthTime.isValid()) continue;
+                    const qint64 dt = qAbs(de.azimuthTime.msecsTo(bt));
+                    if (dt < bestDt) { bestDt = dt; best = &de; }
+                }
+                if (best && bestDt < 5000 && !best->dataDcPoly.isEmpty()) {
+                    lb.bursts[i].dataDcPoly = best->dataDcPoly;
+                    lb.bursts[i].dcT0 = best->t0;
+                }
+            }
+        }
         out.append(lb);
     }
     if (out.isEmpty() && err)

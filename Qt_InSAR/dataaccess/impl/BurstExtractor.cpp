@@ -47,6 +47,10 @@ bool writeSidecarJson(const BurstView& view, const QString& jsonPath,
     burst.insert(QStringLiteral("azimuthFrequency"), bi.azimuthFrequency);
     burst.insert(QStringLiteral("absoluteId"), static_cast<double>(bi.absoluteId));
     burst.insert(QStringLiteral("azimuthSteeringRate"), opt.azimuthSteeringRate);
+    QJsonArray dcArr;
+    for (double v : bi.dataDcPoly) dcArr.append(v);
+    burst.insert(QStringLiteral("dataDcPoly"), dcArr);
+    burst.insert(QStringLiteral("dcT0"), bi.dcT0);
     root.insert(QStringLiteral("burst"), burst);
 
     QJsonObject fmt;

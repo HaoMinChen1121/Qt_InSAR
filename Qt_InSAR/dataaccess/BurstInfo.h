@@ -22,6 +22,10 @@ struct BurstInfo {
     double    azimuthFmRate = 0.0;   // 方位调频率 (Hz/s; registered 产品无, 为 0)
     double    azimuthFrequency = 0.0; // 有效方位向 PRF (Hz)
     qint64    absoluteId = 0;         // 全局唯一 burst ID (跨影像匹配; qsar 源无, 为 0)
+    // 多普勒质心多项式 (annotation dataDcPoly, SAFE 源按 burst 时间匹配填充):
+    // f_DC(τ) = Σ dataDcPoly[k]·(τ − dcT0)^k, τ 为双程斜距时间 (s)
+    QVector<double> dataDcPoly;
+    double    dcT0 = 0.0;
     int       firstValidSample = 0;   // 预留 (annotation 目前流式跳过)
     int       lastValidSample = 0;
 };
