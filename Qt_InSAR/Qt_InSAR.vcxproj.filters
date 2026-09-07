@@ -91,6 +91,7 @@
     <ClCompile Include="dataaccess\impl\SentinelDataReader.cpp"><Filter>DataAccess\Impl</Filter></ClCompile>
     <ClCompile Include="dataaccess\impl\BurstView.cpp"><Filter>DataAccess\Impl</Filter></ClCompile>
     <ClCompile Include="dataaccess\impl\BurstExtractor.cpp"><Filter>DataAccess\Impl</Filter></ClCompile>
+    <ClCompile Include="dataaccess\impl\BurstExtractProduct.cpp"><Filter>DataAccess\Impl</Filter></ClCompile>
     <ClCompile Include="preprocess\TiffTiler.cpp"><Filter>Preprocess</Filter></ClCompile>
     <ClInclude Include="preprocess\TiffTiler.h"><Filter>Preprocess</Filter></ClInclude>
     <ClCompile Include="dataaccess\impl\GdalSlcReader.cpp"><Filter>DataAccess\Impl</Filter></ClCompile>
@@ -111,6 +112,7 @@
     <ClInclude Include="dataaccess\impl\SentinelDataReader.h"><Filter>DataAccess\Impl</Filter></ClInclude>
     <ClInclude Include="dataaccess\impl\BurstView.h"><Filter>DataAccess\Impl</Filter></ClInclude>
     <ClInclude Include="dataaccess\impl\BurstExtractor.h"><Filter>DataAccess\Impl</Filter></ClInclude>
+    <ClInclude Include="dataaccess\impl\BurstExtractProduct.h"><Filter>DataAccess\Impl</Filter></ClInclude>
     <ClInclude Include="dataaccess\annotation\SlcAnnotation.h"><Filter>DataAccess\Annotation</Filter></ClInclude>
     <ClInclude Include="dataaccess\annotation\SlcAnnotationReader.h"><Filter>DataAccess\Annotation</Filter></ClInclude>
     <ClInclude Include="dataaccess\impl\Sentinel1Product.h"><Filter>DataAccess\Impl</Filter></ClInclude>

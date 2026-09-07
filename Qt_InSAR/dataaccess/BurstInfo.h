@@ -21,6 +21,7 @@ struct BurstInfo {
     double    azimuthAnxTime = 0.0;  // 相对升交点方位时间 (秒)
     double    azimuthFmRate = 0.0;   // 方位调频率 (Hz/s; registered 产品无, 为 0)
     double    azimuthFrequency = 0.0; // 有效方位向 PRF (Hz)
+    qint64    absoluteId = 0;         // 全局唯一 burst ID (跨影像匹配; qsar 源无, 为 0)
     int       firstValidSample = 0;   // 预留 (annotation 目前流式跳过)
     int       lastValidSample = 0;
 };

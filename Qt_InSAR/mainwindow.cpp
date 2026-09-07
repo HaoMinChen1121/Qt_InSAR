@@ -225,6 +225,7 @@ void MainWindow::createCategoryFile(SARibbonCategory* page)
             QStringLiteral("选择 Sentinel-1 产品"),
             QString(),
             QStringLiteral("Sentinel-1 产品 (*.zip *.SAFE);;"
+                           "Burst 提取工件 (*.tif);;"
                            "所有文件 (*.*)"));
         if (path.isEmpty()) return;
 

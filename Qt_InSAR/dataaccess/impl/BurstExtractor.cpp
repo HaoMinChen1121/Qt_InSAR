@@ -10,19 +10,22 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonArray>
 #include <QDateTime>
 
 #include <complex>
 
 namespace {
 
-bool writeSidecarJson(const BurstView& view, const QString& jsonPath)
+bool writeSidecarJson(const BurstView& view, const QString& jsonPath,
+                      const BurstExtractor::Options& opt)
 {
     const BurstInfo& bi = view.info();
     QJsonObject root;
     root.insert(QStringLiteral("productType"), QStringLiteral("BurstExtract"));
     root.insert(QStringLiteral("created"),
                 QDateTime::currentDateTime().toString(Qt::ISODateWithMs));
+    root.insert(QStringLiteral("source"), opt.source);
     root.insert(QStringLiteral("sourceRaster"), view.rasterPath());
     root.insert(QStringLiteral("sourceSampleFormat"), view.sourceDataType());
 
@@ -42,6 +45,8 @@ bool writeSidecarJson(const BurstView& view, const QString& jsonPath)
     burst.insert(QStringLiteral("azimuthAnxTime"), bi.azimuthAnxTime);
     burst.insert(QStringLiteral("azimuthFmRate"), bi.azimuthFmRate);
     burst.insert(QStringLiteral("azimuthFrequency"), bi.azimuthFrequency);
+    burst.insert(QStringLiteral("absoluteId"), static_cast<double>(bi.absoluteId));
+    burst.insert(QStringLiteral("azimuthSteeringRate"), opt.azimuthSteeringRate);
     root.insert(QStringLiteral("burst"), burst);
 
     QJsonObject fmt;
@@ -51,6 +56,52 @@ bool writeSidecarJson(const BurstView& view, const QString& jsonPath)
                    ? QStringLiteral("int16_IQ_to_float32_complex")
                    : QStringLiteral("float32_complex_passthrough"));
     root.insert(QStringLiteral("format"), fmt);
+
+    // ── 配准上下文: BurstExtractProduct 据此还原可配准的单 burst 产品 ──
+    if (opt.sensorInfo) {
+        const SarSensorInfo& si = *opt.sensorInfo;
+        QJsonObject sensor;
+        sensor.insert(QStringLiteral("sensorType"),
+            si.sensorType.isEmpty() ? QStringLiteral("Sentinel-1") : si.sensorType);
+        sensor.insert(QStringLiteral("missionId"), si.missionId);
+        sensor.insert(QStringLiteral("acquisitionMode"),
+            si.acquisitionMode.isEmpty() ? QStringLiteral("IW") : si.acquisitionMode);
+        sensor.insert(QStringLiteral("acquisitionStart"),
+            si.acquisitionStart.isValid()
+                ? si.acquisitionStart.toString(Qt::ISODateWithMs) : QString());
+        sensor.insert(QStringLiteral("wavelength"), si.wavelength);
+        sensor.insert(QStringLiteral("nearRange"), si.nearRange);
+        sensor.insert(QStringLiteral("farRange"), si.farRange);
+        sensor.insert(QStringLiteral("rangeSpacing"), si.rangeSpacing);
+        sensor.insert(QStringLiteral("azimuthSpacing"), si.azimuthSpacing);
+        sensor.insert(QStringLiteral("prf"), si.prf);
+        sensor.insert(QStringLiteral("incidenceAngleMid"), si.incidenceAngleMid);
+        sensor.insert(QStringLiteral("relativeOrbit"), si.relativeOrbit);
+        sensor.insert(QStringLiteral("orbitDirection"),
+            opt.orbitDirection.isEmpty() ? si.orbitDirection : opt.orbitDirection);
+        root.insert(QStringLiteral("sensor"), sensor);
+    }
+
+    if (opt.orbitVectors && !opt.orbitVectors->isEmpty()) {
+        QJsonObject orbit;
+        orbit.insert(QStringLiteral("direction"), opt.orbitDirection);
+        QJsonArray vecs;
+        for (const OrbitStateVector& o : *opt.orbitVectors) {
+            QJsonObject v;
+            v.insert(QStringLiteral("utcTime"),
+                o.utcTime.isValid() ? o.utcTime.toString(Qt::ISODateWithMs) : QString());
+            v.insert(QStringLiteral("relativeTime"), o.relativeTime);
+            v.insert(QStringLiteral("x"), o.x);
+            v.insert(QStringLiteral("y"), o.y);
+            v.insert(QStringLiteral("z"), o.z);
+            v.insert(QStringLiteral("vx"), o.vx);
+            v.insert(QStringLiteral("vy"), o.vy);
+            v.insert(QStringLiteral("vz"), o.vz);
+            vecs.append(v);
+        }
+        orbit.insert(QStringLiteral("vectors"), vecs);
+        root.insert(QStringLiteral("orbit"), orbit);
+    }
 
     root.insert(QStringLiteral("note"),
         QStringLiteral("Non-destructive extraction — original product untouched. "
@@ -133,7 +184,7 @@ bool BurstExtractor::extract(BurstView& view, const QString& outDir,
     GDALClose(hOut);
 
     if (opt.writeSidecar)
-        writeSidecarJson(view, outDir + "/" + baseName + ".json");
+        writeSidecarJson(view, outDir + "/" + baseName + ".json", opt);
 
     qDebug() << "[BurstExtractor] SUCCESS" << tifPath << w << "x" << h;
     return true;

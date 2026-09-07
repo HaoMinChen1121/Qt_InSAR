@@ -58,7 +58,25 @@ bool EsdCorrector::execute(PipelineContext& ctx) {
     Q_UNUSED(sW);
 
     const auto& burstStarts = ctx.data.burstStartLines;
-    if (N < 2 || L < 100) return true;
+    if (N < 2 || L < 100) {
+        // 单 burst (提取工件) 无重叠区, ESD 无测量对象 — 但必须填充
+        // burstResults, 否则 SincResampler 失败 (重采样器按 burstResults
+        // 取逐 burst 多项式)。填充约定与正常路径一致: aziPoly 逐 burst
+        // 用 ANX 常数 (第十九轮定案), rangePoly 用全局拟合多项式。
+        ctx.burstResults.resize(N);
+        for (int b = 0; b < N; ++b) {
+            ctx.burstResults[b].burstIndex = b;
+            ctx.burstResults[b].rangePoly = ctx.rangePoly;
+            ctx.burstResults[b].aziPoly = ctx.aziPoly;
+            if (ctx.initialOffsets.size() > b) {
+                ctx.burstResults[b].aziPoly.coeffs[0] = ctx.initialOffsets[b].aziOff;
+                ctx.burstResults[b].aziPoly.coeffs[1] = 0.0;
+                ctx.burstResults[b].aziPoly.coeffs[2] = 0.0;
+            }
+        }
+        qDebug() << "[Step8] ESD skipped (single burst) — burstResults filled from initial offsets";
+        return true;
+    }
 
     double deltaF = ctx.params->deltaFdoppler;
     double prf = ctx.data.masterAzimuthFrequency > 0

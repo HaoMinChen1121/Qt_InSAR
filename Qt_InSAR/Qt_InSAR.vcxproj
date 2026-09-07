@@ -137,6 +137,7 @@
     <ClCompile Include="dataaccess\BurstLocator.cpp" />
     <ClCompile Include="dataaccess\impl\BurstView.cpp" />
     <ClCompile Include="dataaccess\impl\BurstExtractor.cpp" />
+    <ClCompile Include="dataaccess\impl\BurstExtractProduct.cpp" />
     <ClCompile Include="preprocess\TiffTiler.cpp" />
     <ClCompile Include="dataaccess\impl\GdalSlcReader.cpp" />
     <ClCompile Include="dataaccess\impl\GdalSlcWriter.cpp" />
@@ -287,6 +288,7 @@
     <ClInclude Include="dataaccess\BurstLocator.h" />
     <ClInclude Include="dataaccess\impl\BurstView.h" />
     <ClInclude Include="dataaccess\impl\BurstExtractor.h" />
+    <ClInclude Include="dataaccess\impl\BurstExtractProduct.h" />
     <ClInclude Include="dataaccess\annotation\SlcAnnotation.h" />
     <ClInclude Include="dataaccess\annotation\SlcAnnotationReader.h" />
     <ClInclude Include="dataaccess\impl\Sentinel1Product.h" />

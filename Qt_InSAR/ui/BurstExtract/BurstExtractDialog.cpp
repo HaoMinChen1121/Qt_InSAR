@@ -221,7 +221,18 @@ QVector<BurstExtractDialog::LoadedBand> BurstExtractDialog::loadFromSafe(
             date = b.burstAzimuthTimes.first().toString(QStringLiteral("yyyyMMdd"));
         else if (mProduct->sensorInfo().acquisitionStart.isValid())
             date = mProduct->sensorInfo().acquisitionStart.toString(QStringLiteral("yyyyMMdd"));
-        out.append({b.subSwath, b.polarization, b.rasterPath, date, bursts});
+        LoadedBand lb;
+        lb.swath = b.subSwath;
+        lb.pol = b.polarization;
+        lb.rasterPath = b.rasterPath;
+        lb.date = date;
+        lb.bursts = bursts;
+        lb.sensorInfo = mProduct->sensorInfo();
+        lb.orbitVectors = mProduct->orbitStateVectors();
+        lb.orbitDirection = mProduct->sensorInfo().orbitDirection;
+        lb.source = QStringLiteral("SAFE");
+        lb.steeringRate = b.azimuthSteeringRate;
+        out.append(lb);
     }
     if (out.isEmpty() && err)
         *err = QStringLiteral("产品中没有可用的 TOPS burst 波段");
@@ -246,10 +257,36 @@ QVector<BurstExtractDialog::LoadedBand> BurstExtractDialog::loadFromQsar(
     date = parseDate(qsar.metadata.pair.slaveTime);
     if (date.isEmpty()) date = parseDate(qsar.metadata.pair.masterTime);
 
+    // 配准上下文 (尽力): 轨道取注册产品落盘的 master 轨道 (数据在 master 几何上)
+    SarSensorInfo sensorInfo;
+    sensorInfo.sensorType = QStringLiteral("Sentinel-1");
+    sensorInfo.acquisitionMode = QStringLiteral("IW");
+    sensorInfo.productType = SarProductType::SLC;
+    sensorInfo.wavelength = qsar.metadata.processing.interferogram.wavelength;
+    QList<OrbitStateVector> orbitVectors;
+    QString orbitDirection;
+    if (!qsar.metadata.orbitMaster.stateVectors.isEmpty()) {
+        orbitVectors = qsar.metadata.orbitMaster.stateVectors.toList();
+        orbitDirection = qsar.metadata.orbitMaster.direction;
+    } else if (!qsar.metadata.orbitSlave.stateVectors.isEmpty()) {
+        orbitVectors = qsar.metadata.orbitSlave.stateVectors.toList();
+        orbitDirection = qsar.metadata.orbitSlave.direction;
+    }
+
     for (const auto& b : qsar.bands) {
         const auto bursts = BurstLocator::fromQsarBand(b);
         if (bursts.isEmpty() || b.file.isEmpty()) continue;
-        out.append({b.subSwath, b.polarization, b.file, date, bursts});
+        LoadedBand lb;
+        lb.swath = b.subSwath;
+        lb.pol = b.polarization;
+        lb.rasterPath = b.file;
+        lb.date = date;
+        lb.bursts = bursts;
+        lb.sensorInfo = sensorInfo;
+        lb.orbitVectors = orbitVectors;
+        lb.orbitDirection = orbitDirection;
+        lb.source = QStringLiteral("registered_qsar");
+        out.append(lb);
     }
     if (out.isEmpty() && err)
         *err = QStringLiteral("QSAR 产品中没有可用的 burst 元数据");
@@ -389,29 +426,39 @@ void BurstExtractDialog::startExtract()
         return;
     }
 
-    // 找到当前波段 + 快照选中 burst
+    // 找到当前波段 + 快照选中 burst + 配准上下文
     QString rasterPath;
     QString date;
+    SarSensorInfo sensorInfo;
+    QList<OrbitStateVector> orbitVectors;
+    QString orbitDirection;
+    QString source;
+    double steeringRate = 0.0;
     QVector<BurstInfo> jobs;
     for (const auto& b : mBands) {
         if (b.swath == sw && b.pol == pol) {
             rasterPath = b.rasterPath;
             date = b.date;
+            sensorInfo = b.sensorInfo;
+            orbitVectors = b.orbitVectors;
+            orbitDirection = b.orbitDirection;
+            source = b.source;
+            steeringRate = b.steeringRate;
             for (int i : sel) jobs.append(b.bursts[i]);
             break;
         }
     }
     if (rasterPath.isEmpty() || jobs.isEmpty()) return;
 
-    BurstExtractor::Options opt;
-    opt.overwrite = mOverwrite->isChecked();
-    opt.writeSidecar = true;
+    const bool overwrite = mOverwrite->isChecked();
 
     setRunning(true);
     mStatus->setText(QStringLiteral("提取中... 0/%1").arg(jobs.size()));
 
     auto* self = this;
-    QtConcurrent::run([self, rasterPath, jobs, outDir, role, sw, pol, date, opt]() {
+    QtConcurrent::run([self, rasterPath, jobs, outDir, role, sw, pol, date,
+                       sensorInfo, orbitVectors, orbitDirection, source,
+                       steeringRate, overwrite]() {
         int ok = 0;
         for (int i = 0; i < jobs.size(); ++i) {
             BurstView view;
@@ -424,6 +471,15 @@ void BurstExtractDialog::startExtract()
                 }, Qt::QueuedConnection);
                 continue;
             }
+            BurstExtractor::Options opt;
+            opt.overwrite = overwrite;
+            opt.writeSidecar = true;
+            opt.sensorInfo = &sensorInfo;
+            opt.orbitVectors = &orbitVectors;
+            opt.orbitDirection = orbitDirection;
+            opt.source = source;
+            opt.burstAbsoluteId = jobs[i].absoluteId;
+            opt.azimuthSteeringRate = steeringRate;
             if (BurstExtractor::extract(view, outDir,
                     BurstExtractor::makeBaseName(role, sw, pol, jobs[i].index, date), opt))
                 ++ok;

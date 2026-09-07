@@ -42,6 +42,7 @@ QVector<BurstInfo> BurstLocator::fromBand(const SarBandDescriptor& b)
         if (validAt(b.burstAzimuthAnxTimes, i)) bi.azimuthAnxTime = b.burstAzimuthAnxTimes[i];
         bi.azimuthFmRate = b.azimuthFmRate;
         bi.azimuthFrequency = b.azimuthFrequency;
+        if (validAt(b.burstAbsoluteIds, i)) bi.absoluteId = b.burstAbsoluteIds[i];
 
         // byteOffset 一致性校验 (仅告警): burstStartLines 是定位主导,
         // 该公式只在 "byteOffset=像素数据偏移 且 每像素 I16+I16=4B" 时成立

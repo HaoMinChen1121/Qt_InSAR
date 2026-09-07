@@ -100,12 +100,20 @@ static QString extractVsizip(const QString& vsiPath)
 }
 
 bool DataReader::execute(PipelineContext& ctx) {
-    bool isTopsar = (ctx.masterBand->burstCount > 1);
+    // TOPS 判定以策略物理模型为准 (ProductDetector 按 sensor+mode 识别):
+    // 单 burst 提取工件 (burstCount=1) 也是 TOPS 数据, 必须走 TOPS 管线
+    // (deramp/轨道几何方位/距离几何初值) — 此前用 burstCount>1 判定,
+    // 单 burst 产品被误判为非 TOPS → 偏移全 0 + 无 deramp 重采样
+    bool isTopsar = ctx.strategy
+        && ctx.strategy->offsetModel == OffsetModelKind::TOPS;
     // 调试开关: 强制走 GDAL 解码路径 (与缓存路径 A/B 对比诊断)
     bool forceGdal = qEnvironmentVariableIntValue("INSAR_FORCE_GDAL_CORR") != 0;
     if (isTopsar && forceGdal)
         qDebug() << "[DataReader] INSAR_FORCE_GDAL_CORR set — using GDAL path for TOPSAR";
-    if (isTopsar && !forceGdal) {
+    // SDR burst 缓存路径仅适用于 ZIP 源; 单 burst 提取工件 (本地 .tif) 走 GDAL 回退
+    const bool useSdr = isTopsar && !forceGdal
+        && ctx.masterBand->rasterPath.startsWith("/vsizip/", Qt::CaseInsensitive);
+    if (useSdr) {
         auto parseVsiPath = [](const QString& vsiPath) -> QPair<QString,QString> {
             if (!vsiPath.startsWith("/vsizip/")) return {vsiPath, QString()};
             QString inner = vsiPath.mid(8);
@@ -192,13 +200,14 @@ bool DataReader::execute(PipelineContext& ctx) {
     d.slaveHeight  = sR->height();
     d.burstCount    = ctx.masterBand->burstCount;
     d.linesPerBurst = ctx.masterBand->linesPerBurst;
+    d.samplesPerBurst = ctx.masterBand->samplesPerBurst;
     d.burstStartLines    = ctx.masterBand->burstStartLines;
     d.masterBurstTimes   = ctx.masterBand->burstAzimuthTimes;
     d.slaveBurstTimes    = ctx.slaveBand->burstAzimuthTimes;
     d.slaveAzimuthFmRate       = ctx.slaveBand->azimuthFmRate;
     d.slaveAzimuthSteeringRate = ctx.slaveBand->azimuthSteeringRate;
     d.masterAzimuthFrequency   = ctx.masterBand->azimuthFrequency;
-    ctx.isTopsar = (d.burstCount > 1);
+    ctx.isTopsar = isTopsar;
     return true;
 }
 

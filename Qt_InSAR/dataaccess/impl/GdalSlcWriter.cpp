@@ -153,7 +153,14 @@ void GdalSlcWriter::copyGeoreferencing(void* srcDataset, const QString& /*projec
     GDALDatasetH hSrc = static_cast<GDALDatasetH>(srcDataset);
     GDALDatasetH hDst = static_cast<GDALDatasetH>(mDataset);
 
-    // 只复制 GCPs — SLC 通过地面控制点做地理定位, 不写 GeoTransform/Projection
+    // GeoTransform 优先 (burst 提取工件带 identity gt — 注册输出应与
+    // 输入同构, 否则画布渲染路径不一致造成视觉方向差异);
+    // 无 gt 的整景 SLC (测量 TIFF 只有 tiepoint GCP) 走 GCP 分支
+    double gt[6];
+    if (GDALGetGeoTransform(hSrc, gt) == CE_None) {
+        GDALSetGeoTransform(hDst, gt);
+    }
+
     int gcpCount = GDALGetGCPCount(hSrc);
     if (gcpCount > 0) {
         GDALSetGCPs(hDst, gcpCount,

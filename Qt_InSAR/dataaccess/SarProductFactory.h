@@ -3,8 +3,12 @@
 
 #include "ISarProduct.h"
 #include "impl/Sentinel1Product.h"
+#include "impl/BurstExtractProduct.h"
 #include <QFileInfo>
 #include <QDir>
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
 
 /**
  * @brief SAR 产品工厂 — 根据文件路径自动识别传感器和产品类型
@@ -51,6 +55,20 @@ inline ISarProduct* createSarProduct(const QString& path) {
     // ── manifest.safe 文件 ──
     if (fi.fileName() == "manifest.safe")
         return new Sentinel1Product();
+
+    // ── Burst 提取工件: *.tif + 同名 .json (productType=BurstExtract) ──
+    if (path.endsWith(".tif", Qt::CaseInsensitive)) {
+        const QString jsonPath = fi.path() + "/" + fi.completeBaseName() + ".json";
+        QFile f(jsonPath);
+        if (f.open(QIODevice::ReadOnly)) {
+            const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
+            f.close();
+            if (doc.isObject()
+                && doc.object().value(QStringLiteral("productType")).toString()
+                    == QStringLiteral("BurstExtract"))
+                return new BurstExtractProduct();
+        }
+    }
 
     return nullptr;
 }

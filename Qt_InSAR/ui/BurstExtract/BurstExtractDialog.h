@@ -4,6 +4,7 @@
 #include <QDialog>
 #include "dataaccess/BurstInfo.h"
 #include "domain/QsarProduct.h"
+#include "domain/SarSensorInfo.h"
 
 #include <QVector>
 #include <QString>
@@ -47,6 +48,12 @@ private:
         QString rasterPath;
         QString date;               // 采集日期 yyyyMMdd (命名用, 可为空)
         QVector<BurstInfo> bursts;
+        // 配准上下文 (随 sidecar 落盘, BurstExtractProduct 还原产品用)
+        SarSensorInfo sensorInfo;
+        QList<OrbitStateVector> orbitVectors;
+        QString orbitDirection;
+        QString source;             // "SAFE" / "registered_qsar"
+        double steeringRate = 0.0;
     };
 
     QVector<LoadedBand> loadFromSafe(const QString& path, QString* err);
