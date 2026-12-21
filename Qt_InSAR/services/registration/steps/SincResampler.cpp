@@ -130,7 +130,7 @@ struct RowCoords {
     int sY0, sYH;
 };
 
-static RowCoords computeRowCoords(int gRow, int mW, int mH, int sH,
+static RowCoords computeRowCoords(int gRow, int masterRow, int mW, int mH, int sH,
     const RangePolynomial& rP, const AzimuthPolynomial& aP, int readR,
     const std::vector<float>* dem, int demW, int demH,
     double demNear, double demFar, double demSpacing,
@@ -139,7 +139,7 @@ static RowCoords computeRowCoords(int gRow, int mW, int mH, int sH,
     RowCoords rc;
     rc.sx.resize(mW);
     rc.sy.resize(mW);
-    double aLoc = (double)gRow / mH;
+    double aLoc = (double)masterRow / mH;
 
     double minRo = 1e9, maxRo = -1e9;
     QVector<double> rowOffs(mW);
@@ -206,7 +206,7 @@ static QVector<QPair<int, QVector<std::complex<float>>>> processResampleBatch(
     QVector<double> syBuf;
 
     for (const auto& w : batch) {
-        auto rc = computeRowCoords(w.gRowSrc, cfg.mW, cfg.mH, cfg.sH,
+        auto rc = computeRowCoords(w.gRowSrc, w.gRowOut, cfg.mW, cfg.mH, cfg.sH,
             w.rangePoly, w.aziPoly, cfg.sincW,
             cfg.dem, cfg.demW, cfg.demH,
             cfg.demNear, cfg.demFar, cfg.demSpacing,
@@ -243,6 +243,10 @@ static QVector<QPair<int, QVector<std::complex<float>>>> processResampleBatch(
             tempSoA.view(0, actualStripH * cfg.mW),
             actualStripH, cfg.mW, syBuf, *cfg.sincLUT, cfg.sincW, rowBuf.data());
 
+        for (int c = 0; c < cfg.mW; ++c) {
+            if (syBuf[c] < 0 || syBuf[c] > actualStripH-1 || rc.sx[c] < 0 || rc.sx[c] > cfg.sW-1)
+                rowBuf[c] = {0, 0};
+        }
         results.append({w.gRowOut, std::move(rowBuf)});
     }
     return results;
@@ -253,9 +257,10 @@ bool SincResampler::resampleTopsar(PipelineContext& ctx) {
     int mW = ctx.data.masterWidth, mH = ctx.data.masterHeight;
     int sW = ctx.data.slaveWidth, sH = ctx.data.slaveHeight;
     int N = ctx.data.burstCount, L = ctx.data.linesPerBurst;
-    bool useSinc = (p.resamplingMethod == "Sinc");
-    int sincW = p.sincWindowSize; double beta = p.sincBeta;
-    int readR = useSinc ? sincW : 2;
+    if (p.resamplingMethod != "Sinc")
+        qWarning() << "[TOPS] using complex sinc interpolation for TOPS";
+    const int sincW = qMax(1,p.sincWindowSize);
+    const double beta = p.sincBeta;
 
     double prf    = (ctx.data.masterAzimuthFrequency > 0)
                          ? ctx.data.masterAzimuthFrequency : p.masterPrf;
@@ -263,12 +268,7 @@ bool SincResampler::resampleTopsar(PipelineContext& ctx) {
     bool doDeramp = (std::abs(kt) > 1e-6) && (prf > 0);
 
     QVector<QVector<float>> sincLUT;
-    bool useFastSinc = useSinc;
-    if (useFastSinc) {
-        initSincLUT(sincW, beta, sincLUT);
-        qDebug() << QStringLiteral("[Step9] Sinc LUT ready (%1 levels)")
-            .arg(sincLUT.size());
-    }
+    initSincLUT(sincW, beta, sincLUT);
 
     qDebug() << QStringLiteral("[Step9] band=%1 usingPrf=%2 Hz")
         .arg(ctx.masterBand->subSwath).arg(prf, 0, 'f', 2);
@@ -319,29 +319,19 @@ bool SincResampler::resampleTopsar(PipelineContext& ctx) {
         if (sStarts.size() > slaveBurstIdx)
             slaveRow0 = sStarts[slaveBurstIdx];
 
-        // ── 方位偏移范围 vs 本 burst 窗口 ──
-        // 大方位偏移 (如 12 天对沿轨差 238 行) 时源位置落在相邻 burst,
-        // 窗口必须跨 burst 扩展; 缓存路径 (零拷贝 per-burst 视图) 无法跨 burst
-        const double a0 = br.aziPoly.coeffs[0];
-        const double a1 = br.aziPoly.coeffs[1];
-        const double a2 = br.aziPoly.coeffs[2];
-        const double aLoc0 = static_cast<double>(b * L) / mH;
-        const double aLoc1 = static_cast<double>(qMin((b + 1) * L, mH)) / mH;
-        const double v0 = a0 + a1 * aLoc0, v1 = a0 + a1 * aLoc1;
-        const double minAzi = std::min(v0, v1) - std::abs(a2);
-        const double maxAzi = std::max(v0, v1) + std::abs(a2);
-        // 条带必须覆盖本 burst 全部输出行的源位置: k + aziOff ∈ [sincW, sL−sincW),
-        // 即 首行源在条带内 (minAzi ≥ sincW) 且 末行源在条带内 ((L−1)+maxAzi < sL−sincW)
-        const bool stripFitsInBurst = (minAzi - sincW >= 0)
-            && (static_cast<double>(L - 1) + maxAzi + sincW < static_cast<double>(sL));
-
+        // Adjacent bursts overlap in time. Never treat their TIFF rows as
+        // consecutive samples of the same chirp.
+        if (slaveRow0 < 0 || sL <= 0 || slaveRow0 + sL > sH) {
+            ctx.errorMessage = "Invalid slave burst extent";
+            return false;
+        }
         // ── 获取 burst SoA 数据 ──
         qint64 readUs = 0, derampUs = 0;
         sar::ComplexSoA soaBurst;          // 拥有内存 (非缓存路径)
         sar::ComplexSoAView burstView;     // 最终使用的视图
         int winRow0 = slaveRow0;           // 窗口原点 (缓存路径 = burst 起始行)
 
-        if (ctx.useBurstCache && ctx.slaveSdr && stripFitsInBurst) {
+        if (ctx.useBurstCache && ctx.slaveSdr) {
             // ── 缓存路径: 零拷贝, 数据已 deinterleaved + deramped ──
             burstView = ctx.slaveSdr->burstSoaView(slaveBurstIdx);
             if (!burstView.re || !burstView.im) {
@@ -352,37 +342,8 @@ bool SincResampler::resampleTopsar(PipelineContext& ctx) {
                 ctx.errorMessage = QStringLiteral("SincResampler: invalid cached burst view");
                 return false;
             }
-        } else if (ctx.useBurstCache && ctx.slaveSdr) {
-            // ── SDR 直读扩展窗口 (缓存数据已由 TOPSARDeramp deramp) ──
-            winRow0 = std::max(0, slaveRow0
-                + static_cast<int>(std::floor(minAzi)) - sincW);
-            const int readH = std::min(sH - winRow0,
-                sL + static_cast<int>(std::ceil(maxAzi))
-                    - static_cast<int>(std::floor(minAzi)) + 2 * sincW);
-            if (readH <= 0) {
-                ctx.errorMessage = QStringLiteral("SincResampler: slave burst out of bounds");
-                return false;
-            }
-            QElapsedTimer rt; rt.start();
-            QVector<std::complex<float>> fullBurst(static_cast<qsizetype>(sW) * readH);
-            ctx.slaveSdr->readWindow(0, winRow0, sW, readH, fullBurst.data());
-            readUs = rt.nsecsElapsed() / 1000;
-            const int winH = readH;
-            soaBurst.fromAos(fullBurst.constData(), fullBurst.size());
-            fullBurst.clear();
-            burstView = soaBurst.view(0, sW * winH);
-            qDebug().nospace() << "[Step9] burst " << (b + 1)
-                << " expanded window (SDR) winRow0=" << winRow0
-                << " winH=" << winH
-                << " aziOff=[" << minAzi << "," << maxAzi << "]";
         } else {
-            // ── GDAL AoS 路径: 窗口按方位偏移扩展 + deramp ──
-            // (缓存路径下 ctx.slaveReader 为 null, 必须走上面的 SDR 分支)
-            winRow0 = std::max(0, slaveRow0
-                + static_cast<int>(std::floor(minAzi)) - sincW);
-            const int readH = std::min(sH - winRow0,
-                sL + static_cast<int>(std::ceil(maxAzi))
-                    - static_cast<int>(std::floor(minAzi)) + 2 * sincW);
+            const int readH = sL;
             if (readH <= 0 || !ctx.slaveReader) {
                 ctx.errorMessage = QStringLiteral("SincResampler: no slave reader for expanded window");
                 return false;
@@ -391,7 +352,7 @@ bool SincResampler::resampleTopsar(PipelineContext& ctx) {
             QVector<std::complex<float>> fullBurst =
                 ctx.slaveReader->readBandWindow(0, 0, winRow0, sW, readH);
             readUs = rt.nsecsElapsed() / 1000;
-            if (fullBurst.isEmpty()) {
+            if (fullBurst.size() != readH * sW) {
                 ctx.errorMessage = QStringLiteral("SincResampler: readBandWindow empty");
                 return false;
             }
@@ -420,15 +381,14 @@ bool SincResampler::resampleTopsar(PipelineContext& ctx) {
             burstView = soaBurst.view(0, sW * winH);
             qDebug().nospace() << "[Step9] burst " << (b + 1)
                 << " expanded window (GDAL) winRow0=" << winRow0
-                << " winH=" << winH
-                << " aziOff=[" << minAzi << "," << maxAzi << "]";
+                << " winH=" << winH;
         }
 
         // ── 构建工作项 + 分批 (输出行 = 主 burst 全部 L 行, 与窗口高度解耦) ──
         QVector<ResampleWorkItem> items;
         items.reserve(L);
         for (int r = 0; r < L; ++r)
-            items.append({burstRow0 + r, burstRow0 + r,
+            items.append({slaveRow0 + r, burstRow0 + r,
                           br.rangePoly, br.aziPoly});
 
         int batchSz = qMax(1, (items.size() + nThreads * 4 - 1) / (nThreads * 4));
@@ -490,7 +450,7 @@ bool SincResampler::resampleTopsar(PipelineContext& ctx) {
                         + rP[3]*rn*an + rP[4]*rn*rn + rP[5]*an*an;
                     const double aOff = aP[0] + aP[1]*an + aP[2]*rn;
                     const int srcRow = static_cast<int>(std::lround(
-                        burstRow0 + k + aOff - winRow0));
+                        slaveRow0 + k + aOff - winRow0));
                     const int srcCol = c + static_cast<int>(std::lround(rOff));
                     if (srcRow < 0 || srcCol < 0 || srcRow >= winH || srcCol >= sW) continue;
                     const long idx = static_cast<long>(srcRow) * sW + srcCol;

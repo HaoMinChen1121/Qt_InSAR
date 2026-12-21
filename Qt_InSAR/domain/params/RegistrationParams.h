@@ -70,7 +70,7 @@ struct RegistrationParams
     QString   outputDir;
     QString   outputPrefix = "registered";
     bool      estimateBaseline = true;
-    int       esdOverlapLines = 0;    // ESD重叠行数 (0=自动取 L/10)
+    int       esdOverlapLines = 0;    // ESD重叠行数 (0=按时间计算，正值限制测量行数)
     double    deltaFdoppler = 0.0;   // TOPSAR burst间多普勒质心差 (Hz), 由产品XML填充
 
     // ── 兼容旧UI路径字段 ──

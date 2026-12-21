@@ -113,7 +113,7 @@ bool QualityEvaluator::execute(PipelineContext& ctx) {
 
     int w = ctx.data.masterWidth, h = ctx.data.masterHeight;
     int N = ctx.data.burstCount, L = ctx.data.linesPerBurst;
-    bool useBurstPoly = ctx.esdApplied && N > 1 && !ctx.burstResults.isEmpty();
+    bool useBurstPoly = ctx.isTopsar && N > 0 && ctx.burstResults.size() == N;
 
     // ── 偏移RMSE + 残差 mean/std (区分系统偏差与噪声) ──
     double sumSq = 0, sumSqR = 0, sumSqA = 0; int cnt = 0;
@@ -139,7 +139,7 @@ bool QualityEvaluator::execute(PipelineContext& ctx) {
             predA = ctx.aziPoly.coeffs[0] + ctx.aziPoly.coeffs[1]*an
                   + ctx.aziPoly.coeffs[2]*rn;
         }
-        double resR = pt.rangeOff - predR, resA = pt.aziOff - predA;
+        double resR = (ctx.isTopsar ? pt.measuredRange : pt.rangeOff) - predR, resA = pt.aziOff - predA;
         sumSq += resR*resR + resA*resA;
         sumSqR += resR*resR; sumSqA += resA*resA;
         sumR += resR; sumA += resA;
@@ -179,7 +179,7 @@ bool QualityEvaluator::execute(PipelineContext& ctx) {
     // FFT 路线的 pt.correlation 是未归一化的相关峰幅度 (可达 1e8),
     // 直接平均会产生无意义的质量摘要值 — 按路线门控
     int vc = 0; double sumCorr = 0;
-    if (ctx.strategy && ctx.strategy->coarseCorr == CorrelationMethod::NCC) {
+    if (ctx.isTopsar || (ctx.strategy && ctx.strategy->coarseCorr == CorrelationMethod::NCC)) {
         for (const auto& pt : ctx.offsetPoints) {
             if (pt.correlation > 0) { sumCorr += pt.correlation; ++vc; }
         }
@@ -188,14 +188,9 @@ bool QualityEvaluator::execute(PipelineContext& ctx) {
 
     // ── ESD残差 ──
     r.esdMaxResidual = 0;
-    if (ctx.esdApplied && N > 1) {
-        for (int b = 1; b < N; ++b) {
-            double d0 = ctx.burstResults[b-1].aziPoly.coeffs[0];
-            double d1 = ctx.burstResults[b].aziPoly.coeffs[0];
-            double delta = std::abs(d1 - d0);
-            r.esdPhaseDeltas.append(delta);
-            if (delta > r.esdMaxResidual) r.esdMaxResidual = delta;
-        }
+    for (double phase : ctx.esdResidualPhases) {
+        r.esdPhaseDeltas.append(phase);
+        r.esdMaxResidual = qMax(r.esdMaxResidual, std::abs(phase));
     }
 
     // ── Per-burst RMSE (2D + 距离/方位分离) ──
@@ -221,7 +216,7 @@ bool QualityEvaluator::execute(PipelineContext& ctx) {
                 pA = ctx.aziPoly.coeffs[0] + ctx.aziPoly.coeffs[1]*an
                    + ctx.aziPoly.coeffs[2]*rn;
             }
-            const double dr = pt.rangeOff - pR, da = pt.aziOff - pA;
+            const double dr = (ctx.isTopsar ? pt.measuredRange : pt.rangeOff) - pR, da = pt.aziOff - pA;
             ss += dr*dr + da*da; ssR += dr*dr; ssA += da*da; ++nc;
         }
         r.perBurstRmse.append(nc > 0 ? std::sqrt(ss / nc) : 0);
@@ -237,7 +232,7 @@ bool QualityEvaluator::execute(PipelineContext& ctx) {
     // ── 质量等级 ──
     // 多项式RMSE <0.05为GOOD, <0.5为OK, >=0.5为POOR
     double polyRmse = ctx.rangePoly.rmse;  // Step6拟合时计算好的
-    QString level = (polyRmse < 0.05) ? "GOOD" : (polyRmse < 0.5 ? "OK" : "POOR");
+    QString level = (ctx.isTopsar && cnt < 3) ? "UNVERIFIED" : (polyRmse < 0.05) ? "GOOD" : (polyRmse < 0.5 ? "OK" : "POOR");
     qDebug() << QStringLiteral("[Step10] Quality: polyRMSE=%1 (%2) offsetRMSE=%3 ESDmax=%4 pts=%5/%6"
                                " meanR=%7 stdA=%8 slopeA_r=%9 postCoregR=%10/A=%11")
         .arg(polyRmse, 0, 'f', 4).arg(level)

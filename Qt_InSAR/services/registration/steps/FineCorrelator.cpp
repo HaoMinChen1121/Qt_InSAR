@@ -1,3 +1,4 @@
+#include "TopsMath.h"
 #include "FineCorrelator.h"
 #include "../PipelineContext.h"
 #include "algorithms/Correlation.h"
@@ -38,6 +39,8 @@ struct FineProfile {
 };
 
 struct FineConfig {
+    bool topsMode = false;
+    double threshold = 0;
     QString masterPath, slavePath;
     int sW, sH, winSize;
     bool azimuthFromOrbit = false;   // 策略: 方位偏移保持粗配准值, 精相关只测 range
@@ -84,6 +87,8 @@ static QVector<OffsetPoint> processFineBatch(
 
             int sX0 = w.col + (int)w.rangeOff - half;
             int sY0 = w.slaveRow + (int)w.aziOff - half;
+            if (cfg.topsMode && (sX0 < 0 || sY0 < 0 || sX0+cfg.winSize > cfg.sW
+                || sY0+cfg.winSize > cfg.sH)) continue;
             if (sX0 < 0) sX0 = 0; if (sY0 < 0) sY0 = 0;
             if (sX0 + cfg.winSize > cfg.sW) sX0 = cfg.sW - cfg.winSize;
             if (sY0 + cfg.winSize > cfg.sH) sY0 = cfg.sH - cfg.winSize;
@@ -93,6 +98,14 @@ static QVector<OffsetPoint> processFineBatch(
             readTime += t.nsecsElapsed() / 1000;
             if (sWin.size() < cfg.winSize * cfg.winSize) continue;
 
+            if (cfg.topsMode) {
+                const auto peak = tops::rangePeak(mWin.constData(), sWin.constData(),
+                                                  cfg.winSize, 6, cfg.threshold);
+                pt.rangeOff = (sX0 - mX0) + peak.shift;
+                pt.correlation = peak.weight;
+                results.append(pt);
+                continue;
+            }
             int outRows = 2 * cfg.winSize - 1, outCols = 2 * cfg.winSize - 1;
             QVector<float> surf(outRows * outCols);
             t.start();
@@ -136,6 +149,8 @@ static QVector<OffsetPoint> processFineBatch(
 
             int sX0 = w.col + (int)w.rangeOff - half;
             int sY0 = w.slaveRow + (int)w.aziOff - half;
+            if (cfg.topsMode && (sX0 < 0 || sY0 < 0 || sX0+cfg.winSize > cfg.sW
+                || sY0+cfg.winSize > cfg.sH)) continue;
             if (sX0 < 0) sX0 = 0; if (sY0 < 0) sY0 = 0;
             if (sX0 + cfg.winSize > cfg.sW) sX0 = cfg.sW - cfg.winSize;
             if (sY0 + cfg.winSize > cfg.sH) sY0 = cfg.sH - cfg.winSize;
@@ -145,6 +160,14 @@ static QVector<OffsetPoint> processFineBatch(
             if (!sSdr.readWindow(sX0, sY0, cfg.winSize, cfg.winSize, sWin.data())) continue;
             readTime += t.nsecsElapsed() / 1000;
 
+            if (cfg.topsMode) {
+                const auto peak = tops::rangePeak(mWin.constData(), sWin.constData(),
+                                                  cfg.winSize, 6, cfg.threshold);
+                pt.rangeOff = (sX0 - mX0) + peak.shift;
+                pt.correlation = peak.weight;
+                results.append(pt);
+                continue;
+            }
             int outRows = 2 * cfg.winSize - 1, outCols = 2 * cfg.winSize - 1;
             QVector<float> surf(outRows * outCols);
             t.start();
@@ -194,6 +217,14 @@ bool FineCorrelator::execute(PipelineContext& ctx) {
     QVector<FineWorkItem> items; items.reserve(N);
     for (int i = 0; i < N; ++i) {
         const auto& op = ctx.offsetPoints[i];
+        if (ctx.isTopsar) {
+            const int L=ctx.data.linesPerBurst;
+            const int local=op.row%L;
+            const int y=local+int(op.aziOff);
+            if (local<winSize/2 || local+winSize-winSize/2>L ||
+                y<winSize/2 || y+winSize-winSize/2>ctx.slaveBand->linesPerBurst ||
+                op.col<winSize/2 || op.col+winSize-winSize/2>ctx.data.masterWidth) continue;
+        }
         items.append({op.row, op.col, i, ctx.slaveRowFor(op.row), op.rangeOff, op.aziOff});
     }
 
@@ -209,6 +240,8 @@ bool FineCorrelator::execute(PipelineContext& ctx) {
     qDebug() << QStringLiteral("[Step7] Parallel fine: %1 points, %2 threads, %3 batches").arg(N).arg(nThreads).arg(batches.size());
 
     FineConfig cfg;
+    cfg.topsMode = ctx.isTopsar;
+    cfg.threshold = p.correlationThreshold;
     cfg.masterPath = ctx.masterLocalPath.isEmpty() ? ctx.masterBand->rasterPath : ctx.masterLocalPath;
     cfg.slavePath  = ctx.slaveLocalPath.isEmpty()  ? ctx.slaveBand->rasterPath  : ctx.slaveLocalPath;
     cfg.sW = sW; cfg.sH = sH; cfg.winSize = winSize;
@@ -225,6 +258,26 @@ bool FineCorrelator::execute(PipelineContext& ctx) {
     for (int i = 0; i < batches.size(); ++i)
         futures.append(QtConcurrent::run(processFineBatch, batches[i], cfg));
 
+    if (ctx.isTopsar) {
+        std::vector<tops::Observation> shifts;
+        for (auto& f : futures) for (const auto& r : f.result()) {
+            if (r.correlation <= 0 || r.origIdx < 0 || r.origIdx >= N) continue;
+            auto& pt = ctx.offsetPoints[r.origIdx];
+            shifts.push_back({r.rangeOff - pt.rangeOff, r.correlation});
+            pt.correlation = r.correlation;
+            pt.measuredRange = r.rangeOff;
+        }
+        const double shift = tops::median(shifts);
+        int support = 0;
+        for (auto v : shifts) if (std::abs(v.shift - shift) <= 0.5) ++support;
+        if (support >= 3 && 2*support > int(shifts.size())) {
+            for (auto& pt : ctx.offsetPoints) pt.rangeOff += shift;
+            qDebug() << "[TOPS] range residual (px)" << shift << "support" << support;
+        } else {
+            qWarning() << "[TOPS] insufficient range consensus, keeping geometry" << support;
+        }
+        return true;
+    }
     int refined = 0, rejected = 0, failed = 0;
     for (auto& f : futures) {
         for (const auto& r : f.result()) {

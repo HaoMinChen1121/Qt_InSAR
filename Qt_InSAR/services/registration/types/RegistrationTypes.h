@@ -14,6 +14,7 @@ struct OffsetPoint {
     double rangeOff = 0.0;     // 距离向偏移 (pixel)
     double aziOff   = 0.0;     // 方位向偏移 (pixel)
     double correlation = 0.0;  // NCC系数
+    double measuredRange = 0.0;
 };
 
 // ── 距离向多项式: Δr = a0 + a1·r + a2·a + a3·r·a + a4·r² + a5·a² ──
@@ -50,6 +51,7 @@ struct BurstRegResult {
     AzimuthPolynomial            aziPoly;
     QVector<std::complex<float>> data;     // 重采样后数据
     double                       correlation = 0.0;
+    double esdShift = 0.0;
 };
 
 // ── SLC数据包 ──

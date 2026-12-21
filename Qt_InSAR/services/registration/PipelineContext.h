@@ -66,6 +66,12 @@ struct PipelineContext {
     // ── Step 7: (复用offsetPoints, 精化后更新) ──
 
     // ── Step 8: ESD ──
+    QVector<AzimuthPolynomial> geometryAzimuth;
+    bool demGeographic = false;
+    double demInverse[6] = {};
+    double demNoData = -9999;
+    double derampRate = 0;
+    QVector<double> esdResidualPhases;
     bool esdApplied = false;
     QVector<BurstRegResult> burstResults;
 
