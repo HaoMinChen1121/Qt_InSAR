@@ -108,8 +108,8 @@ inline void dot8x1WsumScalar(const float* srcRe, const float* srcIm,
 // AVX2: 8-wide FMA, 一次处理8个输出像素的1个tap
 inline void dot8x1AVX2(const float* srcRe, const float* srcIm,
                        __m256 wBroadcast, __m256& accRe, __m256& accIm) {
-    __m256 reVec = _mm256_load_ps(srcRe);
-    __m256 imVec = _mm256_load_ps(srcIm);
+    __m256 reVec = _mm256_loadu_ps(srcRe);
+    __m256 imVec = _mm256_loadu_ps(srcIm);
     accRe = _mm256_fmadd_ps(reVec, wBroadcast, accRe);
     accIm = _mm256_fmadd_ps(imVec, wBroadcast, accIm);
 }
@@ -121,11 +121,11 @@ inline void dot8x1(const float* srcRe, const float* srcIm,
 #ifdef __AVX2__
     if (gSimdLevel >= SimdLevel::AVX2) {
         __m256 w = _mm256_set1_ps(weight);
-        __m256 ar = _mm256_load_ps(accRe);
-        __m256 ai = _mm256_load_ps(accIm);
+        __m256 ar = _mm256_loadu_ps(accRe);
+        __m256 ai = _mm256_loadu_ps(accIm);
         dot8x1AVX2(srcRe, srcIm, w, ar, ai);
-        _mm256_store_ps(accRe, ar);
-        _mm256_store_ps(accIm, ai);
+        _mm256_storeu_ps(accRe, ar);
+        _mm256_storeu_ps(accIm, ai);
         return;
     }
 #endif
@@ -149,8 +149,8 @@ inline void tap8Scalar(const float* reData, const float* imData,
 
 #ifdef __AVX2__
 inline float tap8AVX2_re(const float* reData, const float* weight8) {
-    __m256 r = _mm256_load_ps(reData);
-    __m256 w = _mm256_load_ps(weight8);
+    __m256 r = _mm256_loadu_ps(reData);
+    __m256 w = _mm256_loadu_ps(weight8);
     return hsum8(_mm256_mul_ps(r, w));
 }
 
@@ -199,13 +199,13 @@ inline void cplxRotateAVX2(const float* reIn, const float* imIn,
     __m256 cosv = _mm256_set1_ps(dCos);
     __m256 sinv = _mm256_set1_ps(dSin);
     for (int i = 0; i < vecEnd; i += 8) {
-        __m256 r = _mm256_load_ps(reIn + i);
-        __m256 im = _mm256_load_ps(imIn + i);
+        __m256 r = _mm256_loadu_ps(reIn + i);
+        __m256 im = _mm256_loadu_ps(imIn + i);
         // re' = re*cos - im*sin, im' = re*sin + im*cos
         __m256 reOutV = _mm256_fmsub_ps(r, cosv, _mm256_mul_ps(im, sinv));
         __m256 imOutV = _mm256_fmadd_ps(r, sinv, _mm256_mul_ps(im, cosv));
-        _mm256_store_ps(reOut + i, reOutV);
-        _mm256_store_ps(imOut + i, imOutV);
+        _mm256_storeu_ps(reOut + i, reOutV);
+        _mm256_storeu_ps(imOut + i, imOutV);
     }
     // tail
     for (int i = vecEnd; i < n; ++i) {

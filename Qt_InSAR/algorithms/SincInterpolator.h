@@ -21,7 +21,7 @@ std::complex<float> bilinearInterp2D(const QVector<std::complex<float>>& data,
 
 // ── 高性能 Sinc 加速 ──
 
-/// 预计算 Sinc×Kaiser 权重表 (256级亚像素精度)
+/// 预计算 Sinc×Kaiser 权重表 (2048级亚像素精度)
 void initSincLUT(int sincWin, double beta,
                  QVector<QVector<float>>& weights);
 

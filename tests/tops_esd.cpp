@@ -6,7 +6,11 @@
 #include "dataaccess/impl/GdalSlcReader.h"
 #include "dataaccess/impl/SentinelDataReader.h"
 #include "services/registration/steps/SincResampler.h"
+#include "services/registration/steps/QualityEvaluator.h"
 #include <QCoreApplication>
+#include <random>
+#include "algorithms/ComplexSoA.h"
+#include "algorithms/SimdMath.h"
 #include <gdal_priv.h>
 sar::ComplexSoAView SentinelDataReader::burstSoaView(int) { std::abort(); }
 #include <cassert>
@@ -17,14 +21,15 @@ bool SentinelDataReader::readWindow(int,int,int,int,std::complex<float>*) { std:
 
 constexpr int W=512,L=256;
 constexpr double hz=500,kt=-1450,cycle=0.4;
-void makeSlc(const char* path,int bursts,double shift,int width=W) {
+void makeSlc(const char* path,int bursts,double shift,int width=W,bool texture=false) {
     auto ds=GetGDALDriverManager()->GetDriverByName("GTiff")->Create(path,width,L*bursts,1,GDT_CFloat32,nullptr);
     assert(ds);
     std::vector<std::complex<float>> samples(width*L*bursts);
+    std::mt19937 rng(123);
     for (int r=0;r<L*bursts;++r) {
         double t=(r%L-L/2-shift)/hz;
         for (int c=0;c<width;++c)
-            samples[r*width+c]=std::polar(1.0,-3.141592653589793*kt*t*t);
+            samples[r*width+c]=std::polar(texture ? 1.0+(rng()%256)/64.0 : 1.0,-3.141592653589793*kt*t*t);
     }
     auto err=ds->GetRasterBand(1)->RasterIO(GF_Write,0,0,width,L*bursts,samples.data(),
                                            width,L*bursts,GDT_CFloat32,0,0);
@@ -35,6 +40,9 @@ void makeSlc(const char* path,int bursts,double shift,int width=W) {
 int main(int argc, char** argv) {
     QCoreApplication app(argc,argv);
     GDALAllRegister();
+#ifdef __AVX2__
+    if (!qEnvironmentVariableIsSet("TEST_SCALAR")) sar::gSimdLevel=sar::SimdLevel::AVX2;
+#endif
     RegistrationParams params;
     RegistrationStrategy strategy;
     SarBandDescriptor m,s;
@@ -97,6 +105,41 @@ int main(int argc, char** argv) {
     auto row=output.readBandWindow(0,0,8*L+L/2,W,1);
     assert(row.size()==W && std::abs(row[W/2])>0.9 && std::abs(row.last())==0);
     output.close();
+    ctx.masterLocalPath="/vsimem/m.tif";
+    assert(QualityEvaluator().execute(ctx));
+    assert(ctx.qualityReport.coherenceBlocks>0);
+    assert(ctx.qualityReport.localCoherenceMedian>0.99);
+    // Textureless patches must not assert intensity convergence.
+    strategy.useFine=true;
+    assert(EsdCorrector().execute(ctx));
+    assert(!ctx.qualityReport.amplitudeConverged && !ctx.esdApplied);
+    master.close();
+    slave.close();
+    makeSlc("/vsimem/m.tif",9,0,W,true);
+    makeSlc("/vsimem/s.tif",9,0,W,true);
+    assert(master.open("/vsimem/m.tif") && slave.open("/vsimem/s.tif"));
+    ctx.data.slaveWidth=W;
+    ctx.rangePoly.coeffs[0]=0.10;
+    ctx.aziPoly.coeffs[0]=-0.08;
+    assert(EsdCorrector().execute(ctx));
+    assert(ctx.qualityReport.amplitudeConverged && ctx.qualityReport.refinementPass>1);
+    assert(std::abs(ctx.burstResults[0].rangePoly.coeffs[0])<0.04);
+    assert(std::abs(ctx.burstResults[0].aziPoly.coeffs[0])<0.04);
+    assert(ctx.esdApplied && ctx.qualityReport.esdSeams==8);
+    strategy.useFine=false;
+    // One good overlap out of eight must not drive a whole-swath correction.
+    slave.close();
+    auto ds=static_cast<GDALDataset*>(GDALOpen("/vsimem/s.tif",GA_Update));
+    assert(ds);
+    std::vector<std::complex<float>> blank(W*7*L);
+    auto result=ds->GetRasterBand(1)->RasterIO(GF_Write,0,2*L,W,7*L,blank.data(),
+                                               W,7*L,GDT_CFloat32,0,0);
+    GDALClose(ds);
+    assert(result==CE_None && slave.open("/vsimem/s.tif"));
+    ctx.rangePoly.coeffs[0]=0;
+    ctx.aziPoly.coeffs[0]=0;
+    assert(EsdCorrector().execute(ctx));
+    assert(!ctx.esdApplied && ctx.qualityReport.esdSeams==1);
     slave.close();
     VSIUnlink("/vsimem/reg.tif");
     VSIUnlink("/vsimem/s.tif");

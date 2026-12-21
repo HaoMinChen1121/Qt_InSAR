@@ -11,6 +11,47 @@
 #include <vector>
 
 namespace {
+// Sample local complex coherence before any amplitude acceptance test.
+// Restore the slave carrier only in this diagnostic, using the actual rate
+// used for interpolation. No flat-earth or topographic phase removal here.
+void sampleCoherence(const PipelineContext& ctx, int b, int x, int y, int n,
+                     const QVector<std::complex<float>>& m,
+                     const QVector<std::complex<float>>& s,
+                     std::vector<tops::Observation>& blocks) {
+    const auto& br=ctx.burstResults[b];
+    const auto& band=*ctx.slaveBand;
+    const auto& d=ctx.data;
+    const double hz=d.masterAzimuthFrequency>0 ? d.masterAzimuthFrequency : ctx.params->masterPrf;
+    if (!(hz>0) || !std::isfinite(br.usedRate) || std::abs(br.usedRate)<1e-6) return;
+    const auto& p=br.rangePoly.coeffs;
+    const auto& q=br.aziPoly.coeffs;
+    for (int r=0;r+8<=n;r+=8) for (int c=0;c+8<=n;c+=8) {
+        double mm=0,ss=0;
+        std::complex<double> sum{};
+        int good=0;
+        for (int j=r;j<r+8;++j) for (int i=c;i<c+8;++i) {
+            const int k=j*n+i;
+            if (!std::norm(m[k]) || !std::norm(s[k])) continue;
+            const double a=double(y+j)/d.masterHeight,t=double(x+i)/d.masterWidth;
+            const double sx=x+i+p[0]+p[1]*t+p[2]*a+p[3]*t*a+p[4]*t*t+p[5]*a*a;
+            if (!(sx>=0 && sx<d.slaveWidth)) continue;
+            const double sy=y+j-b*d.linesPerBurst+q[0]+q[1]*a+q[2]*t;
+            const int start=int(sx)/16*16;
+            const double center=start+qMin(16,d.slaveWidth-start)*0.5;
+            const double rate=tops::rate(center,d.slaveWidth,band.nearRange,band.rangeSpacing,
+                                         br.usedRate,band.azimuthFmRate);
+            const double time=(sy-0.5*d.linesPerBurst)/hz;
+            const std::complex<double> ref=m[k], sec=s[k];
+            sum+=ref*std::conj(sec)*std::polar(1.,3.141592653589793*rate*time*time);
+            mm+=std::norm(ref); ss+=std::norm(sec); ++good;
+        }
+        if (good>=48 && mm>0 && ss>0) {
+            const double rho=std::abs(sum)/std::sqrt(mm*ss);
+            if (std::isfinite(rho)) blocks.push_back({std::min(1.,rho),1});
+        }
+    }
+}
+
 
 // ── 配准后互相关验证: 主影像 vs 注册辅影像 (振幅域) ──
 // 3 个 512² 窗 (中 burst, 近/中/远距), FFT 幅度相关 ±4px 中心峰搜索
@@ -19,7 +60,7 @@ namespace {
 // (12 天对振幅相关 ~0.1, 是场景/时间基线函数, 非配准指标)。
 void postCoregCheck(PipelineContext& ctx, QualityReport& r)
 {
-    if (ctx.outputPath.isEmpty() || !QFileInfo::exists(ctx.outputPath))
+    if (ctx.outputPath.isEmpty() || (!ctx.outputPath.startsWith("/vsimem/") && !QFileInfo::exists(ctx.outputPath)))
         return;
     const QString mPath = ctx.masterLocalPath.isEmpty()
         ? ctx.masterBand->rasterPath : ctx.masterLocalPath;
@@ -36,7 +77,7 @@ void postCoregCheck(PipelineContext& ctx, QualityReport& r)
         const int L=ctx.data.linesPerBurst, W=ctx.data.masterWidth;
         const int n=qMin(192,qMin(L/2,W/6));
         if (n<32) return;
-        std::vector<tops::Observation> along,across;
+        std::vector<tops::Observation> along,across,blocks;
         double sum=0;
         for (int b=0;b<ctx.data.burstCount;++b) {
             const int y=b*L+int(0.42*L)-n/2;
@@ -49,6 +90,7 @@ void postCoregCheck(PipelineContext& ctx, QualityReport& r)
                 } else a=mR.readBandWindow(0,x,y,n,n);
                 auto z=sR.readBandWindow(0,x,y,n,n);
                 if (a.size()!=n*n || z.size()!=n*n) continue;
+                if (b<ctx.burstResults.size()) sampleCoherence(ctx,b,x,y,n,a,z,blocks);
                 auto peak=tops::rangePeak(a.constData(),z.constData(),n,6,ctx.params->correlationThreshold);
                 if (!(peak.weight>0)) continue;
                 across.push_back({peak.shift,peak.weight});
@@ -62,6 +104,12 @@ void postCoregCheck(PipelineContext& ctx, QualityReport& r)
             if (verified>=2) ++r.verifiedBursts;
             qDebug() << "[Step10] burst" << b+1 << "verified windows" << verified << "/5";
         }
+        r.coherenceBlocks=int(blocks.size());
+        if (!blocks.empty()) {
+            r.localCoherenceMedian=tops::median(blocks);
+            qDebug()<<"[Step10] local complex coherence 8x8 median"<<r.localCoherenceMedian
+                    <<"blocks"<<r.coherenceBlocks<<"(unflattened)";
+        } else qWarning()<<"[Step10] local complex coherence unavailable";
         r.postCoregWindows=int(along.size());
         if (!along.empty()) {
             r.postCoregResidualRange=tops::median(across);
@@ -282,6 +330,7 @@ bool QualityEvaluator::execute(PipelineContext& ctx) {
         const bool weak=r.postCoregWindows<qMax(3,2*N) || r.verifiedBursts*2<=N;
         const bool large=std::abs(r.postCoregResidualAzimuth)>0.1 || std::abs(r.postCoregResidualRange)>0.1;
         level=weak ? "UNVERIFIED" : large ? "CHECK_OFFSETS" :
+              ctx.strategy && ctx.strategy->useFine && !r.amplitudeConverged ? "NOT_CONVERGED" :
               ctx.esdApplied ? "AMPLITUDE_OK_CHECK_PHASE" : "AMPLITUDE_ONLY";
         qDebug() << "[Step10] ESD applied" << ctx.esdApplied << "status" << level;
     }

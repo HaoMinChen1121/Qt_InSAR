@@ -302,7 +302,8 @@ bool SincResampler::resampleTopsar(PipelineContext& ctx) {
         if (mCancelled) return false;
         qDebug() << QStringLiteral("[Step9] burst %1/%2 reading full burst...").arg(b+1).arg(N);
 
-        const auto& br = ctx.burstResults[b];
+        auto& br = ctx.burstResults[b];
+        br.usedRate=ctx.useBurstCache ? ctx.derampRate : 0;
         int burstRow0 = b * L;
 
         // ── 辅影像 burst: 按 burstPairs 匹配结果取对应索引/起始行 ──
@@ -368,6 +369,7 @@ bool SincResampler::resampleTopsar(PipelineContext& ctx) {
                 if (conc > 0.2 && conc < 1.5)
                     qDebug() << "[Step9] burst" << (b + 1)
                              << "measured kt=" << ktMeas << "(conc=" << conc << ")";
+                br.usedRate=ktUse;
                 sar::applyDeramp_SoA(soaBurst, sW, winH, winRow0, slaveBurstIdx, prf, ktUse,
                                      ctx.slaveBand ? ctx.slaveBand->nearRange : 0.0,
                                      ctx.slaveBand ? ctx.slaveBand->rangeSpacing : 0.0,

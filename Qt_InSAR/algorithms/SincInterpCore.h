@@ -48,8 +48,8 @@ inline void sincInterp1D_Horizontal_SoA(
         for (int col = 0; col < dstW; ++col) {
             double x = sx[col];
             int ix = static_cast<int>(std::floor(x));
-            int fi = static_cast<int>((x - ix) * 256.0);
-            fi = qBound(0, fi, 255);
+            int fi = static_cast<int>((x - ix) * weightLUT.size());
+            fi = qBound(0, fi, int(weightLUT.size())-1);
             const auto& w = weightLUT[fi];
 
             float sumR = 0, sumI = 0, wsum = 0;
@@ -119,8 +119,8 @@ inline void sincInterp1D_Vertical_SoA(
 
     if (uniformSy) {
         int iy = static_cast<int>(std::floor(sy0));
-        int fi = static_cast<int>((sy0 - iy) * 256.0);
-        fi = qBound(0, fi, 255);
+        int fi = static_cast<int>((sy0 - iy) * weightLUT.size());
+        fi = qBound(0, fi, int(weightLUT.size())-1);
         const auto& w = weightLUT[fi];
 
         // AVX2: 8输出列并行
@@ -139,8 +139,8 @@ inline void sincInterp1D_Vertical_SoA(
 
                     // 检查 tap 行完全在界内
                     if (col + 7 < width) {
-                        __m256 reVec = _mm256_load_ps(src.re + rowOff);
-                        __m256 imVec = _mm256_load_ps(src.im + rowOff);
+                        __m256 reVec = _mm256_loadu_ps(src.re + rowOff);
+                        __m256 imVec = _mm256_loadu_ps(src.im + rowOff);
                         __m256 wj = _mm256_set1_ps(w[j + sincWin]);
                         accRe = _mm256_fmadd_ps(reVec, wj, accRe);
                         accIm = _mm256_fmadd_ps(imVec, wj, accIm);
@@ -150,9 +150,9 @@ inline void sincInterp1D_Vertical_SoA(
 
                 // 存储结果
                 float reArr[8], imArr[8], wsArr[8];
-                _mm256_store_ps(reArr, accRe);
-                _mm256_store_ps(imArr, accIm);
-                _mm256_store_ps(wsArr, accWsum);
+                _mm256_storeu_ps(reArr, accRe);
+                _mm256_storeu_ps(imArr, accIm);
+                _mm256_storeu_ps(wsArr, accWsum);
                 for (int c = 0; c < 8; ++c) {
                     if (wsArr[c] > 0) { reArr[c] /= wsArr[c]; imArr[c] /= wsArr[c]; }
                     dst[col + c] = {reArr[c], imArr[c]};
@@ -199,8 +199,8 @@ inline void sincInterp1D_Vertical_SoA(
     for (int col = 0; col < width; ++col) {
         double y = sy[col];
         int iy = static_cast<int>(std::floor(y));
-        int fi = static_cast<int>((y - iy) * 256.0);
-        fi = qBound(0, fi, 255);
+        int fi = static_cast<int>((y - iy) * weightLUT.size());
+        fi = qBound(0, fi, int(weightLUT.size())-1);
         const auto& w = weightLUT[fi];
         float sumR = 0, sumI = 0, wsum = 0;
         for (int j = -sincWin; j <= sincWin; ++j) {
