@@ -56,6 +56,7 @@ struct DopplerEstimate {
     double    dataDcRmsError = 0.0;
     bool      rmsErrorAboveThreshold = false;
     QVector<QPair<double, double>> fineDce;       // 精细DC点: (slantRangeTime, frequency)
+    int subMsUs=0;
 };
 
 // ── 方位调频率 ──
@@ -63,6 +64,7 @@ struct AzimuthFmRate {
     QDateTime azimuthTime;
     double    t0 = 0.0;
     QVector<double> polynomial;  // 3阶系数
+    int subMsUs=0;
 };
 
 // ── 地理定位网格 (粗配准/地理编码关键) ──

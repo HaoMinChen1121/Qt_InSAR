@@ -75,6 +75,7 @@ struct PipelineContext {
     double demNoData = -9999;
     double derampRate = 0;
     tops::PhaseTable xmlPhase;
+    tops::PhaseTable localPhase,indexPhase,scenePhase;
     double xmlHz=0;
     QVector<BurstData> masterTiming, slaveTiming;
     double masterCycle(int b,double fallback) const {

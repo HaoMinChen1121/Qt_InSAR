@@ -1,5 +1,6 @@
 #include "RegistrationServiceImpl.h"
 #include "PipelineContext.h"
+#include "steps/TopsPairAudit.h"
 #include "strategy/StrategyFactory.h"
 #include "strategy/ProductDetector.h"
 #include "strategy/PipelineBuilder.h"
@@ -192,10 +193,28 @@ void RegistrationServiceImpl::execute() {
         ctx.slaveBand  = &pairs[i].s;
         const auto& sb=*ctx.slaveBand;
         const auto xml=slave->allAnnotations().value(sb.subSwath+"/"+sb.polarization);
-        ctx.masterTiming=master->allAnnotations().value(sb.subSwath+"/"+sb.polarization).burstList;
+        const auto masterXml=master->allAnnotations().value(sb.subSwath+"/"+sb.polarization);
+        ctx.masterTiming=masterXml.burstList;
         ctx.slaveTiming=xml.burstList;
-        ctx.xmlPhase=tops::xmlTable(xml,sb.rasterSize.width(),sb.linesPerBurst,sb.burstCount);
+        QJsonArray masterAudit,slaveAudit;
+        const auto& mb=*ctx.masterBand;
+        tops::xmlTable(masterXml,mb.rasterSize.width(),mb.linesPerBurst,mb.burstCount,
+                       tops::PhaseMode::Common,&masterAudit);
+        auto makeTable=[&](tops::PhaseMode mode,QJsonArray* audit=nullptr) {
+            return tops::xmlTable(xml,sb.rasterSize.width(),sb.linesPerBurst,sb.burstCount,mode,audit);
+        };
+        ctx.xmlPhase=makeTable(tops::PhaseMode::Common,&slaveAudit);
         if (!ctx.xmlPhase.empty()) {
+            ctx.localPhase=makeTable(tops::PhaseMode::Local);
+            ctx.indexPhase=makeTable(tops::PhaseMode::Index);
+            ctx.scenePhase=makeTable(tops::PhaseMode::SceneSpeed);
+            for (auto entry:slaveAudit) {
+                const auto row=entry.toObject();
+                qDebug()<<"[BurstPhase]"<<sb.subSwath<<sb.polarization<<row["burst"].toInt()
+                        <<"FM/DC"<<row["fm"].toInt()<<row["dc"].toInt()
+                        <<"local/common"<<row["first"].toInt()<<row["referenceColumn"].toInt()
+                        <<"centre"<<row["samples"].toArray().at(1).toObject();
+            }
             ctx.xmlHz=1./xml.azimuthTimeInterval;
             qDebug()<<"[TOPS] XML phase model, bursts"<<sb.burstCount<<"mid Kt"<<ctx.xmlPhase[0][sb.rasterSize.width()/2].kt;
         } else qWarning()<<"[TOPS] XML model unavailable, measured carrier fallback";
@@ -276,6 +295,10 @@ void RegistrationServiceImpl::execute() {
         if (ok) {
             ++succeeded; lastOut = outPath;
             okPairIdx.append(i);
+            auto& geometry=ctx.qualityReport.azimuthGeometry;
+            geometry["masterPhase"]=masterAudit;
+            geometry["slavePhase"]=slaveAudit;
+            geometry["phaseMode"]=slaveAudit.isEmpty() ? "MEASURED_FALLBACK" : "COMMON_REFERENCE";
             pairQuality.append(ctx.qualityReport);
             pairBurstResults.append(ctx.burstResults);
             qDebug() << QStringLiteral("[Reg] %1 OK rmse=%2 corr=%3")
@@ -535,7 +558,12 @@ void RegistrationServiceImpl::execute() {
                 }
                 QJsonObject root;
                 root["productType"] = QStringLiteral("RegistrationQuality");
-                root["registrationVersion"]=QStringLiteral("5.4");
+                root["registrationVersion"]=QStringLiteral("5.5");
+                const auto cross=tops::comparePolarizations(pairsArr);
+                root["polarizationChecks"]=cross;
+                for (auto check:cross)
+                    qDebug()<<"[Polarization]"<<check.toObject()["subSwath"].toString()
+                            <<"shared suspects"<<check.toObject()["sharedSuspectBursts"].toArray();
                 root["created"] = QDateTime::currentDateTime().toString(Qt::ISODate);
                 root["pairs"] = pairsArr;
                 QFile f(qsarDir + "/registration_quality.json");
