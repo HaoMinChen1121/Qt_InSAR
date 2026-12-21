@@ -2,6 +2,8 @@
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QTreeWidget>
+#include <QTreeWidgetItemIterator>
+#include <QTimer>
 #include <QToolBar>
 #include <QAction>
 #include <QSlider>
@@ -92,9 +94,30 @@ void LayerPanel::setupUI()
         }
     });
 
+    // Qt internal drops may emit remove + insert instead of rowsMoved.
+    // Coalesce changes and read the tree only when the move is complete.
+    auto* orderTimer = new QTimer(this);
+    orderTimer->setSingleShot(true);
+    auto scheduleOrder = [orderTimer]() { orderTimer->start(0); };
+    connect(mTree->model(), &QAbstractItemModel::rowsRemoved, this, scheduleOrder);
+    connect(mTree->model(), &QAbstractItemModel::rowsMoved, this, scheduleOrder);
+    connect(orderTimer, &QTimer::timeout, this, [this]() {
+        emit layerOrderChanged(orderedLayerIds());
+    });
     connect(mTree, &QTreeWidget::itemChanged, this, &LayerPanel::onItemChanged);
     connect(mTree, &QTreeWidget::itemSelectionChanged, this, &LayerPanel::onItemSelectionChanged);
     connect(mTree, &QTreeWidget::customContextMenuRequested, this, &LayerPanel::onContextMenu);
+}
+
+QStringList LayerPanel::orderedLayerIds() const
+{
+    QStringList ids;
+    // Preorder includes collapsed groups. QGIS handles visibility separately.
+    for (QTreeWidgetItemIterator it(mTree); *it; ++it) {
+        const QString id = (*it)->data(0, Qt::UserRole).toString();
+        if (!id.isEmpty() && id != "__group__") ids.append(id);
+    }
+    return ids;
 }
 
 // ── 添加图层 ──
@@ -176,7 +199,13 @@ void LayerPanel::onItemChanged(QTreeWidgetItem* item, int column)
 {
     if (column != 0) return;
     QString id = item->data(0, Qt::UserRole).toString();
-    if (id == "__group__") return;
+    if (id == "__group__") {
+        // Each changed child emits visibility once, regardless of group size.
+        const auto state = item->checkState(0);
+        for (int i = 0; i < item->childCount(); ++i)
+            item->child(i)->setCheckState(0, state);
+        return;
+    }
     if (id.isEmpty()) return;
     bool visible = (item->checkState(0) == Qt::Checked);
     emit layerVisibilityChanged(id, visible);
@@ -276,21 +305,7 @@ void LayerPanel::onLayerLoaded(const QString& id, const QString& name,
         mTree->insertTopLevelItem(0, item);
     } else {
         QTreeWidgetItem* group = ensureGroup(groupName);
-        group->addChild(item);  // 加到底部，与QGIS图层树顺序一致
-
-        connect(mTree, &QTreeWidget::itemChanged, this,
-            [this, group](QTreeWidgetItem* changed, int col) {
-                if (changed == group && col == 0) {
-                    bool vis = (group->checkState(0) == Qt::Checked);
-                    for (int i = 0; i < group->childCount(); ++i) {
-                        QTreeWidgetItem* child = group->child(i);
-                        child->setCheckState(0, vis ? Qt::Checked : Qt::Unchecked);
-                        QString cid = child->data(0, Qt::UserRole).toString();
-                        if (!cid.isEmpty())
-                            emit layerVisibilityChanged(cid, vis);
-                    }
-                }
-            }, Qt::UniqueConnection);
+        group->addChild(item);
     }
 }
 

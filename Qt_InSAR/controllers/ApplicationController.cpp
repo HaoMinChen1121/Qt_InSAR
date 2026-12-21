@@ -268,7 +268,7 @@ void ApplicationController::wireConnections()
                     QgsProject::instance()->addMapLayer(layer, false);
                     QgsLayerTreeGroup* grp = QgsProject::instance()
                         ->layerTreeRoot()->findGroup(groupName);
-                    if (grp) grp->insertLayer(0, layer);
+                    if (grp) grp->addLayer(layer);  // Match LayerPanel::addChild order.
                     else QgsProject::instance()->layerTreeRoot()->insertLayer(0, layer);
                 } else {
                     // 通用栅格: QGIS 自动管理图层树
@@ -297,6 +297,10 @@ void ApplicationController::wireConnections()
         canvas->zoomToFullExtent();
         mPendingGroupName.clear();
         if (mPendingLoadCount > 0) --mPendingLoadCount;
+    });
+
+    connect(layerPanel, &LayerPanel::layerOrderChanged, this, [this]() {
+        if (!mShuttingDown) rebuildCanvasLayers();
     });
 
     connect(layerPanel, &LayerPanel::layerVisibilityChanged, this,
@@ -698,7 +702,11 @@ void ApplicationController::rebuildCanvasLayers()
 
     QgsLayerTree* root = QgsProject::instance()->layerTreeRoot();
     QList<QgsMapLayer*> visible;
-    const QStringList ids = root->findLayerIds();
+    // QgsMapCanvas draws the first layer on top. Preserve the panel order
+    // across product groups, individual bands and visibility changes.
+    QStringList ids = mMainWindow->layerPanel()->orderedLayerIds();
+    for (const QString& id : root->findLayerIds())
+        if (!ids.contains(id)) ids.append(id);  // Unmanaged project layers
     for (const QString& id : ids) {
         QgsLayerTreeLayer* node = root->findLayer(id);
         if (node && node->isVisible()) {

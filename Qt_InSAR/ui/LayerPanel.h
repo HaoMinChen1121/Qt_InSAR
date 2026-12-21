@@ -15,6 +15,8 @@ class LayerPanel : public QWidget
 public:
     explicit LayerPanel(QWidget* parent = nullptr);
 
+    QStringList orderedLayerIds() const;
+
 signals:
     void layerAddRequested(const QStringList& files);
     void layerRemoveRequested(const QStringList& ids);
