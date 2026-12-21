@@ -5,6 +5,7 @@
 #include "services/registration/steps/CoarseCorrelator.h"
 #include "dataaccess/impl/SentinelDataReader.h"
 #include <QCoreApplication>
+#include "services/registration/steps/PolynomialFitter.h"
 #include <cassert>
 #include <cstdlib>
 #include <cmath>
@@ -66,6 +67,8 @@ int main(int argc,char** argv) {
         assert(std::abs(p.aziOff-origin[b]-0.2)<1e-5);
         assert(std::abs(q[0]+q[1]*p.row/(N*L)+q[2]*p.col/W-p.aziOff)<1e-8);
     }
+    assert(PolynomialFitter().execute(ctx));
+    assert(ctx.projected.size()==N && std::abs(ctx.projected[3].aziPoly.coeffs[0]-0.2)<1e-5);
     ctx.slaveTiming.clear();
     assert(CoarseCorrelator().execute(ctx));
     assert(ctx.qualityReport.azimuthGeometry["mode"]=="ANX_ONLY");

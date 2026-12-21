@@ -277,6 +277,7 @@
     <ClInclude Include="services\registration\steps\TOPSARDeramp.h" />
     <ClInclude Include="services\registration\steps\TopsMath.h" />
     <ClInclude Include="services\registration\steps\TopsXml.h" />
+    <ClInclude Include="services\registration\steps\TopsValidity.h" />
     <ClInclude Include="services\registration\steps\TopsPairAudit.h" />
     <ClInclude Include="services\registration\steps\TopsGeometry.h" />
     <ClInclude Include="services\registration\steps\EsdCorrector.h" />

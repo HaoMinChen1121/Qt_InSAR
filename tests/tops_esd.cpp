@@ -98,9 +98,58 @@ void makeSlc(const char* path,int bursts,double shift,int width=W,bool texture=f
     GDALClose(ds);
 }
 
+void checkRangeCorrection() {
+    constexpr int width=2048,N=7;
+    RegistrationParams params;
+    params.fineWindowSize=64;
+    RegistrationStrategy strategy;
+    strategy.useFine=true;
+    SarBandDescriptor m,s;
+    m.linesPerBurst=s.linesPerBurst=L;
+    m.azimuthFmRate=s.azimuthFmRate=kt;
+    PipelineContext c;
+    c.isTopsar=true;c.strategy=&strategy;c.params=&params;
+    c.masterBand=&m;c.slaveBand=&s;
+    c.data.masterWidth=c.data.slaveWidth=width;
+    c.data.masterHeight=c.data.slaveHeight=N*L;
+    c.data.linesPerBurst=L;c.data.burstCount=N;c.data.masterAzimuthFrequency=hz;
+    GdalSlcReader mr,sr;
+    c.masterReader=&mr;c.slaveReader=&sr;
+    makeSlc("/vsimem/range.tif",N,0,width,true);
+    assert(mr.open("/vsimem/range.tif") && sr.open("/vsimem/range.tif"));
+    c.rangePoly.coeffs[0]=-0.035;
+    c.rangePoly.coeffs[2]=0.07;
+    assert(EsdCorrector().execute(c));
+    assert(c.qualityReport.esdLoop["rangeDecision"]=="APPLIED");
+    assert(std::abs(c.burstResults[0].rangePoly.coeffs[2])<0.07);
+    // Withhold support from the separate validation columns.
+    c.masterTiming.resize(N);
+    for(auto& timing:c.masterTiming) {
+        timing.firstValidSample.fill(0,L); timing.lastValidSample.fill(width-1,L);
+        timing.firstValidSample[L/2]=-1;
+    }
+    assert(EsdCorrector().execute(c));
+    assert(c.qualityReport.esdLoop["rangeDecision"]=="RETAINED");
+    assert(c.burstResults[0].rangePoly.coeffs[2]==0.07);
+    c.masterTiming.clear();
+    c.rangePoly=RangePolynomial{};
+    assert(EsdCorrector().execute(c));
+    assert(c.burstResults[0].rangePoly.coeffs[2]==0);
+    c.masterTiming.resize(N);
+    c.masterTiming[1].firstValidSample.fill(-1,L);
+    assert(!EsdCorrector().execute(c) && c.errorMessage.contains("XML mask"));
+    mr.close();sr.close();VSIUnlink("/vsimem/range.tif");
+}
+
 int main(int argc, char** argv) {
     QCoreApplication app(argc,argv);
     GDALAllRegister();
+    BurstData maskData;
+    maskData.firstValidSample.fill(5,24);maskData.lastValidSample.fill(90,24);
+    maskData.firstValidSample[7]=-1; maskData.firstValidSample[13]=20;
+    auto mask=tops::validRows(maskData,24,100,2);
+    assert(!tops::valid(&mask,9,50) && !tops::valid(&mask,11,21));
+    assert(tops::valid(&mask,11,22) && !tops::valid(&mask,11,89));
 #ifdef __AVX2__
     if (!qEnvironmentVariableIsSet("TEST_SCALAR")) sar::gSimdLevel=sar::SimdLevel::AVX2;
 #endif
@@ -232,6 +281,12 @@ int main(int argc, char** argv) {
     assert(ctx.qualityReport.burstChecks.size()==9);
     assert(ctx.qualityReport.phaseStatus=="SAMPLED_SEAMS_OK");
     assert(ctx.qualityReport.resamplingDone);
+    const auto trace=ctx.qualityReport.esdLoop["phaseTrace"].toObject();
+    assert(trace["ioSamples"].toInt()==9*3*128 && trace["ioChanges"].toInt()==0);
+    assert(trace["seams"].toArray().size()==8);
+    auto phases=trace["seams"].toArray().at(2).toObject()["windows"].toArray().at(0).toObject()["phaseRad"].toArray();
+    assert(phases.size()==3 && std::abs(phases.at(0).toDouble())>0.1 &&
+           std::abs(phases.at(1).toDouble()-phases.at(2).toDouble())<0.0001);
     // Inject a one-radian step only in the fourth persisted burst.
     auto damaged=static_cast<GDALDataset*>(GDALOpen("/vsimem/reg.tif",GA_Update));
     assert(damaged);
@@ -248,6 +303,11 @@ int main(int argc, char** argv) {
     assert(ctx.qualityReport.phaseStatus=="CHECK_SEAM_PHASE");
     assert(std::abs(ctx.qualityReport.postPhaseP95-1)<0.001);
     assert(ctx.qualityReport.seamChecks[3].toObject().value("suspectBurst").toInt()==4);
+    const auto damagedTrace=ctx.qualityReport.esdLoop["phaseTrace"].toObject();
+    assert(damagedTrace["ioChanges"].toInt()==3*128);
+    assert(ctx.qualityReport.validationStatus=="CHECK_OUTPUT_IO");
+    phases=damagedTrace["seams"].toArray().at(2).toObject()["windows"].toArray().at(0).toObject()["phaseRad"].toArray();
+    assert(std::abs(phases.at(2).toDouble()-phases.at(1).toDouble())>0.99);
     // Textureless patches must not assert intensity convergence.
     strategy.useFine=true;
     assert(EsdCorrector().execute(ctx));
@@ -299,4 +359,5 @@ int main(int argc, char** argv) {
     assert(EsdCorrector().execute(ctx));
     assert(!ctx.esdApplied && ctx.burstResults.size()==1);
     checkTrends();
+    checkRangeCorrection();
 }

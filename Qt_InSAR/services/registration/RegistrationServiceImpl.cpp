@@ -205,9 +205,11 @@ void RegistrationServiceImpl::execute() {
         };
         ctx.xmlPhase=makeTable(tops::PhaseMode::Common,&slaveAudit);
         if (!ctx.xmlPhase.empty()) {
-            ctx.localPhase=makeTable(tops::PhaseMode::Local);
-            ctx.indexPhase=makeTable(tops::PhaseMode::Index);
-            ctx.scenePhase=makeTable(tops::PhaseMode::SceneSpeed);
+            if (qEnvironmentVariableIntValue("INSAR_PHASE_TRIALS")==1) {
+                ctx.localPhase=makeTable(tops::PhaseMode::Local);
+                ctx.indexPhase=makeTable(tops::PhaseMode::Index);
+                ctx.scenePhase=makeTable(tops::PhaseMode::SceneSpeed);
+            }
             for (auto entry:slaveAudit) {
                 const auto row=entry.toObject();
                 qDebug()<<"[BurstPhase]"<<sb.subSwath<<sb.polarization<<row["burst"].toInt()
@@ -558,7 +560,7 @@ void RegistrationServiceImpl::execute() {
                 }
                 QJsonObject root;
                 root["productType"] = QStringLiteral("RegistrationQuality");
-                root["registrationVersion"]=QStringLiteral("5.5");
+                root["registrationVersion"]=QStringLiteral("5.6");
                 const auto cross=tops::comparePolarizations(pairsArr);
                 root["polarizationChecks"]=cross;
                 for (auto check:cross)

@@ -1,5 +1,6 @@
 #include <QJsonObject>
 #include "QualityEvaluator.h"
+#include "EsdCorrector.h"
 #include "TopsMath.h"
 #include "dataaccess/impl/SentinelDataReader.h"
 #include "../PipelineContext.h"
@@ -58,8 +59,7 @@ void verifySeams(PipelineContext& ctx,QualityReport& report,GdalSlcReader& maste
                  GdalSlcReader& output,bool cache) {
     const int L=ctx.data.linesPerBurst, N=ctx.data.burstCount;
     const int width=qMin(ctx.data.masterWidth,ctx.data.slaveWidth);
-    const int bins=qMin(16,width/64);
-    if (N<2 || bins<1 || L<=0) return;
+    if (N<2 || width<64 || L<=0) return;
     const double hz=ctx.data.masterAzimuthFrequency>0 ? ctx.data.masterAzimuthFrequency : ctx.params->masterPrf;
     if (!(hz>0 && std::isfinite(hz))) return;
     const auto& band=*ctx.masterBand;
@@ -73,9 +73,10 @@ void verifySeams(PipelineContext& ctx,QualityReport& report,GdalSlcReader& maste
         const double fraction=cycle*hz-std::round(cycle*hz);
         const int overlap=tops::overlap(L,cycle,hz);
         CircularStats seam;
+        const int bins=ctx.seamBins(b);
         const int h=qMax(0,overlap-8);
         for(int j=0;j<bins && h>=8;++j) {
-            const auto win=tops::seamWindow(width,bins,j,tops::SeamZone::Final);
+            const auto win=ctx.seamSample(b,bins,j,tops::SeamZone::Final);
             const int x=win.x,w=win.width;
             auto read=[&](int y) {
                 QVector<std::complex<float>> m(w*h);
@@ -205,6 +206,7 @@ void postCoregCheck(PipelineContext& ctx, QualityReport& r)
         // resampled output against master amplitudes using signed ZNCC lags.
         const int L=ctx.data.linesPerBurst, W=ctx.data.masterWidth;
         verifySeams(ctx,r,mR,sR,cache);
+        r.esdLoop["phaseTrace"]=EsdCorrector::trace(ctx,mR,sR);
         qDebug()<<"[DFT] accepted / candidates"<<r.dftAccepted<<r.dftCandidates<<"rejected"<<r.dftRejected;
         const int n=qMin(192,qMin(L/2,W/6));
         if (n<32) return;
@@ -529,7 +531,9 @@ bool QualityEvaluator::execute(PipelineContext& ctx) {
             r.seamWarning ? "CHECK_SEAM_PHASE" :
             r.phaseSeams*2<=N-1 || r.postPhaseStd<0 ? "PHASE_UNVERIFIED" :
             r.phaseSeams==N-1 ? "SAMPLED_SEAMS_OK" : "PARTIAL_SEAM_COVERAGE";
-        level=weak ? "UNVERIFIED" : large ? "CHECK_OFFSETS" :
+        const auto trace=r.esdLoop.value("phaseTrace").toObject();
+        const bool ioError=trace["ioReadErrors"].toInt()>0 || trace["ioChanges"].toInt()>0;
+        level=ioError ? "CHECK_OUTPUT_IO" : weak ? "UNVERIFIED" : large ? "CHECK_OFFSETS" :
               ctx.strategy && ctx.strategy->useFine && !r.amplitudeConverged ? "NOT_CONVERGED" :
               r.seamWarning ? "CHECK_SEAM_PHASE" :
               r.trendWarning ? "CHECK_LOCAL_GEOMETRY" :

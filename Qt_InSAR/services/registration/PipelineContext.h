@@ -2,6 +2,7 @@
 #define PIPELINECONTEXT_H
 
 #include "steps/TopsXml.h"
+#include "steps/TopsValidity.h"
 #include "domain/params/RegistrationParams.h"
 #include "dataaccess/ISarProduct.h"
 #include "types/RegistrationTypes.h"
@@ -78,6 +79,53 @@ struct PipelineContext {
     tops::PhaseTable localPhase,indexPhase,scenePhase;
     double xmlHz=0;
     QVector<BurstData> masterTiming, slaveTiming;
+    QVector<BurstRegResult> projected,amplitude;
+    QVector<OffsetPoint> projectedPoints;
+    QVector<AzimuthPolynomial> projectedAzimuth;
+    std::vector<tops::Mask> targetMasks,sourceMasks;
+    struct RowProbe { int x,y; QVector<std::complex<float>> values; };
+    QVector<RowProbe> rowProbes;
+    QJsonArray roundTrip;
+    double traceKt=0;
+    bool traceReady=false;
+    void prepareMasks() {
+        const int n=data.burstCount,L=data.linesPerBurst;
+        targetMasks.assign(n,{}); sourceMasks.assign(n,{});
+        for (int b=0;b<n;++b) {
+            if (b<masterTiming.size())
+                targetMasks[b]=tops::validRows(masterTiming[b],L,data.masterWidth,0);
+            const int j=slaveRowFor(b*L)/L;
+            if (j<slaveTiming.size())
+                sourceMasks[b]=tops::validRows(slaveTiming[j],L,data.slaveWidth,qMax(1,params->sincWindowSize));
+        }
+    }
+    const tops::Mask* mask(int b,bool source) const {
+        const auto& masks=source ? sourceMasks : targetMasks;
+        return b>=0 && b<int(masks.size()) ? &masks[b] : nullptr;
+    }
+    // Use the common XML range of the two master bursts. Pixel validity
+    // at mapped secondary coordinates is still checked after projection.
+    tops::Bounds seamRange(int b) const {
+        tops::Bounds bounds{0,qMin(data.masterWidth,data.slaveWidth)-1};
+        for(int i=b-1;i<=b;++i) {
+            const auto* m=mask(i,false);
+            if (!m) continue;
+            for(auto row:*m) if (row.hi>=row.lo) {
+                bounds.lo=qMax(bounds.lo,row.lo);bounds.hi=qMin(bounds.hi,row.hi);
+            }
+        }
+        return bounds;
+    }
+    int seamBins(int b) const {
+        const auto r=seamRange(b);
+        return qMax(0,qMin(24,(r.hi-r.lo+1)/64));
+    }
+    tops::SeamWindow seamSample(int b,int bins,int bin,tops::SeamZone zone) const {
+        const auto r=seamRange(b);
+        auto win=tops::seamWindow(r.hi-r.lo+1,bins,bin,zone);
+        win.x+=r.lo;
+        return win;
+    }
     double masterCycle(int b,double fallback) const {
         if(b<1 || b>=masterTiming.size()) return fallback;
         const auto &u=masterTiming[b-1], &v=masterTiming[b];

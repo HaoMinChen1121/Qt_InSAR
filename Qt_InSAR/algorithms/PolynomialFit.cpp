@@ -187,3 +187,9 @@ bool fitReducedPolynomial(const QVector<OffsetPoint>& points,
     aPoly.rmse = std::sqrt(ssA / N);
     return true;
 }
+
+// Geometry-only diagnostic must not consume RANSAC random draws.
+bool fitProjectedRange(const QVector<OffsetPoint>& points,int w,int h,RangePolynomial& result) {
+    AzimuthPolynomial unused;
+    return fitOnce(points,w,h,1,result,unused);
+}

@@ -112,4 +112,27 @@ inline void rotateXml(sar::ComplexSoAView view,const BurstCarrier& model) {
         view.re[i]=z.real(); view.im[i]=z.imag();
     }
 }
+// Capture a grid before in-place deramp, then test the actual inverse
+// rotation at the same integer coordinates. Skip zero-filled margins.
+inline QJsonObject rotateChecked(sar::ComplexSoAView view,const BurstCarrier& model,int burst) {
+    struct Probe { int index; std::complex<float> raw; };
+    std::vector<Probe> probes;
+    for (int y=0;y<model.lines;y+=std::max(1,model.lines/32))
+        for (int x=0;x<model.width;x+=std::max(1,model.width/32)) {
+            const int i=y*model.width+x;
+            const std::complex<float> z(view.re[i],view.im[i]);
+            if (std::norm(z)>0) probes.push_back({i,z});
+        }
+    rotateXml(view,model);
+    double error=0;
+    for (const auto& p:probes) {
+        const int i=p.index;
+        auto restored=model.restore({view.re[i],view.im[i]},i%model.width,i/model.width);
+        error=std::max(error,double(std::abs(restored-p.raw)/std::abs(p.raw)));
+    }
+    QJsonObject row{{"slaveBurst",burst+1},{"samples",int(probes.size())}};
+    if (!probes.empty()) row["maxRelativeError"]=error;
+    return row;
+}
+
 }

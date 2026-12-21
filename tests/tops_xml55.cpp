@@ -2,6 +2,7 @@
 #include "dataaccess/annotation/SlcAnnotationReader.h"
 #include "services/registration/steps/TopsXml.h"
 #include <cassert>
+#include "services/registration/steps/TopsValidity.h"
 #include <cstdio>
 int main(int n,char** argv) {
     assert(n==13);
@@ -24,6 +25,12 @@ int main(int n,char** argv) {
             assert(ref==audit.at(0).toObject()["referenceColumn"].toInt());
             assert(row["fm"].toInt()==b+(iw3?1:2) && row["dc"].toInt()==row["fm"].toInt());
             assert(std::abs(mainTable[b][ref].reference-a.linesPerBurst*a.azimuthTimeInterval/2)<1e-12);
+            const auto mask=tops::validRows(a.burstList[b],a.linesPerBurst,a.samplesPerBurst,8);
+            assert(mask.size()==size_t(a.linesPerBurst));
+            int usable=0;
+            for (auto bounds:mask) if(bounds.hi>=bounds.lo) ++usable;
+            assert(usable>1400 && usable<a.linesPerBurst);
+            assert(mask[a.linesPerBurst/2].contains(a.samplesPerBurst/2));
             auto c=mainTable[b][a.samplesPerBurst/2];
             printf("%s %d %d %.12f %.12f %.12f\n",argv[i],b+1,ref,c.kt,c.dc,c.reference);
         }

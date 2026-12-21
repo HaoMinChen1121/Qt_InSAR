@@ -27,7 +27,8 @@ int main(){
     const double ph=-pi*ka*rot/(ka-rot)*.064*.064;
     assert(std::abs(model.phase(3,0)-ph)<1e-10);
     std::vector<float> re(8192,1),im(8192);
-    tops::rotateXml({re.data(),im.data(),8192},model);
+    auto check=tops::rotateChecked({re.data(),im.data(),8192},model,0);
+    assert(check["samples"].toInt()>0 && check["maxRelativeError"].toDouble()<1e-5);
     for(int i=0;i<8192;++i)
         assert(std::abs(model.restore({re[i],im[i]},i%128,i/128)-1.f)<1e-5);
     a.orbitList.clear();
