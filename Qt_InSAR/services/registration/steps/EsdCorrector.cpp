@@ -42,11 +42,12 @@ bool interferogram(PipelineContext& ctx, int b, int top, int h, int x, int w,
         if (m.size()!=w*h || s.size()!=w*h) return false;
     }
     const auto& band = *ctx.slaveBand;
+    const int sw = ctx.data.slaveWidth;
     const auto phase = [&](double col, double row) {
         // Match DerampCore's 16-column rate blocks.
         const int start = int(col)/16*16;
-        const double center = start + qMin(16, W-start)*0.5;
-        const double rate = tops::rate(center,W,band.nearRange,band.rangeSpacing,
+        const double center = start + qMin(16, sw-start)*0.5;
+        const double rate = tops::rate(center,sw,band.nearRange,band.rangeSpacing,
                                        kt,band.azimuthFmRate);
         const double t = (row - L*0.5)/hz;
         return M_PI*rate*t*t;
@@ -104,16 +105,17 @@ bool EsdCorrector::execute(PipelineContext& ctx) {
     }
     if (N<2 || !ctx.strategy || ctx.strategy->azimuthCorrection!=AzimuthCorrection::ESD) return true;
     const auto& band = *ctx.slaveBand;
+    const int sw = ctx.data.slaveWidth;
     const double hz = ctx.data.masterAzimuthFrequency>0 ? ctx.data.masterAzimuthFrequency : ctx.params->masterPrf;
-    if (!(hz>0) || W!=ctx.data.slaveWidth || L!=band.linesPerBurst ||
+    if (!(hz>0) || qMin(W,sw)<64 || L!=band.linesPerBurst ||
         (ctx.useBurstCache && qEnvironmentVariableIntValue("INSAR_SLAVE_PROFILE")==1)) {
         qWarning() << "[ESD] incompatible timing, grid or phase profile, retaining geometry";
         return true;
     }
     double kt = ctx.derampRate;
     if (!ctx.useBurstCache) {
-        const int width = qMin(W,512);
-        const auto data = ctx.slaveReader->readBandWindow(0,(W-width)/2,ctx.slaveRowFor((N/2)*L),width,L);
+        const int width = qMin(sw,512);
+        const auto data = ctx.slaveReader->readBandWindow(0,(sw-width)/2,ctx.slaveRowFor((N/2)*L),width,L);
         double confidence=0;
         if (data.size()==width*L) {
             const double estimate = sar::measureAzimuthFmRateAos(data.constData(),width,L,hz,L*0.5,&confidence);
@@ -134,10 +136,11 @@ bool EsdCorrector::execute(PipelineContext& ctx) {
         const int h=cap>0 ? qMin(cap,overlap) : overlap;
         if (h<4) continue;
         const int skip=(overlap-h)/2;
-        const int bins=qMin(16,W/64);
+        const int common=qMin(W,sw);
+        const int bins=qMin(16,common/64);
         for (int bin=0; bin<bins; ++bin) {
-            const int w=qMin(512,W/bins);
-            const int x=(2*bin+1)*W/(2*bins)-w/2;
+            const int w=qMin(512,common/bins);
+            const int x=(2*bin+1)*common/(2*bins)-w/2;
             QVector<Complex> a,d;
             if (!interferogram(ctx,b-1,L-overlap+skip,h,x,w,hz,kt,a) ||
                 !interferogram(ctx,b,skip,h,x,w,hz,kt,d)) continue;
@@ -154,7 +157,7 @@ bool EsdCorrector::execute(PipelineContext& ctx) {
             if (!(coherence>=0.3)) continue;
             // Raw chirp convention in DerampCore is exp(-i*pi*kt*t^2).
             const double df=ctx.params->deltaFdoppler!=0 ? ctx.params->deltaFdoppler :
-                -tops::rate(x+w*0.5,W,band.nearRange,band.rangeSpacing,kt,band.azimuthFmRate)*cycle;
+                -tops::rate(x+w*0.5,sw,band.nearRange,band.rangeSpacing,kt,band.azimuthFmRate)*cycle;
             if (!std::isfinite(df) || std::abs(df)<1e-6) continue;
             const double shift=tops::azShift(std::arg(sum),df,hz);
             if (!std::isfinite(shift) || std::abs(shift)>0.5) continue;
