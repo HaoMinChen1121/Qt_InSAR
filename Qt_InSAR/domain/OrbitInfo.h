@@ -11,6 +11,7 @@ struct OrbitStateVector
     double relativeTime; // 相对第一轨秒数 (插值用)
     double x, y, z;      // 位置 (m)
     double vx, vy, vz;   // 速度 (m/s)
+    int subMsUs=0;
 };
 
 struct OrbitInfo

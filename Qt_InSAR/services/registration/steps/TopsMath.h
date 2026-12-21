@@ -25,6 +25,17 @@ inline double median(std::vector<Observation> v) {
     return 0;
 }
 
+// Top of the earlier burst is rounded to an integer read row. Evaluate
+// its complex interferogram at the residual lag to align ground times.
+template<class Samples>
+inline std::complex<double> aligned(const Samples& a,int i,int width,double fraction) {
+    const std::complex<double> z=a[i];
+    if(std::abs(fraction)<1e-9 || !std::norm(z)) return z;
+    const int j=i+(fraction>0?width:-width);
+    if(j<0 || j>=int(a.size()) || !std::norm(a[j])) return {};
+    return z+(std::complex<double>(a[j])-z)*std::abs(fraction);
+}
+
 inline int overlap(int lines, double cycle, double hz) {
     const double n = cycle * hz;
     if (!(n > 0 && n < lines)) return 0;

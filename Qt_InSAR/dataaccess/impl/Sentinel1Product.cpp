@@ -549,7 +549,7 @@ static bool parseAnnotationFromReader(SlcAnnotationReader& reader,
     if (mOrbitVectors.isEmpty() && !ann.orbitList.isEmpty()) {
         for (const auto& ov : ann.orbitList) {
             OrbitStateVector sv;
-            sv.utcTime = ov.utcTime; sv.relativeTime = ov.relativeTime;
+            sv.subMsUs=ov.subMsUs; sv.utcTime = ov.utcTime; sv.relativeTime = ov.relativeTime;
             sv.x = ov.posX; sv.y = ov.posY; sv.z = ov.posZ;
             sv.vx = ov.velX; sv.vy = ov.velY; sv.vz = ov.velZ;
             mOrbitVectors.append(sv);
@@ -558,6 +558,8 @@ static bool parseAnnotationFromReader(SlcAnnotationReader& reader,
     double nearRange = ann.slantRangeTime * 299792458.0 / 2.0;
     mSensorInfo.nearRange = nearRange;
     mParsedNearRangeBySwath[swathName] = nearRange;
+    // The annotated time interval defines the actual output raster grid.
+    if (ann.azimuthTimeInterval>0) ann.azimuthFrequency=1./ann.azimuthTimeInterval;
     if (ann.azimuthFrequency > 0) {
         mSensorInfo.prf = ann.azimuthFrequency;
         mParsedAzimuthFreqBySwath[swathName] = ann.azimuthFrequency;

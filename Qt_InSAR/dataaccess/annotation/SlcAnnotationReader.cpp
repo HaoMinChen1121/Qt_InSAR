@@ -139,27 +139,18 @@ QVector<double> SlcAnnotationReader::parsePolynomial(const QString& text)
     return coeffs;
 }
 
+static int fractionalUs(const QString& s) {
+    int usec=0;
+    for(int i=20;i<26;++i)
+        usec=usec*10+(i<s.size() && s.at(19)=='.' && s.at(i).isDigit() ? s.at(i).digitValue() : 0);
+    return usec;
+}
+
 QDateTime SlcAnnotationReader::parseIso8601(const QString& s)
 {
-    if (s.isEmpty()) return QDateTime();
-    // Qt5 支持 yyyy-MM-ddTHH:mm:ss.zzz (毫秒)
-    // 微秒格式: yyyy-MM-ddTHH:mm:ss.zzzzzz — 截断到毫秒 + 手动补微秒
-    QDateTime dt = QDateTime::fromString(s.left(23), "yyyy-MM-ddTHH:mm:ss.zzz");
-    if (!dt.isValid())
-        dt = QDateTime::fromString(s.left(19), "yyyy-MM-ddTHH:mm:ss");
-    if (dt.isValid()) {
-        // 微秒部分 (第 4-6 位小数), 换算成毫秒叠加
-        // 修复: 原实现把微秒×1000 后直接当毫秒加 (误差可达 ±1s, 会破坏
-        // burst 时间差/重叠计算 — 2026-08-14 实测 deburst 重叠全乱)
-        int dotIdx = s.indexOf('.');
-        if (dotIdx > 0 && s.length() > dotIdx + 4) {
-            double usec = s.mid(dotIdx + 4, 3).toInt();          // 微秒
-            if (s.length() > dotIdx + 7)
-                usec += s.mid(dotIdx + 7, 3).toInt() / 1000.0;   // 纳秒
-            dt = dt.addMSecs(usec / 1000.0);
-        }
-    }
-    return dt;
+    auto dt=QDateTime::fromString(s.left(19),"yyyy-MM-ddTHH:mm:ss");
+    dt.setTimeSpec(Qt::UTC);
+    return dt.addMSecs(fractionalUs(s)/1000);
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -231,7 +222,7 @@ QVector<OrbitVector> SlcAnnotationReader::readOrbitVectorsNoReset()
         QXmlStreamAttributes attrs = mXml->attributes();
         int expected = attrs.value("count").toInt();
 
-        QDateTime refTime;
+        QDateTime refTime; int refUs=0;
         while (!(mXml->isEndElement() && mXml->name() == "orbitList")) {
             mXml->readNext();
             if (mXml->isStartElement() && mXml->name() == "orbit") {
@@ -241,9 +232,11 @@ QVector<OrbitVector> SlcAnnotationReader::readOrbitVectorsNoReset()
                     if (mXml->isStartElement()) {
                         QStringRef n = mXml->name();
                         if (n == "time") {
-                            ov.utcTime = parseIso8601(readElementText());
-                            if (!refTime.isValid()) refTime = ov.utcTime;
-                            ov.relativeTime = refTime.secsTo(ov.utcTime);
+                            const auto raw=readElementText();
+                            ov.utcTime=parseIso8601(raw);
+                            ov.subMsUs=fractionalUs(raw)%1000;
+                            if (!refTime.isValid()) { refTime=ov.utcTime; refUs=ov.subMsUs; }
+                            ov.relativeTime=refTime.msecsTo(ov.utcTime)*0.001+(ov.subMsUs-refUs)*1e-6;
                         } else if (n == "frame") {
                             ov.frame = readElementText();
                         } else if (n == "position") {
@@ -405,8 +398,11 @@ QVector<BurstData> SlcAnnotationReader::readBurstTimingNoReset()
                 mXml->readNext();
                 if (mXml->isStartElement()) {
                     QStringRef n = mXml->name();
-                    if (n == "azimuthTime")
-                        bd.azimuthTime = parseIso8601(readElementText());
+                    if (n == "azimuthTime") {
+                        const auto raw=readElementText();
+                        bd.azimuthTime=parseIso8601(raw);
+                        if(raw.size()>=26 && raw.at(25).isDigit()) bd.subMsUs=fractionalUs(raw)%1000;
+                    }
                     else if (n == "azimuthAnxTime")
                         bd.azimuthAnxTime = readElementText().toDouble();
                     else if (n == "sensingTime")

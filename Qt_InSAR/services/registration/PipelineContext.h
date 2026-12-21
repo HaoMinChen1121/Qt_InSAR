@@ -76,6 +76,14 @@ struct PipelineContext {
     double derampRate = 0;
     tops::PhaseTable xmlPhase;
     double xmlHz=0;
+    QVector<BurstData> masterTiming, slaveTiming;
+    double masterCycle(int b,double fallback) const {
+        if(b<1 || b>=masterTiming.size()) return fallback;
+        const auto &u=masterTiming[b-1], &v=masterTiming[b];
+        if(u.subMsUs<0 || v.subMsUs<0) return fallback;
+        const double dt=u.azimuthTime.msecsTo(v.azimuthTime)*0.001+(v.subMsUs-u.subMsUs)*1e-6;
+        return dt>0 ? dt : fallback;
+    }
     void attachPhase(tops::BurstCarrier& carrier,int slaveIndex) const {
         if (!xmlPhase.empty()) {
             carrier.columns=xmlPhase.at(slaveIndex).data();

@@ -44,6 +44,12 @@ int main(){
     assert(refineTopsDft(m.data(),s.data(),n,x,y));
     std::cout<<"DFT "<<x<<" "<<y<<std::endl;
     assert(std::abs(x-.18)<.005 && std::abs(y+.13)<.005);
+    m[7]=0;
+    x=.16; y=-.12;
+    assert(refineTopsDft(m.data(),s.data(),n,x,y));
     x=-.1; y=.2;
-    assert(!refineTopsDft(m.data(),s.data(),n,x,y) && x==-.1 && y==.2);
+    const char* reason=nullptr;
+    assert(!refineTopsDft(m.data(),s.data(),n,x,y,&reason) && x==-.1 && y==.2 && reason);
+    std::fill(m.begin(),m.end(),0.f);
+    assert(!refineTopsDft(m.data(),s.data(),n,x,y,&reason) && std::string(reason)=="coverage");
 }

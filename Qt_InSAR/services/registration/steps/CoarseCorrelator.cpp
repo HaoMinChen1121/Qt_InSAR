@@ -229,8 +229,8 @@ bool stateAt(const QList<OrbitStateVector>& vectors, const QDateTime& start,
         const auto& a=vectors[i-1];
         const auto& b=vectors[i];
         if (!a.utcTime.isValid() || !b.utcTime.isValid()) continue;
-        const double dt=a.utcTime.msecsTo(b.utcTime)*0.001;
-        const double t=seconds+a.utcTime.msecsTo(start)*0.001;
+        const double dt=a.utcTime.msecsTo(b.utcTime)*0.001+(b.subMsUs-a.subMsUs)*1e-6;
+        const double t=seconds+a.utcTime.msecsTo(start)*0.001-a.subMsUs*1e-6;
         if (dt<=0 || t<0 || t>dt) continue;
         out=tops::hermite({{a.x,a.y,a.z},{a.vx,a.vy,a.vz}},
                           {{b.x,b.y,b.z},{b.vx,b.vy,b.vz}},dt,t/dt);
@@ -254,8 +254,6 @@ bool heightAt(const PipelineContext& ctx, tops::Vec p, double& h) {
 }
 
 // Project a complete control grid or keep the original geometry for that burst.
-// QDateTime has only millisecond resolution. Anchor the azimuth intercept to
-// ANX and use differential orbit times for the spatial slopes.
 bool projectGrid(PipelineContext& ctx, int b, int first, int count, int cols) {
     const auto& m=*ctx.masterBand;
     const auto& s=*ctx.slaveBand;
@@ -264,6 +262,10 @@ bool projectGrid(PipelineContext& ctx, int b, int first, int count, int cols) {
         || !(m.rangeSpacing>0 && s.rangeSpacing>0 && m.nearRange>0 && s.nearRange>0
              && m.azimuthFrequency>0 && s.azimuthFrequency>0)) return false;
     const int L=ctx.data.linesPerBurst;
+    const bool precise=b<ctx.masterTiming.size() && j<ctx.slaveTiming.size()
+        && ctx.masterTiming[b].subMsUs>=0 && ctx.slaveTiming[j].subMsUs>=0;
+    const double mt=precise ? ctx.masterTiming[b].subMsUs*1e-6 : 0;
+    const double st=precise ? ctx.slaveTiming[j].subMsUs*1e-6 : 0;
     QVector<double> range(count), az(count);
     int demHits=0;
     for (int k=0; k<count; ++k) {
@@ -272,7 +274,7 @@ bool projectGrid(PipelineContext& ctx, int b, int first, int count, int cols) {
         const double t=line/m.azimuthFrequency;
         const double distance=m.nearRange+pt.col*m.rangeSpacing;
         tops::State sat;
-        if (!stateAt(ctx.params->masterOrbitVectors,m.burstAzimuthTimes[b],t,sat)) return false;
+        if (!stateAt(ctx.params->masterOrbitVectors,precise?ctx.masterTiming[b].azimuthTime:m.burstAzimuthTimes[b],t+mt,sat)) return false;
         tops::Vec p;
         if (!tops::ground(sat,distance,0,p)) return false;
         double height=0;
@@ -287,7 +289,7 @@ bool projectGrid(PipelineContext& ctx, int b, int first, int count, int cols) {
         }
         double ts=t, rs=0;
         if (!tops::project(p,[&](double time,tops::State& state) {
-            return stateAt(ctx.params->slaveOrbitVectors,s.burstAzimuthTimes[j],time,state);
+            return stateAt(ctx.params->slaveOrbitVectors,precise?ctx.slaveTiming[j].azimuthTime:s.burstAzimuthTimes[j],time+st,state);
         },ts,rs)) return false;
         range[k]=(rs-s.nearRange)/s.rangeSpacing-pt.col;
         az[k]=ts*s.azimuthFrequency-line;
@@ -302,6 +304,20 @@ bool projectGrid(PipelineContext& ctx, int b, int first, int count, int cols) {
     const double dy=(az[count-cols]-az[0])*H/(bottom.row-left.row);
     AzimuthPolynomial model;
     model.coeffs[0]=ctx.initialOffsets[b].aziOff-0.5*dx-dy*(b+0.5)*L/H;
+    if(precise) {
+        // Robust intercept using all projected points in this burst.
+        std::vector<double> intercepts;
+        for(int k=0;k<count;++k) {
+            const auto& p=ctx.offsetPoints[first+k];
+            intercepts.push_back(az[k]-dy*p.row/H-dx*p.col/W);
+        }
+        std::sort(intercepts.begin(),intercepts.end());
+        double intercept=intercepts[count/2];
+        double change=intercept-model.coeffs[0];
+        qDebug()<<"[Timing] burst"<<b+1<<"projected minus ANX (px)"<<change;
+        if(std::abs(change)<5) model.coeffs[0]=intercept;
+        else qWarning()<<"[Timing] retaining ANX, projection outside search radius";
+    }
     model.coeffs[1]=dy;
     model.coeffs[2]=dx;
     for (int k=0;k<count;++k) {
