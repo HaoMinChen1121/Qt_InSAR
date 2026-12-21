@@ -47,7 +47,9 @@ struct PipelineContext {
                 sIdx = burstPairs[b].slaveBurstIdx;
         }
         int sL = slaveBand->linesPerBurst > 0 ? slaveBand->linesPerBurst : mL;
-        int sRow0 = (slaveBand->burstStartLines.size() > sIdx)
+        // Sentinel-1 TOPS TIFFs contain packed bursts. Old metadata may
+        // include the TIFF header in the first line of every burst.
+        const int sRow0 = isTopsar ? sIdx * sL : (slaveBand->burstStartLines.size() > sIdx)
             ? slaveBand->burstStartLines[sIdx] : sIdx * sL;
         if (local >= sL) local = sL - 1;
         return sRow0 + local;

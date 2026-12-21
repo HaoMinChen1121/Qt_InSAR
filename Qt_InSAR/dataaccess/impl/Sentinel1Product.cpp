@@ -580,8 +580,9 @@ static bool parseAnnotationFromReader(SlcAnnotationReader& reader,
         QVector<int> bStarts; QVector<QDateTime> bTimes; QVector<qint64> bOffsets;
         QVector<double> bAnxTimes; QVector<qint64> bAbsIds; QVector<QDateTime> bSensingTimes;
         for (const auto& bd : ann.burstList) {
-            int fl = (bd.byteOffset > 0 && mParsedSamplesPerBurst > 0)
-                ? static_cast<int>(bd.byteOffset / (mParsedSamplesPerBurst * 4LL)) : 0;
+            // TIFF byteOffset includes the IFD and strip tables. GDAL and SDR
+            // address decoded rows, starting at zero in the first burst.
+            const int fl = int(bStarts.size()) * ann.linesPerBurst;
             bStarts.append(fl); bOffsets.append(bd.byteOffset);
             bTimes.append(bd.azimuthTime);
             bAnxTimes.append(bd.azimuthAnxTime);

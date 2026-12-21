@@ -314,15 +314,12 @@ bool SincResampler::resampleTopsar(PipelineContext& ctx) {
             && ctx.burstPairs[b].slaveBurstIdx < sN)
             slaveBurstIdx = ctx.burstPairs[b].slaveBurstIdx;
         int sL = ctx.slaveBand->linesPerBurst > 0 ? ctx.slaveBand->linesPerBurst : L;
-        int slaveRow0 = slaveBurstIdx * sL;
-        const auto& sStarts = ctx.slaveBand->burstStartLines;
-        if (sStarts.size() > slaveBurstIdx)
-            slaveRow0 = sStarts[slaveBurstIdx];
-
+        const int slaveRow0 = ctx.slaveRowFor(burstRow0);
         // Adjacent bursts overlap in time. Never treat their TIFF rows as
         // consecutive samples of the same chirp.
         if (slaveRow0 < 0 || sL <= 0 || slaveRow0 + sL > sH) {
-            ctx.errorMessage = "Invalid slave burst extent";
+            ctx.errorMessage = QStringLiteral("Invalid slave burst extent: index=%1 start=%2 lines=%3 height=%4")
+                .arg(slaveBurstIdx).arg(slaveRow0).arg(sL).arg(sH);
             return false;
         }
         // ── 获取 burst SoA 数据 ──
@@ -473,7 +470,11 @@ bool SincResampler::resampleTopsar(PipelineContext& ctx) {
         // ── 写出 ──
         st.start();
         for (const auto& row : allRows) {
-            writer.writeRow(row.first, row.second);
+            if (!writer.writeRow(row.first, row.second)) {
+                ctx.errorMessage = QStringLiteral("Cannot write output row %1 to %2")
+                    .arg(row.first).arg(ctx.outputPath);
+                return false;
+            }
             if (row.first % step == 0) QApplication::processEvents();
         }
         qint64 writeUs = st.nsecsElapsed() / 1000;
@@ -485,6 +486,7 @@ bool SincResampler::resampleTopsar(PipelineContext& ctx) {
             .arg(b+1).arg(readUs/1000).arg(derampUs/1000).arg(sincUs/1000).arg(writeUs/1000));
     }
 
+    if (!writer.flush()) { ctx.errorMessage = writer.lastError(); return false; }
     qint64 totalMs = totalTimer.nsecsElapsed() / 1000000;
     sincProfileLog(QStringLiteral("[Step9 TIMING] %1 bursts | read:%2ms deramp:%3ms sinc:%4ms write:%5ms total:%6ms")
         .arg(N).arg(totalReadUs/1000).arg(totalDerampUs/1000).arg(totalSincUs/1000).arg(totalWriteUs/1000).arg(totalMs));
