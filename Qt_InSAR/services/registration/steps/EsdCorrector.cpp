@@ -133,18 +133,10 @@ bool interferogram(PipelineContext& ctx, int b, int top, int h, int x, int w,
     }
     const auto& band = *ctx.slaveBand;
     const int sw = ctx.data.slaveWidth;
-    const auto phase = [&](double col, double row) {
-        // Match DerampCore's 16-column rate blocks.
-        const int start = int(col)/16*16;
-        const double center = start + qMin(16, sw-start)*0.5;
-        const double rate = tops::rate(center,sw,band.nearRange,band.rangeSpacing,
-                                       kt,band.azimuthFmRate);
-        const double t = (row - L*0.5)/hz;
-        return M_PI*rate*t*t;
-    };
+    const tops::BurstCarrier carrier{sw,L,hz,kt,band.nearRange,band.rangeSpacing,band.azimuthFmRate};
     if (!ctx.useBurstCache) {
         for (int r=0; r<h; ++r) for (int c=0; c<w; ++c)
-            s[r*w+c] *= std::polar(1.f, float(phase(x+c,top+r)));
+            s[r*w+c] *= std::polar(1.f, float(carrier.phase(x+c,top+r)));
     }
     out.fill(Complex{}, w*h);
     const auto& br = ctx.burstResults[b];
@@ -167,7 +159,7 @@ bool interferogram(PipelineContext& ctx, int b, int top, int h, int x, int w,
             Complex z = (1-fy)*((1-fx)*Complex(s[k])+fx*Complex(s[k+1]))
                         + fy*((1-fx)*Complex(s[k+w])+fx*Complex(s[k+w+1]));
             // Only the ESD measurement needs the original slave phase.
-            z *= std::polar(1.0,-phase(x+u,top+v));
+            z *= std::polar(1.0,-carrier.phase(x+u,top+v));
             out[r*w+c] = Complex(m[r*w+c])*std::conj(z);
         }
     }

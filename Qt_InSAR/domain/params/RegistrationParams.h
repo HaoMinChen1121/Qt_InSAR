@@ -76,6 +76,28 @@ struct RegistrationParams
     // ── 兼容旧UI路径字段 ──
     QString   masterPath;   // 用于对话框显示
     QString   slavePath;
+
+    // Keep legacy fields for saved projects, but never inherit algorithm overrides.
+    void useAutomaticIwRegistration() {
+        level = ProcessingLevel::High;
+        coarseCorrOverride.reset();
+        RegistrationProfileParams fixed;
+        fixed.offsetPerBurst = 16;
+        fixed.polynomialDegree = 3;
+        profiles[static_cast<int>(level)] = fixed;
+        coarseWindowSize = fixed.coarseWindowSize;
+        coarseSearchWindow = fixed.coarseSearchWindow;
+        fineWindowSize = fixed.fineWindowSize;
+        correlationThreshold = fixed.correlationThreshold;
+        offsetPerBurst = fixed.offsetPerBurst;
+        polynomialDegree = fixed.polynomialDegree;
+        resamplingMethod = QStringLiteral("Sinc");
+        sincWindowSize = 8;
+        sincBeta = 2.5;
+        esdOverlapLines = 0;
+        deltaFdoppler = 0;
+        estimateBaseline = true;
+    }
 };
 
 #endif // REGISTRATIONPARAMS_H

@@ -104,6 +104,12 @@ int main(int argc, char** argv) {
     assert(output.width()==W && output.height()==9*L);
     auto row=output.readBandWindow(0,0,8*L+L/2,W,1);
     assert(row.size()==W && std::abs(row[W/2])>0.9 && std::abs(row.last())==0);
+    // Verify persisted phase away from the chirp centre without diagnostic compensation.
+    for (int b : {0,4,8}) for (int y : {L/4,3*L/4}) {
+        auto z=output.readBandWindow(0,W/2,b*L+y,1,1);
+        auto ref=master.readBandWindow(0,W/2,b*L+y,1,1);
+        assert(z.size()==1 && ref.size()==1 && std::abs(z[0]-ref[0])<0.01f);
+    }
     output.close();
     ctx.masterLocalPath="/vsimem/m.tif";
     assert(QualityEvaluator().execute(ctx));
