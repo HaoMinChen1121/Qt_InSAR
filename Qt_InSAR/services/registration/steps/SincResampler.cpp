@@ -186,7 +186,12 @@ struct ResampleWorkItem {
     AzimuthPolynomial aziPoly;
 };
 
+struct CoverageRow {
+    int target=0,mapped=0,eligible=0,nonzero=0,nonfinite=0;
+};
 struct ResampleConfig {
+    CoverageRow* counts=nullptr; // disjoint local rows across workers
+    const tops::Mask* raw=nullptr;
     tops::BurstCarrier carrier;
     sar::ComplexSoAView fullBurstSoA;  // SoA burst缓冲区(已deramp)
     int sW, burstH, burstRow0, sH, mW, mH;
@@ -209,6 +214,13 @@ static QVector<QPair<int, QVector<std::complex<float>>>> processResampleBatch(
     QVector<double> syBuf;
 
     for (const auto& w : batch) {
+        const int line=w.gRowSrc-cfg.burstRow0;
+        auto& stats=cfg.counts[line];
+        stats.target=cfg.mW;
+        if(cfg.targetMask && !cfg.targetMask->empty()) {
+            const auto bounds=cfg.targetMask->at(line);
+            stats.target=qMax(0,bounds.hi-bounds.lo+1);
+        }
         auto rc = computeRowCoords(w.gRowSrc, w.gRowOut, cfg.mW, cfg.mH, cfg.sH,
             w.rangePoly, w.aziPoly, cfg.sincW,
             cfg.dem, cfg.demW, cfg.demH,
@@ -248,13 +260,18 @@ static QVector<QPair<int, QVector<std::complex<float>>>> processResampleBatch(
 
         for (int c = 0; c < cfg.mW; ++c) {
             const double localY=actualStripY0-cfg.burstRow0+syBuf[c];
-            if (!tops::valid(cfg.targetMask,w.gRowSrc-cfg.burstRow0,c) ||
-                !tops::valid(cfg.sourceMask,int(std::floor(localY)),int(std::floor(rc.sx[c]))) ||
-                syBuf[c] < 0 || syBuf[c] > actualStripH-1 || rc.sx[c] < 0 || rc.sx[c] > cfg.sW-1)
-                rowBuf[c] = {0, 0};
-            else
-                rowBuf[c] = cfg.carrier.restore(rowBuf[c], rc.sx[c],
-                    (actualStripY0 - cfg.burstRow0) + syBuf[c]);
+            const int y=int(std::floor(localY)),x=int(std::floor(rc.sx[c]));
+            if (!tops::valid(cfg.targetMask,line,c) || syBuf[c]<0 || syBuf[c]>actualStripH-1 ||
+                rc.sx[c]<0 || rc.sx[c]>cfg.sW-1 || !tops::valid(cfg.raw,y,x)) {
+                rowBuf[c]={0,0}; continue;
+            }
+            ++stats.mapped;
+            if(!tops::valid(cfg.sourceMask,y,x)) { rowBuf[c]={0,0}; continue; }
+            ++stats.eligible;
+            rowBuf[c]=cfg.carrier.restore(rowBuf[c],rc.sx[c],localY);
+            if(!std::isfinite(rowBuf[c].real()) || !std::isfinite(rowBuf[c].imag()))
+                ++stats.nonfinite;
+            else if(rowBuf[c]!=std::complex<float>{}) ++stats.nonzero;
         }
         results.append({w.gRowOut, std::move(rowBuf)});
     }
@@ -306,6 +323,8 @@ bool SincResampler::resampleTopsar(PipelineContext& ctx) {
     int nThreads = qBound(1, QThread::idealThreadCount(), 12);
 
     QElapsedTimer totalTimer; totalTimer.start();
+    QJsonArray outputAudit;
+    std::vector<CoverageRow> previous;
     qint64 totalReadUs = 0, totalDerampUs = 0, totalSincUs = 0, totalWriteUs = 0;
 
     for (int b = 0; b < N; ++b) {
@@ -415,6 +434,12 @@ bool SincResampler::resampleTopsar(PipelineContext& ctx) {
 
         // ── SoA直传: 所有线程共享 burst 只读视图 ──
         ResampleConfig rcfg;
+        std::vector<CoverageRow> counts(L);
+        rcfg.counts=counts.data();
+        tops::Mask raw;
+        if(slaveBurstIdx<ctx.slaveTiming.size() && ctx.mask(b,true) && !ctx.mask(b,true)->empty() )
+            raw=tops::validRows(ctx.slaveTiming[slaveBurstIdx],sL,sW,0);
+        rcfg.raw=&raw;
         rcfg.targetMask=ctx.mask(b,false);
         rcfg.sourceMask=ctx.mask(b,true);
         rcfg.carrier = {sW, sL, prf, br.usedRate, ctx.slaveBand->nearRange,
@@ -448,6 +473,40 @@ bool SincResampler::resampleTopsar(PipelineContext& ctx) {
             [](const auto& a, const auto& b) { return a.first < b.first; });
         qint64 sincUs = st.nsecsElapsed() / 1000;
 
+        qint64 target=0,mapped=0,eligible=0,nonzero=0;
+        int first=-1,last=-1,validLines=0,empty=0;
+        for(int y=0;y<L;++y) {
+            const auto& r=counts[y];
+            if(r.nonfinite) {
+                ctx.errorMessage=QStringLiteral("Non-finite TOPS output at burst %1 line %2").arg(b+1).arg(y);
+                return false;
+            }
+            target+=r.target; mapped+=r.mapped; eligible+=r.eligible; nonzero+=r.nonzero;
+            if(r.nonzero) { if(first<0) first=y; last=y; ++validLines; }
+            else if(r.eligible) ++empty;
+        }
+        QJsonObject audit{{"burst",b+1},{"targetValidPixels",double(target)},
+            {"mappedSourceValidPixels",double(mapped)},{"kernelRejectedPixels",double(mapped-eligible)},
+            {"outputValidPixels",double(eligible)},{"nonzeroPixels",double(nonzero)},
+            {"zeroInsideValidPixels",double(eligible-nonzero)},{"emptyEligibleRows",empty},
+            {"firstNonzeroRow",first},{"lastNonzeroRow",last},{"nonzeroRows",validLines}};
+        if(b>0 && int(previous.size())==L) {
+            const double hz=ctx.data.masterAzimuthFrequency>0 ? ctx.data.masterAzimuthFrequency : ctx.params->masterPrf;
+            const int overlap=tops::overlap(L,ctx.masterCycle(b,0),hz);
+            if(overlap>0 && overlap<L) {
+                int before=0,after=0;
+                for(int y=0;y<overlap;++y) {
+                    const auto& a=previous[L-overlap+y];const auto& d=counts[y];
+                    before+=a.target>0 && d.target>0;
+                    after+=a.nonzero>0 && d.nonzero>0;
+                }
+                audit["overlapValidRowsBefore"]=before;
+                audit["overlapValidRowsAfter"]=after;
+            }
+        }
+        previous=std::move(counts);
+        outputAudit.append(audit);
+        qDebug()<<"[OutputCoverage]"<<audit;
         // ── 诊断: 重采样保真度自检 (INSAR_IDENTITY_RESAMPLE=1, 仅 burst 0) ──
         // 比较 sinc 输出 vs deramped 窗口内最近整数位置的原始值:
         //   相干性 ~0.8+ → 重采样器保真 (亚像元取整误差上限 sinc(0.5)²≈0.41);
@@ -515,6 +574,7 @@ bool SincResampler::resampleTopsar(PipelineContext& ctx) {
     }
 
     if (!writer.flush()) { ctx.errorMessage = writer.lastError(); return false; }
+    ctx.qualityReport.esdLoop["outputCoverage"]=outputAudit;
     qint64 totalMs = totalTimer.nsecsElapsed() / 1000000;
     sincProfileLog(QStringLiteral("[Step9 TIMING] %1 bursts | read:%2ms deramp:%3ms sinc:%4ms write:%5ms total:%6ms")
         .arg(N).arg(totalReadUs/1000).arg(totalDerampUs/1000).arg(totalSincUs/1000).arg(totalWriteUs/1000).arg(totalMs));

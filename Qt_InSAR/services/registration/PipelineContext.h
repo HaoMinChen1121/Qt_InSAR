@@ -79,7 +79,7 @@ struct PipelineContext {
     tops::PhaseTable localPhase,indexPhase,scenePhase;
     double xmlHz=0;
     QVector<BurstData> masterTiming, slaveTiming;
-    QVector<BurstRegResult> projected,amplitude;
+    QVector<BurstRegResult> projected,amplitude,beforeRange,beforeEsd;
     QVector<OffsetPoint> projectedPoints;
     QVector<AzimuthPolynomial> projectedAzimuth;
     std::vector<tops::Mask> targetMasks,sourceMasks;
@@ -132,6 +132,40 @@ struct PipelineContext {
         if(u.subMsUs<0 || v.subMsUs<0) return fallback;
         const double dt=u.azimuthTime.msecsTo(v.azimuthTime)*0.001+(v.subMsUs-u.subMsUs)*1e-6;
         return dt>0 ? dt : fallback;
+    }
+    // Compare the two mapped slave UTCs at identical master UTC and slant range.
+    // Local line origins may differ by entire pixels. Never compare intercepts alone.
+    QJsonObject closure(int b,double hz,const QVector<BurstRegResult>& models) const {
+        QJsonObject out{{"seam",b},{"status","UNAVAILABLE"}};
+        const int L=data.linesPerBurst,H=data.masterHeight;
+        if(!slaveBand || b<1 || b>=masterTiming.size() || b>=models.size() ||
+           L<=0 || H<=0 || !(hz>0) || slaveBand->linesPerBurst!=L) return out;
+        const int i=slaveRowFor((b-1)*L)/L,j=slaveRowFor(b*L)/L;
+        const double shz=xmlHz>0 ? xmlHz : slaveBand->azimuthFrequency;
+        if(i<0 || j!=i+1 || j>=slaveTiming.size() || !(shz>0)) return out;
+        for(const auto* t:{&masterTiming[b-1],&masterTiming[b],&slaveTiming[i],&slaveTiming[j]})
+            if(t->subMsUs<0 || !t->azimuthTime.isValid()) return out;
+        const double m=masterCycle(b,0)*hz;
+        const double s=(tops::annotationUs(slaveTiming[j])-tops::annotationUs(slaveTiming[i]))*1e-6*shz;
+        if(!(m>0 && m<L && s>0 && s<L)) return out;
+        const double y=(L-1-m)*0.5;
+        auto mapped=[&](int k,double local,double x) {
+            const auto& a=models[k].aziPoly.coeffs;
+            return local+a[0]+a[1]*(k*L+local)/H+a[2]*x;
+        };
+        QJsonArray values;
+        double worst=0;
+        for(double x:{0.1,0.5,0.9}) {
+            const double residual=mapped(b-1,y+m,x)-mapped(b,y,x)-s;
+            if(!std::isfinite(residual)) return out;
+            values.append(residual);
+            worst=std::max(worst,std::abs(residual));
+        }
+        out["slaveFirst"]=i+1; out["slaveSecond"]=j+1;
+        out["masterCyclePx"]=m;out["slaveCyclePx"]=s;
+        out["closurePx"]=values;out["maxAbsPx"]=worst;
+        out["status"]=worst>0.001 ? "CHECK_TIMING" : "OK";
+        return out;
     }
     void attachPhase(tops::BurstCarrier& carrier,int slaveIndex) const {
         if (!xmlPhase.empty()) {

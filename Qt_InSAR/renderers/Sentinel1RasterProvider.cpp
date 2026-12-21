@@ -1,3 +1,4 @@
+#include "SarDisplayGrid.h"
 #include "Sentinel1RasterProvider.h"
 
 #include "dataaccess/impl/SentinelZipProduct.h"
@@ -216,6 +217,7 @@ QgsRasterBlock* Sentinel1RasterProvider::block(int bandNo,
     y1 = std::max(0, std::min(y1, ySize()));
 
     QgsRasterBlock* blk = new QgsRasterBlock(Qgis::DataType::Float32, width, height);
+    blk->setNoDataValue(0.0);
     float* out = reinterpret_cast<float*>(blk->bits());
 
     if (x1 <= x0 || y1 <= y0) {
@@ -273,17 +275,16 @@ QgsRasterBlock* Sentinel1RasterProvider::block(int bandNo,
             double crsX = extent.xMinimum() + (j + 0.5) * cellX;
             double spx = px(crsX, crsY);
             double spy = py(crsX, crsY);
-            int r = static_cast<int>(std::lround((spy - y0) / yStride));
-            int c = static_cast<int>(std::lround((spx - x0) / xStride));
+            int r = sarDisplay::streamIndex(spy-y0,srcH,yStride);
+            int c = sarDisplay::streamIndex(spx-x0,srcW,xStride);
             if (r < 0 || r >= got || c < 0 || c >= nCols) {
                 outRow[j] = 0.0f;
             } else {
-                outRow[j] = tmp[static_cast<qsizetype>(r) * nCols + c];
+                outRow[j] = sarDisplay::magnitude(tmp[static_cast<qsizetype>(r) * nCols + c]);
             }
         }
     }
 
-    blk->setNoDataValue(0.0);
     blk->setValid(true);
     return blk;
 }

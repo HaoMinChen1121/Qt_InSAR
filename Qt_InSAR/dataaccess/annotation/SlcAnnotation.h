@@ -41,6 +41,7 @@ struct BurstData {
     QDateTime azimuthTime;
     double    azimuthAnxTime = 0.0; // 相对升交点方位时间 (秒)
     QDateTime sensingTime;
+    int sensingSubMsUs=-1;
     qint64    byteOffset = 0;       // TIFF 内字节偏移
     int       burstIdRelative = 0;  // 局部 burst 编号
     qint64    burstIdAbsolute = 0;  // 全局唯一 burst ID (跨影像匹配)

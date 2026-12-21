@@ -170,6 +170,7 @@ bool refineOffsets(PipelineContext& ctx, double hz, double kt) {
     const bool accept=votes*2>N && !lost && improved*2>votes &&
         candidate+0.001*votes<baseline && candidate<0.9*baseline &&
         *std::max_element(after.begin(),after.end())<=*std::max_element(before.begin(),before.end())+0.003;
+    if (accept) ctx.beforeRange=ctx.burstResults;
     if (accept) for (auto& br:ctx.burstResults) {
         br.rangePoly.coeffs[0]-=0.5*fit.slope;
         br.rangePoly.coeffs[2]+=fit.slope;
@@ -380,6 +381,97 @@ double separation(const PipelineContext& ctx,const OverlapPatch& patch,tops::Sea
     return df;
 }
 
+// Equal line intervals: keep each ANX-based centre and its range gradient.
+// Suppress within-burst time shear only after a paired, held-out phase test.
+QJsonObject testContinuity(PipelineContext& ctx,double hz,double kt,const Lut& lut) {
+    QJsonObject result{{"decision","NOT_ELIGIBLE"}};
+    const int n=ctx.data.burstCount,L=ctx.data.linesPerBurst,H=ctx.data.masterHeight;
+    if(n<5 || H!=n*L || ctx.xmlPhase.empty() || std::abs(ctx.xmlHz-hz)>1e-7*hz ||
+       ctx.qualityReport.azimuthGeometry["mode"]!="ANX_COMMON") return result;
+    auto candidate=ctx.burstResults;
+    double change=0;
+    for(int b=0;b<n;++b) {
+        auto& a=candidate[b].aziPoly.coeffs;
+        change=std::max(change,std::abs(a[1])*0.5/n);
+        a[0]+=a[1]*(b+0.5)/n;
+        a[1]=0;
+    }
+    result["maxChangePx"]=change;
+    if(!(change>0.001 && change<0.03)) return result;
+    double oldMax=0,newMax=0;
+    for(int b=1;b<n;++b) {
+        const auto before=ctx.closure(b,hz,ctx.burstResults),after=ctx.closure(b,hz,candidate);
+        if(!before.contains("maxAbsPx") || !after.contains("maxAbsPx")) return result;
+        oldMax=std::max(oldMax,before["maxAbsPx"].toDouble());
+        newMax=std::max(newMax,after["maxAbsPx"].toDouble());
+    }
+    result["beforeMaxPx"]=oldMax; result["candidateMaxPx"]=newMax;
+    if(newMax>0.002 || newMax>=0.5*oldMax) return result;
+    QJsonArray rows;
+    std::vector<double> angles[2];
+    int lost=0;
+    for(int b=1;b<n;++b) {
+        const auto patch=overlapPatch(ctx,b,hz);
+        const int bins=ctx.seamBins(b);
+        if(patch.h<4) continue;
+        Complex sum[2]{};
+        int valid=0;
+        for(int i=0;i<bins;i+=qMax(1,bins/6)) {
+            const auto mid=ctx.seamSample(b,bins,i,tops::SeamZone::Estimate);
+            const auto right=ctx.seamSample(b,bins,i,tops::SeamZone::Trial);
+            const int gap=right.x-mid.x-mid.width;
+            if(gap<24) continue;
+            const int width=qMin(64,gap-8);
+            // Read only the gap between the estimation and ESD trial windows.
+            const tops::SeamWindow win{mid.x+mid.width+(gap-width)/2,width};
+            Looks u,v;
+            auto add=[&](const QVector<BurstRegResult>& model) {
+                Looks a,d;
+                if(!interferograms(ctx,b-1,patch.first,patch.h,win,hz,kt,lut,{0},a,nullptr,&model[b-1]) ||
+                   !interferograms(ctx,b,patch.second,patch.h,win,hz,kt,lut,{0},d,nullptr,&model[b])) return false;
+                u.push_back(std::move(a.front()));v.push_back(std::move(d.front()));return true;
+            };
+            std::vector<Measurement> obs;
+            int count=0;
+            if(!add(ctx.burstResults) || !accumulateLooks(u,v,patch,win,obs,count) ||
+               !(obs[0].coherence()>=0.3)) continue;
+            if(!add(candidate) || !accumulateLooks(u,v,patch,win,obs,count) ||
+               !(obs[0].coherence()>=0.3 && obs[1].coherence()>=0.3)) { ++lost;continue; }
+            for(int k=0;k<2;++k) sum[k]+=std::polar(1.,obs[k].phase());
+            ++valid;
+        }
+        if(valid<2) continue;
+        if(std::abs(sum[0])<0.7*valid || std::abs(sum[1])<0.7*valid) { ++lost;continue; }
+        for(int k=0;k<2;++k) angles[k].push_back(std::arg(sum[k]));
+        rows.append(QJsonObject{{"seam",b},{"windows",valid},{"beforeRad",angles[0].back()},
+                                {"candidateRad",angles[1].back()}});
+    }
+    result["seams"]=rows;result["lostSupport"]=lost;
+    result["decision"]="INSUFFICIENT_SUPPORT";
+    if(lost || rows.size()*2<=n-1 || rows.size()<4) return result;
+    // Global timing bias is handled by ESD next. Compare wrapped spread
+    // around each model's own circular centre with equal weight per seam.
+    double rms[2]{},worst[2]{},absolute[2]{};
+    for(int k=0;k<2;++k) {
+        Complex centre{};
+        for(double v:angles[k]) centre+=std::polar(1.,v);
+        if(std::abs(centre)<0.5*rows.size()) return result;
+        for(double v:angles[k]) {
+            const double d=std::abs(std::remainder(v-std::arg(centre),2*M_PI));
+            rms[k]+=d*d; worst[k]=std::max(worst[k],d); absolute[k]+=v*v;
+        }
+        rms[k]=std::sqrt(rms[k]/rows.size());
+        absolute[k]=std::sqrt(absolute[k]/rows.size());
+    }
+    result["beforeSpreadRad"]=rms[0]; result["candidateSpreadRad"]=rms[1];
+    result["beforeRmsRad"]=absolute[0]; result["candidateRmsRad"]=absolute[1];
+    const bool accept=rms[1]+0.03<rms[0] && rms[1]<0.8*rms[0] &&
+                      worst[1]<=worst[0] && absolute[1]<=absolute[0]+0.03;
+    result["decision"]=accept ? "APPLIED" : "RETAINED";
+    if(accept) ctx.burstResults=candidate;
+    return result;
+}
+
 struct Trial {
     QVector<double> phases;
     std::vector<double> bySeam;
@@ -415,7 +507,7 @@ bool EsdCorrector::execute(PipelineContext& ctx) {
     ctx.qualityReport.amplitudeConverged=false;
     ctx.qualityReport.esdBins=ctx.qualityReport.esdSupport=ctx.qualityReport.esdSeams=0;
     ctx.traceReady=false;
-    ctx.amplitude.clear();
+    ctx.amplitude.clear(); ctx.beforeRange.clear(); ctx.beforeEsd.clear();
     if (L<=0 || N<=0) {
         ctx.errorMessage="Missing TOPS burst extent";
         return false;
@@ -479,6 +571,18 @@ bool EsdCorrector::execute(PipelineContext& ctx) {
         qWarning() << "[ESD] missing deramp rate";
         return finish("MISSING_CARRIER");
     }
+    QJsonArray continuity;
+    bool discontinuity=false;
+    for(int b=1;b<N;++b) {
+        auto row=ctx.closure(b,hz,ctx.burstResults);
+        if(row["status"]=="CHECK_TIMING") {
+            discontinuity=true;
+            qWarning()<<"[TimingClosure]"<<row;
+        }
+        continuity.append(row);
+    }
+    loop["geometryContinuity"]=continuity;
+    loop["timingWarning"]=discontinuity;
     const bool converged=!ctx.strategy->useFine || refineOffsets(ctx,hz,kt);
     ctx.amplitude=ctx.burstResults;
     ctx.traceKt=kt;
@@ -494,6 +598,18 @@ bool EsdCorrector::execute(PipelineContext& ctx) {
     const double slaveHz=ctx.xmlPhase.empty() ? hz : ctx.xmlHz;
     Lut lut;
     initSincLUT(qMax(1,ctx.params->sincWindowSize),ctx.params->sincBeta,lut);
+    if(discontinuity) {
+        const auto test=testContinuity(ctx,hz,kt,lut);
+        loop["continuityTrial"]=test;
+        qDebug()<<"[ContinuityTrial]"<<test;
+        if(test["decision"]=="APPLIED") {
+            bool warning=false;
+            for(int b=1;b<N;++b)
+                warning=warning || ctx.closure(b,hz,ctx.burstResults)["status"]!="OK";
+            loop["timingWarning"]=warning;
+        }
+    }
+    ctx.beforeEsd=ctx.burstResults;
     // Fixed geometry before ESD. Keep validation and final holdouts untouched.
     if (!ctx.xmlPhase.empty() && !ctx.localPhase.empty()) {
         QJsonArray models{"common","local"};
@@ -632,11 +748,14 @@ bool EsdCorrector::execute(PipelineContext& ctx) {
     for (size_t j=0;j<trials.size();++j) {
         auto& t=trials[j];
         t.summarize();
-        const bool better=j && t.improved*2>count && t.weak*10<=before.phases.size()
+        const double worst=*std::max_element(t.bySeam.begin(),t.bySeam.end());
+        const double baseWorst=*std::max_element(before.bySeam.begin(),before.bySeam.end());
+        // Do not hide a new badly degraded seam behind the global RMS.
+        const bool better=j && worst<=baseWorst+0.03 && t.improved*2>count && t.weak*10<=before.phases.size()
             && t.rms+std::max(0.001,0.01*before.rms)<before.rms && t.p95<=before.p95+0.03;
         if (better && t.rms<trials[selected].rms) selected=j;
         scores.append(QJsonObject{{"shiftPx",offsets[j]},{"seamRmsRad",t.rms},
-            {"absP95Rad",t.p95},{"improvedSeams",t.improved},{"weakBins",t.weak},{"eligible",better}});
+            {"worstMedianRad",worst},{"absP95Rad",t.p95},{"improvedSeams",t.improved},{"weakBins",t.weak},{"eligible",better}});
         qDebug()<<"[ESDLoop] trial (px)"<<offsets[j]<<"seam RMS / abs P95 (rad)"<<t.rms<<t.p95
                 <<"improved"<<t.improved<<"/"<<count<<"weak bins"<<t.weak;
     }
@@ -683,7 +802,14 @@ QJsonObject EsdCorrector::trace(PipelineContext& ctx,GdalSlcReader& master,GdalS
     QJsonArray stages,rows;
     std::vector<const QVector<BurstRegResult>*> models;
     if (ctx.projected.size()==n) { stages.append("geometry");models.push_back(&ctx.projected); }
+    if(ctx.beforeRange.size()==n) {
+        stages.append("beforeRangeSlope"); models.push_back(&ctx.beforeRange);
+    }
     stages.append("amplitude"); models.push_back(&ctx.amplitude);
+    if(ctx.beforeEsd.size()==n &&
+       ctx.qualityReport.esdLoop.value("continuityTrial").toObject()["decision"]=="APPLIED") {
+        stages.append("continuous"); models.push_back(&ctx.beforeEsd);
+    }
     stages.append("selected"); models.push_back(&ctx.burstResults);
     stages.append("disk");
     report["stages"]=stages;
@@ -692,6 +818,8 @@ QJsonObject EsdCorrector::trace(PipelineContext& ctx,GdalSlcReader& master,GdalS
         const int bins=ctx.seamBins(b),h=patch.h;
         if (h<4 || !bins) continue;
         QJsonArray windows;
+        std::vector<Complex> sums(stages.size());
+        int reliable=0;
         std::vector<tops::Sample> fit;
         for (int bin=0;bin<bins;bin+=std::max(1,bins/12)) {
             auto win=ctx.seamSample(b,bins,bin,tops::SeamZone::Estimate);
@@ -727,6 +855,10 @@ QJsonObject EsdCorrector::trace(PipelineContext& ctx,GdalSlcReader& master,GdalS
                 phases.append(m.phase()); coherence.append(m.coherence());
                 if (!(m.coherence()>=0.3)) good=false;
             }
+            if(good) {
+                ++reliable;
+                for(size_t k=0;k<data.size();++k) sums[k]+=std::polar(1.,data[k].phase());
+            }
             QJsonObject item{{"x",win.x},{"width",w},{"pixels",pixels},{"phaseRad",phases},
                              {"coherence",coherence},{"allReliable",good}};
             if (!ctx.xmlPhase.empty()) {
@@ -742,6 +874,44 @@ QJsonObject EsdCorrector::trace(PipelineContext& ctx,GdalSlcReader& master,GdalS
         QJsonObject row{{"seam",b},{"fractionalLine",patch.fraction},{"firstLocalRow",patch.first},
                         {"secondLocalRow",patch.second},{"height",h},{"windows",windows},
                         {"usable",int(fit.size())},{"phaseFit","INSUFFICIENT"}};
+        row["reliableWindows"]=reliable;
+        row["finalContinuity"]=ctx.closure(b,hz,ctx.burstResults);
+        if(reliable>=2) {
+            QJsonArray means,concentration,changes;
+            for(size_t k=0;k<sums.size();++k) {
+                const double strength=std::abs(sums[k])/reliable;
+                concentration.append(strength);
+                if(strength<0.5) means.append(QJsonValue::Null);
+                else means.append(std::arg(sums[k]));
+                if(k) {
+                    if(strength<0.5 || std::abs(sums[k-1])<0.5*reliable)
+                        changes.append(QJsonValue::Null);
+                    else changes.append(std::arg(sums[k]*std::conj(sums[k-1])));
+                }
+            }
+            row["stageMeanRad"]=means;
+            row["stageConcentration"]=concentration;
+            row["stageDeltaRad"]=changes;
+            // Contrast cancels common phase even before global ESD.
+            if(!rows.isEmpty()) {
+                const auto prev=rows.last().toObject();
+                const auto left=prev["stageMeanRad"].toArray();
+                if(prev["seam"].toInt()==b-1 && left.size()==means.size()) {
+                    QJsonArray contrast;
+                    for(int k=0;k<means.size();++k) {
+                        if(!left.at(k).isDouble() || !means.at(k).isDouble()) {
+                            contrast.append(QJsonValue::Null); continue;
+                        }
+                        const double d=std::remainder(means.at(k).toDouble()-left.at(k).toDouble(),2*M_PI);
+                        contrast.append(d);
+                        if(std::abs(d)>0.7 && !row.contains("firstContrastStage"))
+                            row["firstContrastStage"]=stages.at(k);
+                    }
+                    row["aroundBurst"]=b;
+                    row["rightMinusLeftRad"]=contrast;
+                }
+            }
+        }
         // A constant seam term and common timing error are confounded when
         // Doppler separation barely varies. Never feed this fit back to SLC.
         if (fit.size()>=5) {

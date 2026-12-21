@@ -406,7 +406,12 @@ QVector<BurstData> SlcAnnotationReader::readBurstTimingNoReset()
                     else if (n == "azimuthAnxTime")
                         bd.azimuthAnxTime = readElementText().toDouble();
                     else if (n == "sensingTime")
-                        bd.sensingTime = parseIso8601(readElementText());
+                        {
+                            const auto raw=readElementText();
+                            bd.sensingTime=parseIso8601(raw);
+                            if(raw.size()>=26 && raw.at(25).isDigit())
+                                bd.sensingSubMsUs=fractionalUs(raw)%1000;
+                        }
                     else if (n == "byteOffset")
                         bd.byteOffset = readElementText().toLongLong();
                     else if (n == "burstId") {

@@ -536,6 +536,7 @@ bool QualityEvaluator::execute(PipelineContext& ctx) {
         level=ioError ? "CHECK_OUTPUT_IO" : weak ? "UNVERIFIED" : large ? "CHECK_OFFSETS" :
               ctx.strategy && ctx.strategy->useFine && !r.amplitudeConverged ? "NOT_CONVERGED" :
               r.seamWarning ? "CHECK_SEAM_PHASE" :
+              r.esdLoop["timingWarning"].toBool() ? "CHECK_TIMING" :
               r.trendWarning ? "CHECK_LOCAL_GEOMETRY" :
               ctx.esdApplied ? r.phaseStatus : QStringLiteral("AMPLITUDE_ONLY");
         qDebug()<<"[Step10] ESD applied"<<ctx.esdApplied<<"status"<<level

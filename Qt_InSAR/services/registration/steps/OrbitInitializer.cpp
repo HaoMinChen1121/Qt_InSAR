@@ -13,23 +13,23 @@ namespace {
 //  ±89m, 主辅矢量网格相位差 ~0.56s → 基线残留 ±5px 锯齿 (2026-08-15
 //  实测 [Step3] 初值锯齿教训); natural cubic 样条振荡 ±210m 也不用;
 //  Hermite 误差 ~0.2m, 与 SNAP/GAMMA 同方案)
-void hermiteAtUtc(const QList<OrbitStateVector>& orb, const QDateTime& t,
+bool hermiteAtUtc(const QList<OrbitStateVector>& orb, qint64 timeUs,
                   double& x, double& y, double& z,
                   double& vx, double& vy, double& vz)
 {
-    const qint64 tMs = t.toMSecsSinceEpoch();
-    int i0 = 0;
-    for (int i = 0; i < orb.size() - 1; ++i) {
-        if (orb[i].utcTime.toMSecsSinceEpoch() <= tMs
-            && orb[i + 1].utcTime.toMSecsSinceEpoch() >= tMs) { i0 = i; break; }
+    auto epoch=[](const OrbitStateVector& v){return tops::utcUs(v.utcTime,v.subMsUs);};
+    int i0=-1;
+    for(int i=0;i+1<orb.size();++i) {
+        if(!orb[i].utcTime.isValid() || !orb[i+1].utcTime.isValid()) continue;
+        if(epoch(orb[i])<=timeUs && timeUs<=epoch(orb[i+1]) && epoch(orb[i+1])>epoch(orb[i])) {
+            i0=i; break;
+        }
     }
-    const auto& s0 = orb[i0];
-    const auto& s1 = orb[qMin(i0 + 1, orb.size() - 1)];
-    const double dt = static_cast<double>(
-        s1.utcTime.toMSecsSinceEpoch() - s0.utcTime.toMSecsSinceEpoch()) / 1000.0;
-    double u = (std::abs(dt) > 1e-9)
-        ? (tMs - s0.utcTime.toMSecsSinceEpoch()) / 1000.0 / dt : 0.0;
-    u = qMax(0.0, qMin(1.0, u));
+    if(i0<0) return false;
+    const auto& s0=orb[i0];
+    const auto& s1=orb[i0+1];
+    const double dt=(epoch(s1)-epoch(s0))*1e-6;
+    const double u=(timeUs-epoch(s0))*1e-6/dt;
     const double h00 = 2*u*u*u - 3*u*u + 1;
     const double h10 = u*u*u - 2*u*u + u;
     const double h01 = -2*u*u*u + 3*u*u;
@@ -40,6 +40,7 @@ void hermiteAtUtc(const QList<OrbitStateVector>& orb, const QDateTime& t,
     vx = s0.vx + u*(s1.vx - s0.vx);   // 速度仅用于视线方向, 线性混合足够
     vy = s0.vy + u*(s1.vy - s0.vy);
     vz = s0.vz + u*(s1.vz - s0.vz);
+    return true;
 }
 
 // ── 几何距离偏移: 主辅轨道各自在自己的 burst 方位时间插值, 求 B·û ──
@@ -56,8 +57,8 @@ void hermiteAtUtc(const QList<OrbitStateVector>& orb, const QDateTime& t,
 //   rangeOff = −B·û/rangeSpacing (dR = R_s−R_m = −B·û)
 bool computeGeometricRangeOff(const QList<OrbitStateVector>& mOrb,
                               const QList<OrbitStateVector>& sOrb,
-                              const QDateTime& tMasterUtc,
-                              const QDateTime& tSlaveUtc,
+                              qint64 tMasterUtc,
+                              qint64 tSlaveUtc,
                               double nearRange, double rangeSpacing,
                               int masterWidth,
                               double& rangeOff)
@@ -67,8 +68,8 @@ bool computeGeometricRangeOff(const QList<OrbitStateVector>& mOrb,
 
     double mx, my, mz, mvx, mvy, mvz;
     double sx, sy, sz, svx, svy, svz;
-    hermiteAtUtc(mOrb, tMasterUtc, mx, my, mz, mvx, mvy, mvz);
-    hermiteAtUtc(sOrb, tSlaveUtc, sx, sy, sz, svx, svy, svz);
+    if (!hermiteAtUtc(mOrb, tMasterUtc, mx, my, mz, mvx, mvy, mvz) ||
+        !hermiteAtUtc(sOrb, tSlaveUtc, sx, sy, sz, svx, svy, svz)) return false;
 
     // 基线 (主辅在同一 UTC 时刻; 沿轨分量误差 ~0.1px, 忽略)
     const double bx = sx - mx, by = sy - my, bz = sz - mz;
@@ -153,12 +154,16 @@ bool OrbitInitializer::execute(PipelineContext& ctx) {
             // 距离偏移 = 轨道几何初值 (相关器仅做 ±2px 约束窗内精化;
             // 见 computeGeometricRangeOff 注释 — 场景周期旁瓣教训)
             // 主/辅轨道各自在自己的 burst 时间插值 (同地面对)
-            if (mBurstTimes.size() > b) {
-                QDateTime tSlave = (sBurstTimes.size() > j)
-                    ? sBurstTimes[j] : mBurstTimes[b];
+            auto start=[](const QVector<BurstData>& xml,const auto& times,int idx) -> qint64 {
+                if(idx<xml.size() && xml[idx].azimuthTime.isValid() && xml[idx].subMsUs>=0)
+                    return tops::annotationUs(xml[idx]);
+                return idx<times.size() && times[idx].isValid() ? tops::utcUs(times[idx],0) : 0;
+            };
+            const auto tm=start(ctx.masterTiming,mBurstTimes,b),ts=start(ctx.slaveTiming,sBurstTimes,j);
+            if (tm && ts) {
                 double geo = 0;
                 if (computeGeometricRangeOff(p.masterOrbitVectors,
-                        p.slaveOrbitVectors, mBurstTimes[b], tSlave,
+                        p.slaveOrbitVectors, tm, ts,
                         p.masterNearRange, p.masterRangeSpacing,
                         ctx.data.masterWidth, geo)) {
                     // 合理性守卫: 同轨道对 |B| 量级 < 数百米 → |rangeOff| < ~200px;
