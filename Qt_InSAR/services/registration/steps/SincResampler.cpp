@@ -4,6 +4,7 @@
 #include "algorithms/SincInterpCore.h"
 #include "algorithms/ComplexSoA.h"
 #include "algorithms/DerampCore.h"
+#include "TopsMath.h"
 #include "dataaccess/impl/GdalSlcReader.h"
 #include "dataaccess/impl/GdalSlcWriter.h"
 #include "dataaccess/impl/SentinelDataReader.h"
@@ -186,6 +187,7 @@ struct ResampleWorkItem {
 };
 
 struct ResampleConfig {
+    tops::BurstCarrier carrier;
     sar::ComplexSoAView fullBurstSoA;  // SoA burst缓冲区(已deramp)
     int sW, burstH, burstRow0, sH, mW, mH;
     int sincW; double beta;
@@ -246,6 +248,9 @@ static QVector<QPair<int, QVector<std::complex<float>>>> processResampleBatch(
         for (int c = 0; c < cfg.mW; ++c) {
             if (syBuf[c] < 0 || syBuf[c] > actualStripH-1 || rc.sx[c] < 0 || rc.sx[c] > cfg.sW-1)
                 rowBuf[c] = {0, 0};
+            else
+                rowBuf[c] = cfg.carrier.restore(rowBuf[c], rc.sx[c],
+                    (actualStripY0 - cfg.burstRow0) + syBuf[c]);
         }
         results.append({w.gRowOut, std::move(rowBuf)});
     }
@@ -401,6 +406,9 @@ bool SincResampler::resampleTopsar(PipelineContext& ctx) {
 
         // ── SoA直传: 所有线程共享 burst 只读视图 ──
         ResampleConfig rcfg;
+        rcfg.carrier = {sW, sL, prf, br.usedRate, ctx.slaveBand->nearRange,
+                        ctx.slaveBand->rangeSpacing, ctx.useBurstCache ? ctx.slaveBand->azimuthFmRate : kt};
+        if (b == 0) qDebug() << "[Step9] slave carrier restored before write:" << (br.usedRate != 0);
         rcfg.fullBurstSoA = burstView;
         rcfg.sW = sW; rcfg.burstH = burstView.size / sW; rcfg.burstRow0 = winRow0;
         rcfg.sH = sH;
@@ -454,7 +462,8 @@ bool SincResampler::resampleTopsar(PipelineContext& ctx) {
                     if (srcRow < 0 || srcCol < 0 || srcRow >= winH || srcCol >= sW) continue;
                     const long idx = static_cast<long>(srcRow) * sW + srcCol;
                     const std::complex<float> ref(burstView.re[idx], burstView.im[idx]);
-                    const std::complex<float> out = row.second[c];
+                    const auto out = row.second[c] * std::complex<float>(std::polar(1.0,
+                        rcfg.carrier.phase(c+rOff,k+aOff)));
                     sRe += static_cast<double>(out.real())*ref.real() + static_cast<double>(out.imag())*ref.imag();
                     sIm += static_cast<double>(out.imag())*ref.real() - static_cast<double>(out.real())*ref.imag();
                     mA += static_cast<double>(out.real())*out.real() + static_cast<double>(out.imag())*out.imag();

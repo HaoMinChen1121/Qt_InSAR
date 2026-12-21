@@ -31,7 +31,7 @@
 RegistrationServiceImpl::RegistrationServiceImpl(QObject* parent)
     : IRegistrationService(parent) {}
 
-void RegistrationServiceImpl::setParams(const RegistrationParams& p) { mParams = p; }
+void RegistrationServiceImpl::setParams(const RegistrationParams& p) { mParams = p; mParams.useAutomaticIwRegistration(); }
 RegistrationParams RegistrationServiceImpl::params() const { return mParams; }
 bool RegistrationServiceImpl::isRunning() const { return mRunning; }
 void RegistrationServiceImpl::cancel() { mCancelled = true; }
@@ -54,6 +54,17 @@ void RegistrationServiceImpl::execute() {
         emit finished(false, {}); mRunning = false; return;
     }
 
+    const auto supported = [](ISarProduct* product) {
+        const auto info = product->sensorInfo();
+        const auto bands = product->bands();
+        return info.productType == SarProductType::SLC && !bands.isEmpty()
+            && ProductDetector::detect(info, bands.first().burstCount) == ProductMode::TOPS_IW;
+    };
+    if (!supported(master.data()) || !supported(slave.data())) {
+        emit errorOccurred(QStringLiteral("自动配准需要两幅 Sentinel-1 IW SLC 产品"));
+        emit finished(false, {}); mRunning = false; return;
+    }
+    mParams.useAutomaticIwRegistration();
     // 从轨道向量计算基线
     SarSensorInfo mSi = master->sensorInfo();
     RegistrationParams resolved = mParams;
@@ -160,15 +171,8 @@ void RegistrationServiceImpl::execute() {
             ? QDir::tempPath() + "/" + prefix + "_" + pairName + "_reg.tif"
             : mParams.outputDir + "/" + prefix + "_" + pairName + "_reg.tif";
 
-        // ── 策略解析链: ProductDetector → ProductMode + Level →
-        //    StrategyFactory → 默认策略 → applyOverrides → 最终策略 ──
-        QString detectWarning;
-        ProductMode pm = ProductDetector::detect(master->sensorInfo(),
-                                                 pairs[i].m.burstCount, &detectWarning);
-        RegistrationStrategy strat = StrategyFactory::create(pm, mParams.level);
-        strat.applyOverrides(mParams);
-        if (!detectWarning.isEmpty())
-            qWarning() << "[Reg] ProductDetector:" << detectWarning;
+        const auto pm = ProductMode::TOPS_IW;
+        RegistrationStrategy strat = StrategyFactory::create(pm, ProcessingLevel::High);
         lastCoarseMethod = strat.offsetModel==OffsetModelKind::TOPS
             ? QStringLiteral("Orbit geometry") : correlationMethodName(strat.coarseCorr);
         qDebug() << "[Reg] strategy:" << productModeName(pm)

@@ -22,19 +22,6 @@
 
 #include "controllers/ApplicationController.h"
 
-namespace {
-// profiles[level] → 扁平参数 (管线直接读取)
-void syncProfileToFlat(RegistrationParams& p) {
-    const auto& prof = p.profiles[static_cast<int>(p.level)];
-    p.coarseWindowSize = prof.coarseWindowSize;
-    p.coarseSearchWindow = prof.coarseSearchWindow;
-    p.fineWindowSize = prof.fineWindowSize;
-    p.offsetPerBurst = prof.offsetPerBurst;
-    p.correlationThreshold = prof.correlationThreshold;
-    p.polynomialDegree = prof.polynomialDegree;
-}
-} // namespace
-
 #include <QAction>
 #include <QApplication>
 #include <QComboBox>
@@ -367,49 +354,7 @@ void MainWindow::createCategoryRegistration(SARibbonCategory* page)
     mLblSlaveInfo->setMaximumHeight(36);
     pnlIO->addSmallWidget(mLblSlaveInfo);
 
-    // ── Panel 2: 处理等级 (策略由产品模式自动决定) ──
-    SARibbonPanel* pnlRoute = page->addPanel(QStringLiteral("处理等级"));
-
-    mLevelCombo = new QComboBox(this);
-    mLevelCombo->addItem(QStringLiteral("★ 标准 (推荐)"), static_cast<int>(ProcessingLevel::Standard));
-    mLevelCombo->addItem(QStringLiteral("◆ 高精度"), static_cast<int>(ProcessingLevel::High));
-    mLevelCombo->addItem(QStringLiteral("◇ 快速"), static_cast<int>(ProcessingLevel::Fast));
-    mLevelCombo->setMinimumWidth(130);
-    mLevelCombo->setToolTip(QStringLiteral("处理等级只调整参数预设; 配准策略由产品模式自动决定"));
-    pnlRoute->addSmallWidget(mLevelCombo);
-
-    mCoarseWinSpin = new QSpinBox(this);
-    mCoarseWinSpin->setRange(32, 512);
-    mCoarseWinSpin->setValue(256);
-    mCoarseWinSpin->setPrefix(QStringLiteral("粗: "));
-    pnlRoute->addSmallWidget(mCoarseWinSpin);
-
-    mFineWinSpin = new QSpinBox(this);
-    mFineWinSpin->setRange(64, 512);
-    mFineWinSpin->setValue(256);
-    mFineWinSpin->setPrefix(QStringLiteral("精: "));
-    pnlRoute->addSmallWidget(mFineWinSpin);
-
-    mSearchWinSpin = new QSpinBox(this);
-    mSearchWinSpin->setRange(8, 512);
-    mSearchWinSpin->setValue(64);
-    mSearchWinSpin->setPrefix(QStringLiteral("搜索±"));
-    mSearchWinSpin->setVisible(false);
-    pnlRoute->addSmallWidget(mSearchWinSpin);
-
-    // 等级切换: 保存当前等级参数 → 加载新等级参数 (每等级独立, 不互相覆盖)
-    connect(mLevelCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
-            this, [this](int /*idx*/) {
-        if (mLevelLoading) return;
-        saveRibbonProfile(mActiveLevel);
-        mActiveLevel = static_cast<ProcessingLevel>(mLevelCombo->currentData().toInt());
-        loadRibbonProfile(mActiveLevel);
-        if (mSearchWinSpin)
-            mSearchWinSpin->setVisible(mRegParams.coarseCorrOverride.has_value()
-                && mRegParams.coarseCorrOverride.value() == CorrelationMethod::NCC);
-    });
-
-    // ── Panel 3: 执行 ──
+    // ── Panel 2: 执行 ──
     SARibbonPanel* pnlExec = page->addPanel(QStringLiteral("执行"));
 
     QAction* actExecReg = createAction(QStringLiteral("运行配准"),
@@ -431,7 +376,7 @@ void MainWindow::createCategoryRegistration(SARibbonCategory* page)
         emit registrationRunRequested(p);
     });
 
-    QAction* actAdvReg = createAction(QStringLiteral("高级参数"),
+    QAction* actAdvReg = createAction(QStringLiteral("配准设置"),
                                        ":/icon/icon/layout.svg", "actAdvReg");
     pnlExec->addSmallAction(actAdvReg);
     connect(actAdvReg, &QAction::triggered, this, [this]() {
@@ -439,7 +384,8 @@ void MainWindow::createCategoryRegistration(SARibbonCategory* page)
         dlg.setParams(collectRegParams());
         if (dlg.exec() == QDialog::Accepted) {
             mRegParams = dlg.params();
-            applyParamsToRibbon(mRegParams);
+            updateImageSelectionLabel(mLblMasterInfo, mRegParams.masterProductPath);
+            updateImageSelectionLabel(mLblSlaveInfo, mRegParams.slaveProductPath);
         }
     });
 
@@ -456,94 +402,17 @@ void MainWindow::createCategoryRegistration(SARibbonCategory* page)
         emit baselineEstimateRequested();
     });
 
-    // ── 初始参数: 每等级独立预设 ──
-    mRegParams.level = ProcessingLevel::Standard;
-    mRegParams.resamplingMethod = "Sinc";
-    mRegParams.outputPrefix = "registered";
-    mRegParams.profiles[0] = RegistrationProfileParams{64, 64, 128, 32, 0.3, 2};   // Fast
-    mRegParams.profiles[1] = RegistrationProfileParams{256, 64, 256, 8, 0.3, 2};   // Standard
-    mRegParams.profiles[2] = RegistrationProfileParams{256, 64, 256, 16, 0.3, 3};  // High
-    syncProfileToFlat(mRegParams);
-    mActiveLevel = mRegParams.level;
-    loadRibbonProfile(mActiveLevel);
+    mRegParams.useAutomaticIwRegistration();
 }
 
 // ── 配准参数收集 ──
 RegistrationParams MainWindow::collectRegParams() const
 {
     RegistrationParams p = mRegParams;
-
-    if (mLevelCombo)
-        p.level = static_cast<ProcessingLevel>(mLevelCombo->currentData().toInt());
-
-    // 当前等级参数 ← Ribbon 控件
-    RegistrationProfileParams& prof = p.profiles[static_cast<int>(p.level)];
-    if (mCoarseWinSpin) prof.coarseWindowSize = mCoarseWinSpin->value();
-    if (mFineWinSpin)   prof.fineWindowSize = mFineWinSpin->value();
-    if (mSearchWinSpin) prof.coarseSearchWindow = mSearchWinSpin->value();
-
-    syncProfileToFlat(p);
+    p.useAutomaticIwRegistration();
     return p;
 }
 
-// ── 从对话框回写参数到 Ribbon ──
-void MainWindow::applyParamsToRibbon(const RegistrationParams& p)
-{
-    mLevelLoading = true;
-    if (mLevelCombo) {
-        for (int i = 0; i < mLevelCombo->count(); ++i) {
-            if (mLevelCombo->itemData(i).toInt() == static_cast<int>(p.level)) {
-                mLevelCombo->setCurrentIndex(i);
-                break;
-            }
-        }
-    }
-    mLevelLoading = false;
-    mActiveLevel = p.level;
-    loadRibbonProfile(p.level);
-    if (mSearchWinSpin)
-        mSearchWinSpin->setVisible(p.coarseCorrOverride.has_value()
-            && p.coarseCorrOverride.value() == CorrelationMethod::NCC);
-
-    // 保留产品来源的轨道/多普勒/路径，不被对话框覆盖 (波长/间距/PRF由产品XML提供)
-    QList<OrbitStateVector> mov = mRegParams.masterOrbitVectors;
-    QList<OrbitStateVector> sov = mRegParams.slaveOrbitVectors;
-    DopplerInfo mdp = mRegParams.masterDoppler;
-    DopplerInfo sdp = mRegParams.slaveDoppler;
-    QString mp = mRegParams.masterProductPath;
-    QString sp = mRegParams.slaveProductPath;
-    QString md = mRegParams.masterDisplayName;
-    QString sd = mRegParams.slaveDisplayName;
-
-    mRegParams = p;
-
-    mRegParams.masterOrbitVectors = mov;
-    mRegParams.slaveOrbitVectors = sov;
-    mRegParams.masterDoppler = mdp;
-    mRegParams.slaveDoppler = sdp;
-    mRegParams.masterProductPath = mp;
-    mRegParams.slaveProductPath = sp;
-    mRegParams.masterDisplayName = md;
-    mRegParams.slaveDisplayName = sd;
-    mRegParams.masterPath = mp;
-    mRegParams.slavePath = sp;
-}
-
-void MainWindow::saveRibbonProfile(ProcessingLevel level)
-{
-    RegistrationProfileParams& prof = mRegParams.profiles[static_cast<int>(level)];
-    if (mCoarseWinSpin) prof.coarseWindowSize = mCoarseWinSpin->value();
-    if (mFineWinSpin)   prof.fineWindowSize = mFineWinSpin->value();
-    if (mSearchWinSpin) prof.coarseSearchWindow = mSearchWinSpin->value();
-}
-
-void MainWindow::loadRibbonProfile(ProcessingLevel level)
-{
-    const RegistrationProfileParams& prof = mRegParams.profiles[static_cast<int>(level)];
-    if (mCoarseWinSpin) mCoarseWinSpin->setValue(prof.coarseWindowSize);
-    if (mFineWinSpin)   mFineWinSpin->setValue(prof.fineWindowSize);
-    if (mSearchWinSpin) mSearchWinSpin->setValue(prof.coarseSearchWindow);
-}
 
 // ── 干涉图参数回写Ribbon ──
 void MainWindow::applyIfgParamsToRibbon(const InterferogramParams& p)

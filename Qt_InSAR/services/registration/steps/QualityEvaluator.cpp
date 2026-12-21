@@ -12,19 +12,11 @@
 
 namespace {
 // Sample local complex coherence before any amplitude acceptance test.
-// Restore the slave carrier only in this diagnostic, using the actual rate
-// used for interpolation. No flat-earth or topographic phase removal here.
-void sampleCoherence(const PipelineContext& ctx, int b, int x, int y, int n,
+// Read the persisted complex samples directly. No second carrier correction.
+void sampleCoherence(int n,
                      const QVector<std::complex<float>>& m,
                      const QVector<std::complex<float>>& s,
                      std::vector<tops::Observation>& blocks) {
-    const auto& br=ctx.burstResults[b];
-    const auto& band=*ctx.slaveBand;
-    const auto& d=ctx.data;
-    const double hz=d.masterAzimuthFrequency>0 ? d.masterAzimuthFrequency : ctx.params->masterPrf;
-    if (!(hz>0) || !std::isfinite(br.usedRate) || std::abs(br.usedRate)<1e-6) return;
-    const auto& p=br.rangePoly.coeffs;
-    const auto& q=br.aziPoly.coeffs;
     for (int r=0;r+8<=n;r+=8) for (int c=0;c+8<=n;c+=8) {
         double mm=0,ss=0;
         std::complex<double> sum{};
@@ -32,17 +24,8 @@ void sampleCoherence(const PipelineContext& ctx, int b, int x, int y, int n,
         for (int j=r;j<r+8;++j) for (int i=c;i<c+8;++i) {
             const int k=j*n+i;
             if (!std::norm(m[k]) || !std::norm(s[k])) continue;
-            const double a=double(y+j)/d.masterHeight,t=double(x+i)/d.masterWidth;
-            const double sx=x+i+p[0]+p[1]*t+p[2]*a+p[3]*t*a+p[4]*t*t+p[5]*a*a;
-            if (!(sx>=0 && sx<d.slaveWidth)) continue;
-            const double sy=y+j-b*d.linesPerBurst+q[0]+q[1]*a+q[2]*t;
-            const int start=int(sx)/16*16;
-            const double center=start+qMin(16,d.slaveWidth-start)*0.5;
-            const double rate=tops::rate(center,d.slaveWidth,band.nearRange,band.rangeSpacing,
-                                         br.usedRate,band.azimuthFmRate);
-            const double time=(sy-0.5*d.linesPerBurst)/hz;
             const std::complex<double> ref=m[k], sec=s[k];
-            sum+=ref*std::conj(sec)*std::polar(1.,3.141592653589793*rate*time*time);
+            sum+=ref*std::conj(sec);
             mm+=std::norm(ref); ss+=std::norm(sec); ++good;
         }
         if (good>=48 && mm>0 && ss>0) {
@@ -90,7 +73,7 @@ void postCoregCheck(PipelineContext& ctx, QualityReport& r)
                 } else a=mR.readBandWindow(0,x,y,n,n);
                 auto z=sR.readBandWindow(0,x,y,n,n);
                 if (a.size()!=n*n || z.size()!=n*n) continue;
-                if (b<ctx.burstResults.size()) sampleCoherence(ctx,b,x,y,n,a,z,blocks);
+                sampleCoherence(n,a,z,blocks);
                 auto peak=tops::rangePeak(a.constData(),z.constData(),n,6,ctx.params->correlationThreshold);
                 if (!(peak.weight>0)) continue;
                 across.push_back({peak.shift,peak.weight});

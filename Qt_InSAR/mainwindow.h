@@ -55,7 +55,6 @@ public:
 
     // ── 配准辅助方法 ──
     RegistrationParams collectRegParams() const;
-    void applyParamsToRibbon(const RegistrationParams& p);
 
 private:
     // 文件页
@@ -122,15 +121,7 @@ private:
     QToolButton*     mBtnSlave = nullptr;
     QLabel*          mLblMasterInfo = nullptr;
     QLabel*          mLblSlaveInfo = nullptr;
-    QComboBox*       mLevelCombo = nullptr;
-    QSpinBox*        mCoarseWinSpin = nullptr;
-    QSpinBox*        mFineWinSpin = nullptr;
-    QSpinBox*        mSearchWinSpin = nullptr;
     RegistrationParams mRegParams;
-    ProcessingLevel  mActiveLevel = ProcessingLevel::Standard;
-    bool             mLevelLoading = false;
-    void saveRibbonProfile(ProcessingLevel level);
-    void loadRibbonProfile(ProcessingLevel level);
     InterferogramParams mIfgParams;
     QSpinBox* mIfgRgSpin = nullptr;
     QSpinBox* mIfgAzSpin = nullptr;

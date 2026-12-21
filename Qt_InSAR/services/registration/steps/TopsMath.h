@@ -38,6 +38,24 @@ inline double rate(double x, int width, double nearRange, double spacing,
     return kt + (annotation != 0 ? annotation : kt) * (ratio - 1);
 }
 
+// Inverse of DerampCore's rotation at the fractional slave coordinate.
+// y is local to the matched slave burst, never the global TIFF row.
+struct BurstCarrier {
+    int width=0, lines=0;
+    double hz=0, kt=0, nearRange=0, spacing=0, annotation=0;
+    double phase(double x, double y) const {
+        if (kt==0 || !(hz>0)) return 0;
+        const int start=int(x)/16*16;
+        const double center=start+std::min(16,width-start)*0.5;
+        const double t=(y-lines*0.5)/hz;
+        return 3.141592653589793*t*t*rate(center,width,nearRange,spacing,kt,annotation);
+    }
+    std::complex<float> restore(std::complex<float> z,double x,double y) const {
+        if (kt==0) return z;
+        return z*std::complex<float>(std::polar(1.0,-phase(x,y)));
+    }
+};
+
 // Master * conj(slave), forward burst * conj(backward burst).
 inline double azShift(double phase, double separation, double hz) {
     return phase * hz / (6.283185307179586 * separation);
