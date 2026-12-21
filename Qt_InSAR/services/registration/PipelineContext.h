@@ -1,6 +1,7 @@
 #ifndef PIPELINECONTEXT_H
 #define PIPELINECONTEXT_H
 
+#include "steps/TopsXml.h"
 #include "domain/params/RegistrationParams.h"
 #include "dataaccess/ISarProduct.h"
 #include "types/RegistrationTypes.h"
@@ -73,6 +74,14 @@ struct PipelineContext {
     double demInverse[6] = {};
     double demNoData = -9999;
     double derampRate = 0;
+    tops::PhaseTable xmlPhase;
+    double xmlHz=0;
+    void attachPhase(tops::BurstCarrier& carrier,int slaveIndex) const {
+        if (!xmlPhase.empty()) {
+            carrier.columns=xmlPhase.at(slaveIndex).data();
+            carrier.hz=xmlHz;
+        }
+    }
     QVector<double> esdResidualPhases;
     bool esdApplied = false;
     QVector<BurstRegResult> burstResults;

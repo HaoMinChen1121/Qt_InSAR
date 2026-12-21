@@ -1,3 +1,4 @@
+#include <QJsonObject>
 #include "QualityEvaluator.h"
 #include "TopsMath.h"
 #include "dataaccess/impl/SentinelDataReader.h"
@@ -36,11 +37,84 @@ void sampleCoherence(int n,
 }
 
 
-// ── 配准后互相关验证: 主影像 vs 注册辅影像 (振幅域) ──
-// 3 个 512² 窗 (中 burst, 近/中/远距), FFT 幅度相关 ±4px 中心峰搜索
-// (防场景周期旁瓣劫持 — 2026-08-15 喀什农田 ±10px 旁瓣教训) +
-// 抛物线亚像素。峰值位置 = 残余失配 (亚像素), 峰值高度只记录不设门
-// (12 天对振幅相关 ~0.1, 是场景/时间基线函数, 非配准指标)。
+double absP95(std::vector<double> a) {
+    for(auto& v:a) v=std::abs(v);
+    std::sort(a.begin(),a.end());
+    return a.empty() ? -1 : a[size_t(std::ceil(0.95*a.size()))-1];
+}
+
+struct CircularStats {
+    std::vector<double> phases;
+    std::complex<double> sum{};
+    void add(double p) { phases.push_back(p); sum+=std::polar(1.,p); }
+    double deviation() const {
+        return std::sqrt(-2*std::log(std::clamp(std::abs(sum)/phases.size(),1e-15,1.)));
+    }
+};
+
+// Estimate on the middle half of each range bin in Step8. Verify only
+// the left quarter here, reading the actual output after sinc + reramp.
+void verifySeams(PipelineContext& ctx,QualityReport& report,GdalSlcReader& master,
+                 GdalSlcReader& output,bool cache) {
+    const int L=ctx.data.linesPerBurst, N=ctx.data.burstCount;
+    const int width=qMin(ctx.data.masterWidth,ctx.data.slaveWidth);
+    const int bins=qMin(16,width/64);
+    if (!ctx.esdApplied || !bins) return;
+    const double hz=ctx.data.masterAzimuthFrequency>0 ? ctx.data.masterAzimuthFrequency : ctx.params->masterPrf;
+    const auto& band=*ctx.masterBand;
+    const auto& anx=band.burstAzimuthAnxTimes;
+    const auto& times=band.burstAzimuthTimes;
+    CircularStats all;
+    for(int b=1;b<N;++b) {
+        double cycle=anx.size()>b ? anx[b]-anx[b-1] : 0;
+        if(!(cycle>0) && times.size()>b) cycle=times[b-1].msecsTo(times[b])*0.001;
+        const int overlap=tops::overlap(L,cycle,hz);
+        CircularStats seam;
+        const int h=qMax(0,overlap-8), w=qMin(256,width/bins/4);
+        for(int j=0;j<bins && h>=8;++j) {
+            const int x=j*width/bins;
+            auto read=[&](int y) {
+                QVector<std::complex<float>> m(w*h);
+                if(cache) {
+                    if(!ctx.masterSdr->readWindow(x,y,w,h,m.data())) m.clear();
+                } else m=master.readBandWindow(0,x,y,w,h);
+                auto s=output.readBandWindow(0,x,y,w,h);
+                if(m.size()!=w*h || s.size()!=w*h) m.clear();
+                for(int i=0;i<m.size();++i) m[i]*=std::conj(s[i]);
+                return m;
+            };
+            auto a=read(b*L-overlap+4),d=read(b*L+4);
+            if(a.isEmpty() || d.isEmpty()) continue;
+            std::complex<double> sum{};
+            double aa=0,dd=0;
+            int count=0;
+            for(int i=0;i<a.size();++i) {
+                const std::complex<double> u=a[i],v=d[i];
+                if(!(std::norm(u)>0 && std::norm(v)>0)) continue;
+                sum+=u*std::conj(v); aa+=std::norm(u); dd+=std::norm(v); ++count;
+            }
+            if(count<128 || !(std::abs(sum)>=0.3*std::sqrt(aa*dd))) continue;
+            seam.add(std::arg(sum)); all.add(std::arg(sum));
+        }
+        QJsonObject row{{"seam",b},{"validBins",int(seam.phases.size())},{"bins",bins}};
+        if(seam.phases.size()>=2) {
+            ++report.phaseSeams;
+            row["meanRad"]=std::arg(seam.sum);
+            row["circularStdRad"]=seam.deviation();
+            row["absP95Rad"]=absP95(seam.phases);
+            if (seam.deviation()>=0.5 || absP95(seam.phases)>=0.6) report.seamWarning=true;
+        }
+        report.seamChecks.append(row);
+        qDebug()<<"[PostESD]"<<row;
+    }
+    if(all.phases.size()>=2) {
+        report.postPhaseStd=all.deviation();
+        report.postPhaseP95=absP95(all.phases);
+    }
+    qDebug()<<"[PostESD] verified seams"<<report.phaseSeams<<"/"<<N-1
+            <<"circular std / abs P95 (rad)"<<report.postPhaseStd<<report.postPhaseP95;
+}
+
 void postCoregCheck(PipelineContext& ctx, QualityReport& r)
 {
     if (ctx.outputPath.isEmpty() || (!ctx.outputPath.startsWith("/vsimem/") && !QFileInfo::exists(ctx.outputPath)))
@@ -58,6 +132,8 @@ void postCoregCheck(PipelineContext& ctx, QualityReport& r)
         // Held-out locations, distinct from the fitting grid. Compare the actual
         // resampled output against master amplitudes using signed ZNCC lags.
         const int L=ctx.data.linesPerBurst, W=ctx.data.masterWidth;
+        verifySeams(ctx,r,mR,sR,cache);
+        qDebug()<<"[DFT] accepted / candidates"<<r.dftAccepted<<r.dftCandidates;
         const int n=qMin(192,qMin(L/2,W/6));
         if (n<32) return;
         std::vector<tops::Observation> along,across,blocks;
@@ -65,6 +141,7 @@ void postCoregCheck(PipelineContext& ctx, QualityReport& r)
         for (int b=0;b<ctx.data.burstCount;++b) {
             const int y=b*L+int(0.42*L)-n/2;
             int verified=0;
+            std::vector<double> dr,da;
             for (int i=1;i<=5;++i) {
                 const int x=W*i/6-n/2;
                 QVector<std::complex<float>> a(n*n);
@@ -81,10 +158,18 @@ void postCoregCheck(PipelineContext& ctx, QualityReport& r)
                 r.postCoregWindowRangeRes.append(peak.shift);
                 r.postCoregWindowAziRes.append(peak.azimuth);
                 r.postCoregWindowPeak.append(peak.weight);
+                dr.push_back(peak.shift); da.push_back(peak.azimuth);
                 sum+=peak.weight;
                 ++verified;
             }
-            if (verified>=2) ++r.verifiedBursts;
+            QJsonObject row{{"burst",b+1},{"windows",verified}};
+            if (verified>=2) {
+                ++r.verifiedBursts;
+                row["rangeAbsP95Px"]=absP95(dr);
+                row["azimuthAbsP95Px"]=absP95(da);
+            }
+            r.burstChecks.append(row);
+            qDebug()<<"[PostOffset]"<<row;
             qDebug() << "[Step10] burst" << b+1 << "verified windows" << verified << "/5";
         }
         r.coherenceBlocks=int(blocks.size());
@@ -316,6 +401,11 @@ bool QualityEvaluator::execute(PipelineContext& ctx) {
               ctx.strategy && ctx.strategy->useFine && !r.amplitudeConverged ? "NOT_CONVERGED" :
               ctx.esdApplied ? "AMPLITUDE_OK_CHECK_PHASE" : "AMPLITUDE_ONLY";
         qDebug() << "[Step10] ESD applied" << ctx.esdApplied << "status" << level;
+    }
+    if(level=="AMPLITUDE_OK_CHECK_PHASE") {
+        if(r.phaseSeams*2<=N-1 || r.postPhaseStd<0) level="PHASE_UNVERIFIED";
+        else if(r.seamWarning || r.postPhaseStd>=0.5 || r.postPhaseP95>=0.6) level="CHECK_SEAM_PHASE";
+        else level=r.phaseSeams==N-1 ? "SAMPLED_SEAMS_OK" : "PARTIAL_SEAM_COVERAGE";
     }
     r.validationStatus=level;
     qDebug() << QStringLiteral("[Step10] Quality: polyRMSE=%1 (%2) offsetRMSE=%3 ESDmax=%4 pts=%5/%6"

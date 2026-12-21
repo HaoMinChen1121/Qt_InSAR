@@ -270,7 +270,7 @@ bool SincResampler::resampleTopsar(PipelineContext& ctx) {
     double prf    = (ctx.data.masterAzimuthFrequency > 0)
                          ? ctx.data.masterAzimuthFrequency : p.masterPrf;
     double kt     = ctx.data.slaveAzimuthFmRate;
-    bool doDeramp = (std::abs(kt) > 1e-6) && (prf > 0);
+    bool doDeramp = !ctx.xmlPhase.empty() || ((std::abs(kt) > 1e-6) && (prf > 0));
 
     QVector<QVector<float>> sincLUT;
     initSincLUT(sincW, beta, sincLUT);
@@ -362,7 +362,11 @@ bool SincResampler::resampleTopsar(PipelineContext& ctx) {
             const int winH = fullBurst.size() / sW;
             rt.start();
             soaBurst.fromAos(fullBurst.constData(), fullBurst.size());
-            if (doDeramp) {
+            if (!ctx.xmlPhase.empty()) {
+                tops::BurstCarrier model{sW,sL};
+                ctx.attachPhase(model,slaveBurstIdx);
+                tops::rotateXml(soaBurst.view(0,sW*sL),model);
+            } else if (doDeramp) {
                 // 数据驱动实测 chirp (annotation 值与数据真实值可差 ~750 Hz/s —
                 // 用错值 deramp 后插值核内相位旋转 → 输出相位=噪声不可修复)
                 double conc = 0;
@@ -408,7 +412,8 @@ bool SincResampler::resampleTopsar(PipelineContext& ctx) {
         ResampleConfig rcfg;
         rcfg.carrier = {sW, sL, prf, br.usedRate, ctx.slaveBand->nearRange,
                         ctx.slaveBand->rangeSpacing, ctx.useBurstCache ? ctx.slaveBand->azimuthFmRate : kt};
-        if (b == 0) qDebug() << "[Step9] slave carrier restored before write:" << (br.usedRate != 0);
+        ctx.attachPhase(rcfg.carrier,slaveBurstIdx);
+        if (b == 0) qDebug() << "[Step9] slave carrier restored before write:" << (rcfg.carrier.columns || br.usedRate != 0);
         rcfg.fullBurstSoA = burstView;
         rcfg.sW = sW; rcfg.burstH = burstView.size / sW; rcfg.burstRow0 = winRow0;
         rcfg.sH = sH;

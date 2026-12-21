@@ -11,6 +11,7 @@
 #define M_PI 3.14159265358979323846
 #endif
 #include "TopsMath.h"
+#include "algorithms/Correlation.h"
 #include "algorithms/SincInterpolator.h"
 #include "algorithms/DerampCore.h"
 
@@ -57,13 +58,10 @@ bool refineOffsets(PipelineContext& ctx, double hz, double kt) {
                     m=ctx.masterReader->readBandWindow(0,mx,my,n,n);
                     s=ctx.slaveReader->readBandWindow(0,sx,sy,side,side);
                     if (m.size()!=n*n || s.size()!=side*side) continue;
-                    for (int y=0;y<side;++y) for (int x=0;x<side;++x) {
-                        const int start=(sx+x)/16*16;
-                        const double col=start+qMin(16,sw-start)*0.5;
-                        const double rate=tops::rate(col,sw,band.nearRange,band.rangeSpacing,kt,band.azimuthFmRate);
-                        const double time=(sy-base+y-0.5*L)/hz;
-                        s[y*side+x]*=std::polar(1.f,float(M_PI*rate*time*time));
-                    }
+                    tops::BurstCarrier model{sw,L,hz,kt,band.nearRange,band.rangeSpacing,band.azimuthFmRate};
+                    ctx.attachPhase(model,base/L);
+                    for(int y=0;y<side;++y) for(int x=0;x<side;++x)
+                        s[y*side+x]*=std::complex<float>(std::polar(1.,model.phase(sx+x,sy-base+y)));
                 }
                 const auto& wx=lut[int((dx-std::floor(dx))*lut.size())];
                 const auto& wy=lut[int((dy-std::floor(dy))*lut.size())];
@@ -74,8 +72,10 @@ bool refineOffsets(PipelineContext& ctx, double hz, double kt) {
                     for (int j=0;j<=2*k;++j) horizontal[y*n+x]+=source[y*side+x+j]*wx[j];
                 for (int y=0;y<n;++y) for (int x=0;x<n;++x)
                     for (int j=0;j<=2*k;++j) out[y*n+x]+=horizontal[(y+j)*n+x]*wy[j];
-                const auto pk=tops::rangePeak(m.constData(),out,n,3,ctx.params->correlationThreshold);
+                auto pk=tops::rangePeak(m.constData(),out,n,3,ctx.params->correlationThreshold);
                 if (pk.weight<=0 || std::abs(pk.shift)>0.5 || std::abs(pk.azimuth)>0.5) continue;
+                ++report.dftCandidates;
+                if (refineTopsDft(m.constData(),out,n,pk.shift,pk.azimuth)) ++report.dftAccepted;
                 localR.push_back({pk.shift,pk.weight});
                 localA.push_back({pk.azimuth,pk.weight});
             }
@@ -133,7 +133,8 @@ bool interferogram(PipelineContext& ctx, int b, int top, int h, int x, int w,
     }
     const auto& band = *ctx.slaveBand;
     const int sw = ctx.data.slaveWidth;
-    const tops::BurstCarrier carrier{sw,L,hz,kt,band.nearRange,band.rangeSpacing,band.azimuthFmRate};
+    tops::BurstCarrier carrier{sw,L,hz,kt,band.nearRange,band.rangeSpacing,band.azimuthFmRate};
+    ctx.attachPhase(carrier,sy/L);
     if (!ctx.useBurstCache) {
         for (int r=0; r<h; ++r) for (int c=0; c<w; ++c)
             s[r*w+c] *= std::polar(1.f, float(carrier.phase(x+c,top+r)));
@@ -171,6 +172,7 @@ bool EsdCorrector::execute(PipelineContext& ctx) {
     if (!ctx.isTopsar) return true;
     const int N=ctx.data.burstCount, L=ctx.data.linesPerBurst, W=ctx.data.masterWidth;
     ctx.qualityReport.refinementPass=0;
+    ctx.qualityReport.dftAccepted=ctx.qualityReport.dftCandidates=0;
     ctx.qualityReport.amplitudeConverged=false;
     ctx.qualityReport.esdBins=ctx.qualityReport.esdSupport=ctx.qualityReport.esdSeams=0;
     ctx.esdApplied = false;
@@ -199,7 +201,7 @@ bool EsdCorrector::execute(PipelineContext& ctx) {
         return true;
     }
     double kt = ctx.derampRate;
-    if (!ctx.useBurstCache) {
+    if (ctx.xmlPhase.empty() && !ctx.useBurstCache) {
         const int width = qMin(sw,512);
         const auto data = ctx.slaveReader->readBandWindow(0,(sw-width)/2,ctx.slaveRowFor((N/2)*L),width,L);
         double confidence=0;
@@ -208,7 +210,7 @@ bool EsdCorrector::execute(PipelineContext& ctx) {
             kt = confidence>0.2 ? estimate : band.azimuthFmRate;
         }
     }
-    if (!std::isfinite(kt) || std::abs(kt)<1e-6) {
+    if (ctx.xmlPhase.empty() && (!std::isfinite(kt) || std::abs(kt)<1e-6)) {
         qWarning() << "[ESD] missing deramp rate";
         return true;
     }
@@ -231,7 +233,7 @@ bool EsdCorrector::execute(PipelineContext& ctx) {
         const int common=qMin(W,sw);
         const int bins=qMin(16,common/64);
         for (int bin=0; bin<bins; ++bin) {
-            const int w=qMin(512,common/bins);
+            const int w=qMin(512,(common/bins)/2);
             const int x=(2*bin+1)*common/(2*bins)-w/2;
             QVector<Complex> a,d;
             if (!interferogram(ctx,b-1,L-overlap+skip,h,x,w,hz,kt,a) ||
@@ -248,7 +250,7 @@ bool EsdCorrector::execute(PipelineContext& ctx) {
             const double coherence=std::abs(sum)/std::sqrt(aa*dd);
             if (!(coherence>=0.3)) continue;
             // Raw chirp convention in DerampCore is exp(-i*pi*kt*t^2).
-            const double df=ctx.params->deltaFdoppler!=0 ? ctx.params->deltaFdoppler :
+            const double df=!ctx.xmlPhase.empty() ? ctx.xmlPhase.at(ctx.slaveRowFor(b*L)/L)[x+w/2].kt*cycle : ctx.params->deltaFdoppler!=0 ? ctx.params->deltaFdoppler :
                 -tops::rate(x+w*0.5,sw,band.nearRange,band.rangeSpacing,kt,band.azimuthFmRate)*cycle;
             if (!std::isfinite(df) || std::abs(df)<1e-6) continue;
             const double shift=tops::azShift(std::arg(sum),df,hz);

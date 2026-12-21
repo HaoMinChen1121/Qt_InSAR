@@ -40,10 +40,21 @@ inline double rate(double x, int width, double nearRange, double spacing,
 
 // Inverse of DerampCore's rotation at the fractional slave coordinate.
 // y is local to the matched slave burst, never the global TIFF row.
+struct CarrierColumn { double kt, dc, reference; };
 struct BurstCarrier {
     int width=0, lines=0;
     double hz=0, kt=0, nearRange=0, spacing=0, annotation=0;
+    const CarrierColumn* columns=nullptr;
     double phase(double x, double y) const {
+        if(columns) {
+            const int i=std::clamp(int(x),0,width-1);
+            const auto value=[&](int col) {
+                const auto& c=columns[col];
+                const double t=y/hz, dt=t-c.reference;
+                return -3.141592653589793*(c.kt*dt*dt+2*c.dc*t);
+            };
+            return value(i)+(x-i)*(value(std::min(i+1,width-1))-value(i));
+        }
         if (kt==0 || !(hz>0)) return 0;
         const int start=int(x)/16*16;
         const double center=start+std::min(16,width-start)*0.5;
@@ -51,7 +62,7 @@ struct BurstCarrier {
         return 3.141592653589793*t*t*rate(center,width,nearRange,spacing,kt,annotation);
     }
     std::complex<float> restore(std::complex<float> z,double x,double y) const {
-        if (kt==0) return z;
+        if (!columns && kt==0) return z;
         return z*std::complex<float>(std::polar(1.0,-phase(x,y)));
     }
 };

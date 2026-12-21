@@ -190,6 +190,13 @@ void RegistrationServiceImpl::execute() {
         ctx.strategy   = &strat;
         ctx.masterBand = &pairs[i].m;
         ctx.slaveBand  = &pairs[i].s;
+        const auto& sb=*ctx.slaveBand;
+        const auto xml=slave->allAnnotations().value(sb.subSwath+"/"+sb.polarization);
+        ctx.xmlPhase=tops::xmlTable(xml,sb.rasterSize.width(),sb.linesPerBurst,sb.burstCount);
+        if (!ctx.xmlPhase.empty()) {
+            ctx.xmlHz=1./xml.azimuthTimeInterval;
+            qDebug()<<"[TOPS] XML phase model, bursts"<<sb.burstCount<<"mid Kt"<<ctx.xmlPhase[0][sb.rasterSize.width()/2].kt;
+        } else qWarning()<<"[TOPS] XML model unavailable, measured carrier fallback";
         ctx.masterSensorInfo = master->sensorInfo();
         ctx.pairIndex  = i;
         ctx.totalPairs = pairs.size();
@@ -472,6 +479,9 @@ void RegistrationServiceImpl::execute() {
                     po["esdBins"] = q.esdBins;
                     po["esdSupport"] = q.esdSupport;
                     po["esdSupportingSeams"] = q.esdSeams;
+                    po["dftAccepted"]=q.dftAccepted; po["dftCandidates"]=q.dftCandidates;
+                    po["postEsdSeams"]=q.seamChecks; po["postBurstOffsets"]=q.burstChecks;
+                    if(q.postPhaseStd>=0) { po["postPhaseStdRad"]=q.postPhaseStd; po["postAbsPhaseP95Rad"]=q.postPhaseP95; }
                     po["unflattenedCoherenceBlocks8x8"] = q.coherenceBlocks;
                     po["unflattenedCoherenceMedian8x8"] = q.coherenceBlocks ?
                         QJsonValue(q.localCoherenceMedian) : QJsonValue(QJsonValue::Null);

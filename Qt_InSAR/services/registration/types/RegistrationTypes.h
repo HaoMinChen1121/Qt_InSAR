@@ -1,5 +1,6 @@
 #ifndef REGISTRATIONTYPES_H
 #define REGISTRATIONTYPES_H
+#include <QJsonArray>
 
 #include <QVector>
 #include <QString>
@@ -75,6 +76,10 @@ struct SlcDataBundle {
 
 // ── 质量报告 ──
 struct QualityReport {
+    bool seamWarning=false;
+    int dftAccepted=0,dftCandidates=0,phaseSeams=0;
+    QJsonArray seamChecks,burstChecks;
+    double postPhaseStd=-1,postPhaseP95=-1;
     QString validationStatus;
     int refinementPass=0;
     bool amplitudeConverged=false;

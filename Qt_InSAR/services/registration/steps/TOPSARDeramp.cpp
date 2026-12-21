@@ -14,6 +14,11 @@ bool TOPSARDeramp::execute(PipelineContext& ctx)
         qDebug() << "[TOPSARDeramp] skip — offset model is not TOPS";
         return true;
     }
+    if (!ctx.xmlPhase.empty() && (ctx.data.slaveWidth!=int(ctx.xmlPhase.front().size()) ||
+        ctx.data.slaveHeight!=int(ctx.xmlPhase.size())*ctx.slaveBand->linesPerBurst)) {
+        ctx.errorMessage="XML and TIFF slave dimensions disagree";
+        return false;
+    }
     if (!ctx.slaveSdr) {
         // GDAL 非缓存路径: 幅度相关不受 deramp 影响, 重采样阶段再对辅影像 deramp
         qDebug() << "[TOPSARDeramp] skip — no burst cache (deramp deferred to resampler)";
@@ -24,7 +29,7 @@ bool TOPSARDeramp::execute(PipelineContext& ctx)
         ? ctx.data.masterAzimuthFrequency
         : ctx.masterSensorInfo.prf;
 
-    if (prf <= 0) {
+    if (prf <= 0 && ctx.xmlPhase.empty()) {
         qDebug() << "[TOPSARDeramp] skipping — prf=" << prf;
         return true;
     }
@@ -35,6 +40,19 @@ bool TOPSARDeramp::execute(PipelineContext& ctx)
     // 数据驱动实测 chirp: annotation azimuthFmRate 与数据真实 chirp 可差
     // ~750 Hz/s (2026-08-15 实测 −2195.78 vs −1450), 用错值 deramp 会在插值
     // 核内相位旋转 → 重采样输出相位=噪声且不可修复。取中间 burst 实测。
+    if (!ctx.xmlPhase.empty()) {
+        for(int b=0;b<burstCount;++b) {
+            auto v=ctx.slaveSdr->burstSoaView(b);
+            tops::BurstCarrier model{ctx.data.slaveWidth,L};
+            ctx.attachPhase(model,b);
+            if(!v.re || !v.im || v.size!=model.width*L) {
+                ctx.errorMessage="Invalid XML burst buffer";
+                return false;
+            }
+            tops::rotateXml(v,model);
+        }
+        return true;
+    }
     double kt = ctx.data.slaveAzimuthFmRate;
     {
         const int mb = burstCount / 2;
