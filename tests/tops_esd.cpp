@@ -173,7 +173,18 @@ int main(int argc, char** argv) {
         ctx.xmlPhase.resize(4);
         for (int j=0;j<4;++j) for (int x=0;x<W;++x)
             ctx.xmlPhase[j].push_back({1400+10*j+0.08*x,3*j+0.01*x,0.256});
+        ctx.localPhase=ctx.xmlPhase;
+        ctx.indexPhase=ctx.xmlPhase;
+        ctx.scenePhase=ctx.xmlPhase;
+        for(auto& burst:ctx.indexPhase) for(auto& c:burst) c.dc+=5;
         assert(EsdCorrector().execute(ctx) && ctx.esdApplied);
+        const auto probes=ctx.qualityReport.esdLoop["beforeEsdComparison"].toArray();
+        assert(!probes.isEmpty());
+        for (auto item:probes) {
+            auto phases=item.toObject()["phaseRad"].toArray();
+            assert(phases.size()==4 && std::abs(phases[0].toDouble()-phases[1].toDouble())<1e-7);
+        }
+        ctx.localPhase.clear();ctx.indexPhase.clear();ctx.scenePhase.clear();
         assert(std::abs(ctx.burstResults[0].esdShift-0.017)<0.0001);
         ctx.xmlPhase.clear(); ctx.xmlHz=0; ctx.useBurstCache=false;
         ctx.masterSdr=nullptr; ctx.slaveSdr=nullptr;

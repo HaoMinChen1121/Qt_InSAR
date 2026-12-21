@@ -143,7 +143,7 @@ OverlapPatch overlapPatch(const PipelineContext& ctx,int b,double hz) {
 
 bool interferograms(PipelineContext& ctx,int b,int top,int h,tops::SeamWindow window,
                     double hz,double kt,const Lut& lut,const std::vector<double>& offsets,
-                    Looks& out) {
+                    Looks& out,const tops::PhaseTable* alternative=nullptr) {
     const int L=ctx.data.linesPerBurst, W=ctx.data.masterWidth, sw=ctx.data.slaveWidth;
     const int x=window.x,w=window.width,my=b*L+top,base=ctx.slaveRowFor(b*L);
     const int k=qMax(1,ctx.params->sincWindowSize);
@@ -181,9 +181,18 @@ bool interferograms(PipelineContext& ctx,int b,int top,int h,tops::SeamWindow wi
     const auto& band=*ctx.slaveBand;
     tops::BurstCarrier carrier{sw,L,hz,kt,band.nearRange,band.rangeSpacing,band.azimuthFmRate};
     ctx.attachPhase(carrier,base/L);
-    if (!ctx.useBurstCache)
-        for (int r=0;r<ny;++r) for (int c=0;c<nx;++c)
-            s[r*nx+c]*=std::complex<float>(std::polar(1.,carrier.phase(x0+c,y0+r)));
+    // Cache is already deramped. Change basis on the private patch only.
+    const auto original=carrier;
+    if (alternative) {
+        if (base/L>=int(alternative->size()) || int((*alternative)[base/L].size())!=sw) return false;
+        carrier.columns=(*alternative)[base/L].data();
+    }
+    if (!ctx.useBurstCache || alternative)
+        for (int r=0;r<ny;++r) for (int c=0;c<nx;++c) {
+            double phase=carrier.phase(x0+c,y0+r);
+            if (ctx.useBurstCache) phase-=original.phase(x0+c,y0+r);
+            s[r*nx+c]*=std::complex<float>(std::polar(1.,phase));
+        }
 
     sar::ComplexSoA src,horizontal;
     src.fromAos(s.constData(),nx*ny);
@@ -234,16 +243,25 @@ struct Measurement {
 // bins on the candidate's coherence. Trials cannot drop difficult locations.
 bool measure(PipelineContext& ctx,const OverlapPatch& patch,tops::SeamWindow win,
              double hz,double kt,const Lut& lut,const std::vector<double>& offsets,
-             std::vector<Measurement>& result) {
+             std::vector<Measurement>& result,bool compare=false) {
     Looks a,d;
     if (!interferograms(ctx,patch.b-1,patch.first,patch.h,win,hz,kt,lut,offsets,a) ||
         !interferograms(ctx,patch.b,patch.second,patch.h,win,hz,kt,lut,offsets,d)) return false;
-    result.assign(offsets.size(),Measurement{});
-    std::vector<Complex> u(offsets.size());
+    if (compare) {
+        for (const auto* table:{&ctx.localPhase,&ctx.indexPhase,&ctx.scenePhase}) {
+            if (table->empty()) continue;
+            Looks u,v;
+            if (!interferograms(ctx,patch.b-1,patch.first,patch.h,win,hz,kt,lut,{0},u,table) ||
+                !interferograms(ctx,patch.b,patch.second,patch.h,win,hz,kt,lut,{0},v,table)) return false;
+            a.push_back(std::move(u.front())); d.push_back(std::move(v.front()));
+        }
+    }
+    result.assign(a.size(),Measurement{});
+    std::vector<Complex> u(a.size());
     int count=0,available=0;
     for (int i=0;i<win.width*patch.h;++i) {
         bool valid=true;
-        for (size_t j=0;j<offsets.size();++j) {
+        for (size_t j=0;j<a.size();++j) {
             u[j]=tops::aligned(a[j],i,win.width,patch.fraction);
             const double energy=std::norm(u[j])*std::norm(d[j][i]);
             if (!(energy>0 && std::isfinite(energy))) { valid=false; break; }
@@ -251,7 +269,7 @@ bool measure(PipelineContext& ctx,const OverlapPatch& patch,tops::SeamWindow win
         }
         if (!valid) continue;
         ++count;
-        for (size_t j=0;j<offsets.size();++j) {
+        for (size_t j=0;j<a.size();++j) {
             auto& val=result[j];
             val.sum+=u[j]*std::conj(d[j][i]);
             val.aa+=std::norm(u[j]); val.dd+=std::norm(d[j][i]);
@@ -345,6 +363,34 @@ bool EsdCorrector::execute(PipelineContext& ctx) {
     const double slaveHz=ctx.xmlPhase.empty() ? hz : ctx.xmlHz;
     Lut lut;
     initSincLUT(qMax(1,ctx.params->sincWindowSize),ctx.params->sincBeta,lut);
+    // Fixed geometry before ESD. Keep validation and final holdouts untouched.
+    if (!ctx.xmlPhase.empty() && !ctx.localPhase.empty()) {
+        QJsonArray models{"common","local"};
+        if (!ctx.indexPhase.empty()) models.append("index");
+        if (!ctx.scenePhase.empty()) models.append("sceneSpeed");
+        QJsonArray audit;
+        for (int b=1;b<N;++b) {
+            const auto patch=overlapPatch(ctx,b,hz);
+            if (patch.h<4) continue;
+            for (int bin=0;bin<bins;bin+=qMax(1,bins/4)) {
+                if (mCancelled) return false;
+                auto win=tops::seamWindow(common,bins,bin,tops::SeamZone::Estimate);
+                const int width=qMin(96,win.width);
+                win.x+=(win.width-width)/2; win.width=width;
+                std::vector<Measurement> data;
+                if (!measure(ctx,patch,win,hz,kt,lut,{0},data,true)) continue;
+                QJsonArray phase,coherence;
+                for (auto& m:data) {
+                    phase.append(m.phase()); coherence.append(m.coherence());
+                }
+                audit.append(QJsonObject{{"seam",b},{"x",win.x},{"width",width},
+                                         {"phaseRad",phase},{"coherence",coherence}});
+            }
+        }
+        loop["phaseModels"]=models;
+        loop["beforeEsdComparison"]=audit;
+        qDebug()<<"[PhaseTrial] pre-ESD models"<<models<<"paired windows"<<audit.size();
+    }
     std::vector<int> seams;
     std::vector<tops::Observation> obs;
     std::vector<double> scales;

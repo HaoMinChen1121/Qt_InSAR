@@ -489,7 +489,9 @@ QVector<DopplerEstimate> SlcAnnotationReader::readDopplerCentroidNoReset()
                 if (mXml->isStartElement()) {
                     QStringRef n = mXml->name();
                     if (n == "azimuthTime") {
-                        de.azimuthTime = parseIso8601(readElementText());
+                        const auto raw=readElementText();
+                        de.azimuthTime=parseIso8601(raw);
+                        de.subMsUs=fractionalUs(raw)%1000;
                     } else if (n == "t0") {
                         de.t0 = readElementText().toDouble();
                     } else if (n == "geometryDcPolynomial") {
@@ -546,9 +548,11 @@ QVector<AzimuthFmRate> SlcAnnotationReader::readAzimuthFmRatesNoReset()
                 mXml->readNext();
                 if (mXml->isStartElement()) {
                     QStringRef n = mXml->name();
-                    if (n == "azimuthTime")
-                        afr.azimuthTime = parseIso8601(readElementText());
-                    else if (n == "t0")
+                    if (n == "azimuthTime") {
+                        const auto raw=readElementText();
+                        afr.azimuthTime=parseIso8601(raw);
+                        afr.subMsUs=fractionalUs(raw)%1000;
+                    } else if (n == "t0")
                         afr.t0 = readElementText().toDouble();
                     else if (n == "azimuthFmRatePolynomial")
                         afr.polynomial = parsePolynomial(readElementText());
