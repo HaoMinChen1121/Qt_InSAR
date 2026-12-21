@@ -69,7 +69,11 @@ int main(int argc,char** argv) {
     }
     assert(PolynomialFitter().execute(ctx));
     assert(ctx.projected.size()==N && std::abs(ctx.projected[3].aziPoly.coeffs[0]-0.2)<1e-5);
+    assert(ctx.closure(6,500,ctx.projected)["status"]=="OK");
+    assert(std::abs(ctx.closure(3,500,ctx.projected)["maxAbsPx"].toDouble()-0.4)<1e-5);
+    assert(ctx.closure(4,500,ctx.projected)["status"]=="CHECK_TIMING");
     ctx.slaveTiming.clear();
+    assert(ctx.closure(3,500,ctx.projected)["status"]=="UNAVAILABLE");
     assert(CoarseCorrelator().execute(ctx));
     assert(ctx.qualityReport.azimuthGeometry["mode"]=="ANX_ONLY");
     for (auto p:ctx.offsetPoints) assert(std::abs(p.aziOff-origin[p.row/L])<1e-5);

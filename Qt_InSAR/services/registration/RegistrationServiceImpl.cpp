@@ -560,7 +560,7 @@ void RegistrationServiceImpl::execute() {
                 }
                 QJsonObject root;
                 root["productType"] = QStringLiteral("RegistrationQuality");
-                root["registrationVersion"]=QStringLiteral("5.6");
+                root["registrationVersion"]=QStringLiteral("5.7");
                 const auto cross=tops::comparePolarizations(pairsArr);
                 root["polarizationChecks"]=cross;
                 for (auto check:cross)

@@ -21,6 +21,12 @@ int main(int n,char** argv) {
         const bool iw3=QString::fromLocal8Bit(argv[i]).contains("-iw3-");
         for(int b=0;b<9;++b) {
             const auto row=audit.at(b).toObject();
+            const auto timing=row["timing"].toObject();
+            assert(timing["hasMicroseconds"].toBool());
+            assert(timing["sensingUs"].toString().size()==16);
+            assert(timing["firstValidLine"].toInt(-1)>=0 && timing["lastValidLine"].toInt()>1400);
+            if(b) assert(timing.contains("utcMinusAnxCyclePx") &&
+                         std::abs(timing["utcMinusAnxCyclePx"].toDouble())<0.001);
             const int ref=row["referenceColumn"].toInt();
             assert(ref==audit.at(0).toObject()["referenceColumn"].toInt());
             assert(row["fm"].toInt()==b+(iw3?1:2) && row["dc"].toInt()==row["fm"].toInt());

@@ -1,3 +1,4 @@
+#include "SarDisplayGrid.h"
 #include "InSarTiffRasterProvider.h"
 
 #include <qgsrasterblock.h>
@@ -180,6 +181,7 @@ QgsRasterBlock* InSarTiffRasterProvider::block(int bandNo,
     }
 
     QgsRasterBlock* blk = new QgsRasterBlock(Qgis::DataType::Float32, width, height);
+    blk->setNoDataValue(0.0);
     float* out = reinterpret_cast<float*>(blk->bits());
     std::fill(out, out + static_cast<qsizetype>(width) * height, 0.0f);
 
@@ -263,16 +265,15 @@ QgsRasterBlock* InSarTiffRasterProvider::block(int bandNo,
             double crsX = extent.xMinimum() + (j + 0.5) * cellX;
             double spx = toSrcX(crsX, crsY);
             double spy = toSrcY(crsX, crsY);
-            int r = static_cast<int>(std::lround((spy - y0) / yStride));
-            int c = static_cast<int>(std::lround((spx - x0) / xStride));
+            int r = sarDisplay::gdalIndex(spy-y0,srcH,nRows);
+            int c = sarDisplay::gdalIndex(spx-x0,srcW,nCols);
             if (r < 0 || r >= nRows || c < 0 || c >= nCols)
                 outRow[j] = 0.0f;
             else
-                outRow[j] = mag[static_cast<qsizetype>(r) * nCols + c];
+                outRow[j] = sarDisplay::magnitude(mag[static_cast<qsizetype>(r) * nCols + c]);
         }
     }
 
-    blk->setNoDataValue(0.0);
     blk->setValid(true);
     return blk;
 }

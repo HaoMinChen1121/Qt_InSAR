@@ -24,9 +24,9 @@ static SentinelDataReader* simulatedSlave=nullptr;
 static const PipelineContext* simulated=nullptr;
 SentinelDataReader::~SentinelDataReader()=default;
 bool SentinelDataReader::readWindow(int x,int y,int w,int h,std::complex<float>* out) {
-    assert(simulated && x>=0 && x+w<=W && y/L==(y+h-1)/L);
+    assert(simulated && x>=0 && x+w<=simulated->data.slaveWidth && y/L==(y+h-1)/L);
     const bool slave=this==simulatedSlave;
-    tops::BurstCarrier carrier{W,L};
+    tops::BurstCarrier carrier{simulated->data.slaveWidth,L};
     simulated->attachPhase(carrier,slave ? y/L : y/L+1);
     for (int r=0;r<h;++r) for (int c=0;c<w;++c) {
         const int line=y%L+r;
@@ -35,6 +35,52 @@ bool SentinelDataReader::readWindow(int x,int y,int w,int h,std::complex<float>*
         out[r*w+c]=std::polar(1.,phase);
     }
     return true;
+}
+
+void checkContinuity() {
+    constexpr int wide=24000,n=5;
+    RegistrationParams params;
+    RegistrationStrategy strategy;
+    strategy.azimuthCorrection=AzimuthCorrection::ESD;
+    strategy.useFine=false;
+    SarBandDescriptor master,slave;
+    master.burstCount=n;slave.burstCount=n+1;
+    master.linesPerBurst=slave.linesPerBurst=L;
+    PipelineContext c;
+    SentinelDataReader a,b;
+    simulated=&c; simulatedSlave=&b;
+    c.useBurstCache=c.isTopsar=true; c.masterSdr=&a;c.slaveSdr=&b;
+    c.masterBand=&master;c.slaveBand=&slave;c.params=&params;c.strategy=&strategy;
+    c.data.burstCount=n;c.data.linesPerBurst=L;
+    c.data.masterWidth=c.data.slaveWidth=wide;
+    c.data.masterHeight=L*n;c.data.slaveHeight=L*(n+1);
+    c.xmlHz=c.data.masterAzimuthFrequency=hz;
+    c.xmlPhase.resize(n+1);
+    c.qualityReport.azimuthGeometry["mode"]="ANX_COMMON";
+    for(int j=0;j<=n;++j) {
+        c.xmlPhase[j].assign(wide,{6500.,0.,0.256});
+        BurstData t{};
+        t.azimuthTime=QDateTime::fromMSecsSinceEpoch(1637240000000LL+400*j,Qt::UTC);
+        t.subMsUs=0;
+        c.slaveTiming.append(t);
+        if(!j) continue;
+        c.masterTiming.append(t);
+        master.burstAzimuthAnxTimes.append(2+j*cycle);
+        c.burstPairs.append({j-1,j,0,true});
+        AzimuthPolynomial az;
+        az.coeffs[1]=j==3 ? -0.24 : 0.06;
+        az.coeffs[0]=-az.coeffs[1]*(j-0.5)/n;
+        c.geometryAzimuth.append(az);
+    }
+    assert(EsdCorrector().execute(c));
+    assert(c.qualityReport.esdLoop["continuityTrial"].toObject()["decision"]=="APPLIED");
+    assert(c.esdApplied && std::abs(c.burstResults[2].esdShift-0.017)<0.0002);
+    assert(std::abs(c.burstResults[2].aziPoly.coeffs[1])<1e-9);
+    c.slaveTiming[3].subMsUs=800;
+    assert(EsdCorrector().execute(c));
+    assert(c.qualityReport.esdLoop["continuityTrial"].toObject()["decision"]=="NOT_ELIGIBLE");
+    assert(c.burstResults[2].aziPoly.coeffs[1]==-0.24);
+    simulated=nullptr;simulatedSlave=nullptr;
 }
 
 void checkTrends() {
@@ -284,6 +330,14 @@ int main(int argc, char** argv) {
     const auto trace=ctx.qualityReport.esdLoop["phaseTrace"].toObject();
     assert(trace["ioSamples"].toInt()==9*3*128 && trace["ioChanges"].toInt()==0);
     assert(trace["seams"].toArray().size()==8);
+    const auto coverage=ctx.qualityReport.esdLoop["outputCoverage"].toArray();
+    assert(coverage.size()==9);
+    for(auto item:coverage) {
+        const auto c=item.toObject();
+        assert(c["targetValidPixels"].toInt()==W*L);
+        assert(c["mappedSourceValidPixels"].toInt()==c["outputValidPixels"].toInt()+c["kernelRejectedPixels"].toInt());
+        assert(c["nonzeroPixels"].toInt()>0 && c["nonzeroPixels"].toInt()<=c["outputValidPixels"].toInt());
+    }
     auto phases=trace["seams"].toArray().at(2).toObject()["windows"].toArray().at(0).toObject()["phaseRad"].toArray();
     assert(phases.size()==3 && std::abs(phases.at(0).toDouble())>0.1 &&
            std::abs(phases.at(1).toDouble()-phases.at(2).toDouble())<0.0001);
@@ -305,6 +359,8 @@ int main(int argc, char** argv) {
     assert(ctx.qualityReport.seamChecks[3].toObject().value("suspectBurst").toInt()==4);
     const auto damagedTrace=ctx.qualityReport.esdLoop["phaseTrace"].toObject();
     assert(damagedTrace["ioChanges"].toInt()==3*128);
+    const auto jump=damagedTrace["seams"].toArray().at(3).toObject();
+    assert(jump["firstContrastStage"]=="disk" && jump["aroundBurst"].toInt()==4);
     assert(ctx.qualityReport.validationStatus=="CHECK_OUTPUT_IO");
     phases=damagedTrace["seams"].toArray().at(2).toObject()["windows"].toArray().at(0).toObject()["phaseRad"].toArray();
     assert(std::abs(phases.at(2).toDouble()-phases.at(1).toDouble())>0.99);
@@ -358,6 +414,7 @@ int main(int argc, char** argv) {
     ctx.data.burstCount=1;
     assert(EsdCorrector().execute(ctx));
     assert(!ctx.esdApplied && ctx.burstResults.size()==1);
+    checkContinuity();
     checkTrends();
     checkRangeCorrection();
 }

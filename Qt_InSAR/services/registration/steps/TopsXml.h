@@ -94,7 +94,29 @@ inline PhaseTable xmlTable(const SlcAnnotation& a,int width,int lines,int count,
                 const double ka=evaluatePoly(fm->polynomial,a.slantRangeTime+x/a.rangeSamplingRate-fm->t0);
                 samples.append(QJsonObject{{"x",x},{"ka",ka},{"kt",c.kt},{"dcHz",c.dc},{"refSec",c.reference}});
             }
-            details.append(QJsonObject{{"burst",b+1},{"first",first},{"referenceColumn",ref},
+            int y0=-1,y1=-1;
+            for(int y=0;y<qMin(burst.firstValidSample.size(),burst.lastValidSample.size());++y)
+                if(burst.firstValidSample[y]>=0 && burst.lastValidSample[y]>=burst.firstValidSample[y]) {
+                    if(y0<0) y0=y;
+                    y1=y;
+                }
+            // Strings preserve integer UTC microseconds through JSON consumers.
+            const auto stamp=[](qint64 us){return QString::number(us);};
+            QJsonObject timing{{"startUs",stamp(annotationUs(burst))},{"carrierCentreUs",stamp(mid)},
+                {"hasMicroseconds",burst.subMsUs>=0},{"lineSec",a.azimuthTimeInterval},
+                {"firstValidLine",y0},{"lastValidLine",y1},{"anxSec",burst.azimuthAnxTime},
+                {"fmUs",stamp(annotationUs(*fm))},{"dcUs",stamp(annotationUs(*dc))},
+                {"fmT0Sec",fm->t0},{"dcT0Sec",dc->t0}};
+            if(burst.sensingTime.isValid() && burst.sensingSubMsUs>=0)
+                timing["sensingUs"]=stamp(utcUs(burst.sensingTime,burst.sensingSubMsUs));
+            if(b>0 && burst.subMsUs>=0 && a.burstList[b-1].subMsUs>=0) {
+                const auto& prev=a.burstList[b-1];
+                const double cycle=(annotationUs(burst)-annotationUs(prev))*1e-6;
+                timing["utcCyclePx"]=cycle/a.azimuthTimeInterval;
+                if(burst.azimuthAnxTime>prev.azimuthAnxTime && prev.azimuthAnxTime>0)
+                    timing["utcMinusAnxCyclePx"]=(cycle-(burst.azimuthAnxTime-prev.azimuthAnxTime))/a.azimuthTimeInterval;
+            }
+            details.append(QJsonObject{{"timing",timing},{"burst",b+1},{"first",first},{"referenceColumn",ref},
                 {"fm",int(fm-a.azimuthFmRates.constData())+1},{"dc",int(dc-a.dopplerEstimates.constData())+1},
                 {"fmDeltaSec",(annotationUs(*fm)-mid)*1e-6},{"dcDeltaSec",(annotationUs(*dc)-mid)*1e-6},
                 {"geometryDc",dc->dataDcPoly.isEmpty() || dc->rmsErrorAboveThreshold},
