@@ -55,6 +55,19 @@ int main() {
         std::cout<<"range "<<shift<<" recovered "<<peak.shift<<" NCC "<<peak.weight<<'\n';
         assert(peak.weight>0.3 && std::abs(peak.shift-shift)<0.01);
     }
+    for (double shift : {-2.25,-1.30,0.0,1.30,2.40}) {
+        std::fill(b.begin(),b.end(),0);
+        for (int y=0;y<n;++y) for (int x=0;x<n;++x) {
+            const double source=y-shift;
+            const int iy=int(std::floor(source));
+            if (iy<0 || iy>=n-1) continue;
+            const float f=float(source-iy);
+            b[y*n+x]=a[iy*n+x]*(1-f)+a[(iy+1)*n+x]*f;
+        }
+        const auto peak=rangePeak(a.data(),b.data(),n,6,0.3);
+        std::cout<<"azimuth "<<shift<<" recovered "<<peak.azimuth<<" NCC "<<peak.weight<<'\n';
+        assert(peak.weight>0.3 && std::abs(peak.azimuth-shift)<0.01);
+    }
     std::fill(b.begin(),b.end(),1);
     assert(rangePeak(a.data(),b.data(),n,6,0.3).weight==0);
     for(auto& v:b) v={1.f+float(rng()%1000)/100,0};

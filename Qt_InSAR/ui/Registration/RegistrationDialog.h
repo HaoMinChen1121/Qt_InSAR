@@ -29,6 +29,7 @@ private:
     void saveCurrentProfile() const;
     void loadProfile(ProcessingLevel level);
     void updateStrategyView();
+    bool refreshProduct(bool master);
 
     // 保留元数据 (路径/轨道/传感器)，不被对话框覆盖
     // mutable: params() 为 const, 但需要把 UI 值写回当前等级 profile

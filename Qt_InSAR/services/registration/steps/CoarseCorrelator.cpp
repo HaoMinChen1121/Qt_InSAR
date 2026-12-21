@@ -220,6 +220,7 @@ static QVector<OffsetPoint> processCoarseBatch(
 }
 
 #include "TopsGeometry.h"
+#include "TopsMath.h"
 namespace {
 bool stateAt(const QList<OrbitStateVector>& vectors, const QDateTime& start,
              double seconds, tops::State& out) {
@@ -335,9 +336,8 @@ bool CoarseCorrelator::execute(PipelineContext& ctx) {
             ctx.errorMessage = "Missing TOPS burst geometry";
             return false;
         }
-        const int requested = qMax(12, nPerBurst);
-        const int cols = qMax(4, int(std::ceil(std::sqrt(2.0 * requested))));
-        const int rows = (requested + cols - 1) / cols;
+        const auto grid = tops::grid(nPerBurst);
+        const int cols=grid.cols, rows=grid.rows;
         const int count = rows * cols;
         ctx.geometryAzimuth.resize(N);
         for (int b = 0; b < N; ++b) {

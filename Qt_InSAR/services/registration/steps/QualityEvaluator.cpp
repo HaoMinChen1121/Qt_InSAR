@@ -1,4 +1,6 @@
 #include "QualityEvaluator.h"
+#include "TopsMath.h"
+#include "dataaccess/impl/SentinelDataReader.h"
 #include "../PipelineContext.h"
 #include "algorithms/Correlation.h"
 #include "dataaccess/impl/GdalSlcReader.h"
@@ -22,9 +24,52 @@ void postCoregCheck(PipelineContext& ctx, QualityReport& r)
     const QString mPath = ctx.masterLocalPath.isEmpty()
         ? ctx.masterBand->rasterPath : ctx.masterLocalPath;
     GdalSlcReader mR, sR;
-    if (!mR.open(mPath) || !sR.open(ctx.outputPath)) {
+    const bool cache=ctx.isTopsar && ctx.useBurstCache && ctx.masterSdr;
+    if ((!cache && !mR.open(mPath)) || !sR.open(ctx.outputPath)) {
         qWarning() << "[Step10] post-coreg check: cannot open"
                    << mPath << "/" << ctx.outputPath;
+        return;
+    }
+    if (ctx.isTopsar) {
+        // Held-out locations, distinct from the fitting grid. Compare the actual
+        // resampled output against master amplitudes using signed ZNCC lags.
+        const int L=ctx.data.linesPerBurst, W=ctx.data.masterWidth;
+        const int n=qMin(192,qMin(L/2,W/6));
+        if (n<32) return;
+        std::vector<tops::Observation> along,across;
+        double sum=0;
+        for (int b=0;b<ctx.data.burstCount;++b) {
+            const int y=b*L+int(0.42*L)-n/2;
+            int verified=0;
+            for (int i=1;i<=5;++i) {
+                const int x=W*i/6-n/2;
+                QVector<std::complex<float>> a(n*n);
+                if (cache) {
+                    if (!ctx.masterSdr->readWindow(x,y,n,n,a.data())) continue;
+                } else a=mR.readBandWindow(0,x,y,n,n);
+                auto z=sR.readBandWindow(0,x,y,n,n);
+                if (a.size()!=n*n || z.size()!=n*n) continue;
+                auto peak=tops::rangePeak(a.constData(),z.constData(),n,6,ctx.params->correlationThreshold);
+                if (!(peak.weight>0)) continue;
+                across.push_back({peak.shift,peak.weight});
+                along.push_back({peak.azimuth,peak.weight});
+                r.postCoregWindowRangeRes.append(peak.shift);
+                r.postCoregWindowAziRes.append(peak.azimuth);
+                r.postCoregWindowPeak.append(peak.weight);
+                sum+=peak.weight;
+                ++verified;
+            }
+            if (verified>=2) ++r.verifiedBursts;
+            qDebug() << "[Step10] burst" << b+1 << "verified windows" << verified << "/5";
+        }
+        r.postCoregWindows=int(along.size());
+        if (!along.empty()) {
+            r.postCoregResidualRange=tops::median(across);
+            r.postCoregResidualAzimuth=tops::median(along);
+            r.postCoregPeakValue=sum/along.size();
+            qDebug() << "[Step10] post-coreg ZNCC windows" << r.postCoregWindows
+                     << "median R/A" << r.postCoregResidualRange << r.postCoregResidualAzimuth;
+        } else qWarning() << "[Step10] no valid post-coreg windows";
         return;
     }
     const int w = mR.width(), h = mR.height();
@@ -139,7 +184,7 @@ bool QualityEvaluator::execute(PipelineContext& ctx) {
             predA = ctx.aziPoly.coeffs[0] + ctx.aziPoly.coeffs[1]*an
                   + ctx.aziPoly.coeffs[2]*rn;
         }
-        double resR = (ctx.isTopsar ? pt.measuredRange : pt.rangeOff) - predR, resA = pt.aziOff - predA;
+        double resR = (ctx.isTopsar ? pt.measuredRange : pt.rangeOff) - predR, resA = (ctx.isTopsar ? pt.measuredAzimuth : pt.aziOff) - predA;
         sumSq += resR*resR + resA*resA;
         sumSqR += resR*resR; sumSqA += resA*resA;
         sumR += resR; sumA += resA;
@@ -216,7 +261,7 @@ bool QualityEvaluator::execute(PipelineContext& ctx) {
                 pA = ctx.aziPoly.coeffs[0] + ctx.aziPoly.coeffs[1]*an
                    + ctx.aziPoly.coeffs[2]*rn;
             }
-            const double dr = (ctx.isTopsar ? pt.measuredRange : pt.rangeOff) - pR, da = pt.aziOff - pA;
+            const double dr = (ctx.isTopsar ? pt.measuredRange : pt.rangeOff) - pR, da = (ctx.isTopsar ? pt.measuredAzimuth : pt.aziOff) - pA;
             ss += dr*dr + da*da; ssR += dr*dr; ssA += da*da; ++nc;
         }
         r.perBurstRmse.append(nc > 0 ? std::sqrt(ss / nc) : 0);
@@ -233,10 +278,18 @@ bool QualityEvaluator::execute(PipelineContext& ctx) {
     // 多项式RMSE <0.05为GOOD, <0.5为OK, >=0.5为POOR
     double polyRmse = ctx.rangePoly.rmse;  // Step6拟合时计算好的
     QString level = (ctx.isTopsar && cnt < 3) ? "UNVERIFIED" : (polyRmse < 0.05) ? "GOOD" : (polyRmse < 0.5 ? "OK" : "POOR");
+    if (ctx.isTopsar) {
+        const bool weak=r.postCoregWindows<qMax(3,2*N) || r.verifiedBursts*2<=N;
+        const bool large=std::abs(r.postCoregResidualAzimuth)>0.1 || std::abs(r.postCoregResidualRange)>0.1;
+        level=weak ? "UNVERIFIED" : large ? "CHECK_OFFSETS" :
+              ctx.esdApplied ? "AMPLITUDE_OK_CHECK_PHASE" : "AMPLITUDE_ONLY";
+        qDebug() << "[Step10] ESD applied" << ctx.esdApplied << "status" << level;
+    }
+    r.validationStatus=level;
     qDebug() << QStringLiteral("[Step10] Quality: polyRMSE=%1 (%2) offsetRMSE=%3 ESDmax=%4 pts=%5/%6"
                                " meanR=%7 stdA=%8 slopeA_r=%9 postCoregR=%10/A=%11")
         .arg(polyRmse, 0, 'f', 4).arg(level)
-        .arg(r.offsetRmse, 0, 'f', 4).arg(r.esdMaxResidual, 0, 'f', 4)
+        .arg(r.offsetRmse, 0, 'f', 4).arg(r.esdDone ? QString::number(r.esdMaxResidual,'f',4) : QStringLiteral("N/A"))
         .arg(r.validPoints).arg(r.totalPoints)
         .arg(r.rangeOffsetMean, 0, 'f', 4).arg(r.aziOffsetStd, 0, 'f', 4)
         .arg(r.aziResidualRangeSlope, 0, 'f', 4)
