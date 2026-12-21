@@ -459,6 +459,18 @@ void RegistrationServiceImpl::execute() {
                     po["polyRangeRmse"] = q.polyRangeRmse;
                     po["polyAziRmse"] = q.polyAziRmse;
                     po["validationStatus"] = q.validationStatus;
+                    po["refinementBestPass"] = q.refinementPass;
+                    po["amplitudeConverged"] = q.amplitudeConverged;
+                    if (q.refinementPass) {
+                        po["refinementRangePx"] = q.refinementRange;
+                        po["refinementAzimuthPx"] = q.refinementAzimuth;
+                    }
+                    po["esdBins"] = q.esdBins;
+                    po["esdSupport"] = q.esdSupport;
+                    po["esdSupportingSeams"] = q.esdSeams;
+                    po["unflattenedCoherenceBlocks8x8"] = q.coherenceBlocks;
+                    po["unflattenedCoherenceMedian8x8"] = q.coherenceBlocks ?
+                        QJsonValue(q.localCoherenceMedian) : QJsonValue(QJsonValue::Null);
                     po["verifiedBursts"] = q.verifiedBursts;
                     po["esdMaxResidual"] = q.esdDone ? QJsonValue(q.esdMaxResidual) : QJsonValue(QJsonValue::Null);
                     po["validRatio"] = (q.totalPoints > 0)

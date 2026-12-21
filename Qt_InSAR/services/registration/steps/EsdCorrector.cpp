@@ -11,11 +11,101 @@
 #define M_PI 3.14159265358979323846
 #endif
 #include "TopsMath.h"
+#include "algorithms/SincInterpolator.h"
 #include "algorithms/DerampCore.h"
 
 namespace {
 using Complex = std::complex<double>;
 using Window = QVector<std::complex<float>>;
+
+// Patch-level offset refinement. Every pass samples the original deramped
+// secondary, never the previous interpolation. The full TIFF is written once.
+bool refineOffsets(PipelineContext& ctx, double hz, double kt) {
+    auto& report=ctx.qualityReport;
+    const int L=ctx.data.linesPerBurst, N=ctx.data.burstCount;
+    const int W=ctx.data.masterWidth, sw=ctx.data.slaveWidth;
+    const int n=qMin(160,qMin(ctx.params->fineWindowSize,qMin(W/6,L/3)));
+    if (n<48 || L!=ctx.slaveBand->linesPerBurst) return false;
+    const int k=qBound(4,ctx.params->sincWindowSize,16), side=n+2*k;
+    QVector<QVector<float>> lut;
+    initSincLUT(k,ctx.params->sincBeta,lut);
+    const auto& band=*ctx.slaveBand;
+    auto best=ctx.burstResults;
+    double bestError=1e9;
+    for (int pass=1;pass<=4;++pass) {
+        std::vector<tops::Observation> rg,az;
+        for (int b=0;b<N;++b) {
+            std::vector<tops::Observation> localR,localA;
+            const auto& p=ctx.burstResults[b].rangePoly.coeffs;
+            const auto& q=ctx.burstResults[b].aziPoly.coeffs;
+            for (int i=0;i<5;++i) {
+                const int cx=(2*i+1)*W/10, cy=b*L+(i%2?L/3:2*L/3);
+                const double t=double(cx)/W,a=double(cy)/ctx.data.masterHeight;
+                const double dx=p[0]+p[1]*t+p[2]*a+p[3]*a*t+p[4]*t*t+p[5]*a*a;
+                const double dy=q[0]+q[1]*a+q[2]*t;
+                if (!std::isfinite(dx) || !std::isfinite(dy)) continue;
+                const int mx=cx-n/2,my=cy-n/2;
+                const int sx=mx+int(std::floor(dx))-k;
+                const int sy=ctx.slaveRowFor(my)+int(std::floor(dy))-k;
+                const int base=ctx.slaveRowFor(b*L);
+                if (sx<0 || sx+side>sw || sy<base || sy+side>base+L) continue;
+                Window m(n*n),s(side*side),tmp(n*side),aligned(n*n);
+                if (ctx.useBurstCache) {
+                    if (!ctx.masterSdr->readWindow(mx,my,n,n,m.data()) ||
+                        !ctx.slaveSdr->readWindow(sx,sy,side,side,s.data())) continue;
+                } else {
+                    m=ctx.masterReader->readBandWindow(0,mx,my,n,n);
+                    s=ctx.slaveReader->readBandWindow(0,sx,sy,side,side);
+                    if (m.size()!=n*n || s.size()!=side*side) continue;
+                    for (int y=0;y<side;++y) for (int x=0;x<side;++x) {
+                        const int start=(sx+x)/16*16;
+                        const double col=start+qMin(16,sw-start)*0.5;
+                        const double rate=tops::rate(col,sw,band.nearRange,band.rangeSpacing,kt,band.azimuthFmRate);
+                        const double time=(sy-base+y-0.5*L)/hz;
+                        s[y*side+x]*=std::polar(1.f,float(M_PI*rate*time*time));
+                    }
+                }
+                const auto& wx=lut[int((dx-std::floor(dx))*lut.size())];
+                const auto& wy=lut[int((dy-std::floor(dy))*lut.size())];
+                const auto* source=s.constData();
+                auto* horizontal=tmp.data();
+                auto* out=aligned.data();
+                for (int y=0;y<side;++y) for (int x=0;x<n;++x)
+                    for (int j=0;j<=2*k;++j) horizontal[y*n+x]+=source[y*side+x+j]*wx[j];
+                for (int y=0;y<n;++y) for (int x=0;x<n;++x)
+                    for (int j=0;j<=2*k;++j) out[y*n+x]+=horizontal[(y+j)*n+x]*wy[j];
+                const auto pk=tops::rangePeak(m.constData(),out,n,3,ctx.params->correlationThreshold);
+                if (pk.weight<=0 || std::abs(pk.shift)>0.5 || std::abs(pk.azimuth)>0.5) continue;
+                localR.push_back({pk.shift,pk.weight});
+                localA.push_back({pk.azimuth,pk.weight});
+            }
+            if (localR.size()<2) continue;
+            rg.push_back({tops::median(localR),1});
+            az.push_back({tops::median(localA),1});
+        }
+        const double dr=tops::median(rg), da=tops::median(az);
+        int votes=0;
+        for (size_t j=0;j<rg.size();++j)
+            if (std::abs(rg[j].shift-dr)<0.1 && std::abs(az[j].shift-da)<0.1) ++votes;
+        qDebug()<<"[Refine] pass"<<pass<<"residual R/A (px)"<<dr<<da<<"support"<<votes<<"/"<<N;
+        if (votes*2<=N) break;
+        const double error=std::max(std::abs(dr),std::abs(da));
+        if (error>=bestError) break;
+        bestError=error;
+        best=ctx.burstResults;
+        report.refinementPass=pass;
+        report.refinementRange=dr;
+        report.refinementAzimuth=da;
+        if (error<=0.02 || error>0.25) break;
+        for (auto& model:ctx.burstResults) {
+            model.rangePoly.coeffs[0]+=dr;
+            model.aziPoly.coeffs[0]+=da;
+        }
+    }
+    ctx.burstResults=best;
+    report.amplitudeConverged=bestError<=0.02;
+    return report.amplitudeConverged;
+}
 
 double cycleSeconds(const SarBandDescriptor& band, int b) {
     const auto& anx = band.burstAzimuthAnxTimes;
@@ -88,6 +178,9 @@ bool interferogram(PipelineContext& ctx, int b, int top, int h, int x, int w,
 bool EsdCorrector::execute(PipelineContext& ctx) {
     if (!ctx.isTopsar) return true;
     const int N=ctx.data.burstCount, L=ctx.data.linesPerBurst, W=ctx.data.masterWidth;
+    ctx.qualityReport.refinementPass=0;
+    ctx.qualityReport.amplitudeConverged=false;
+    ctx.qualityReport.esdBins=ctx.qualityReport.esdSupport=ctx.qualityReport.esdSeams=0;
     ctx.esdApplied = false;
     ctx.esdResidualPhases.clear();
     ctx.burstResults.clear();
@@ -103,7 +196,8 @@ bool EsdCorrector::execute(PipelineContext& ctx) {
             br.aziPoly.coeffs[1]=br.aziPoly.coeffs[2]=0;
         }
     }
-    if (N<2 || !ctx.strategy || ctx.strategy->azimuthCorrection!=AzimuthCorrection::ESD) return true;
+    if (!ctx.strategy || (!ctx.strategy->useFine && ctx.strategy->azimuthCorrection!=AzimuthCorrection::ESD)) return true;
+    if (N<2 && !ctx.strategy->useFine) return true;
     const auto& band = *ctx.slaveBand;
     const int sw = ctx.data.slaveWidth;
     const double hz = ctx.data.masterAzimuthFrequency>0 ? ctx.data.masterAzimuthFrequency : ctx.params->masterPrf;
@@ -126,6 +220,12 @@ bool EsdCorrector::execute(PipelineContext& ctx) {
         qWarning() << "[ESD] missing deramp rate";
         return true;
     }
+    if (ctx.strategy->useFine && !refineOffsets(ctx,hz,kt)) {
+        qWarning()<<"[Refine] no convergence within 0.02 px; retaining best grid, ESD skipped";
+        return true;
+    }
+    if (N<2 || ctx.strategy->azimuthCorrection!=AzimuthCorrection::ESD) return true;
+    std::vector<int> seams;
     std::vector<tops::Observation> obs;
     std::vector<double> scales;
     for (int b=1; b<N; ++b) {
@@ -161,17 +261,38 @@ bool EsdCorrector::execute(PipelineContext& ctx) {
             if (!std::isfinite(df) || std::abs(df)<1e-6) continue;
             const double shift=tops::azShift(std::arg(sum),df,hz);
             if (!std::isfinite(shift) || std::abs(shift)>0.5) continue;
+            seams.push_back(b);
             obs.push_back({shift,coherence*coherence});
             scales.push_back(2*M_PI*df/hz);
         }
         qDebug() << "[ESD] seam" << b << "overlap lines" << overlap << "used" << h;
     }
-    const double shift=tops::median(obs);
+    // Each seam casts one vote, regardless of how many bright bins it contains.
+    std::vector<tops::Observation> seamVotes;
+    for (int b=1;b<N;++b) {
+        std::vector<tops::Observation> local;
+        for (size_t i=0;i<obs.size();++i) if (seams[i]==b) local.push_back(obs[i]);
+        if (!local.empty()) seamVotes.push_back({tops::median(local),1});
+    }
+    const double shift=tops::median(seamVotes);
     int support=0;
-    for (size_t i=0; i<obs.size(); ++i)
-        if (std::abs((obs[i].shift-shift)*scales[i])<0.6) ++support;
-    if (support<3 || support*2<=int(obs.size())) {
-        qWarning() << "[ESD] no reliable consensus, retaining geometry" << support << "/" << obs.size();
+    std::vector<int> hits(N),total(N);
+    for (size_t i=0;i<obs.size();++i) {
+        ++total[seams[i]];
+        if (std::abs((obs[i].shift-shift)*scales[i])<0.6) {
+            ++support;
+            ++hits[seams[i]];
+        }
+    }
+    auto& report=ctx.qualityReport;
+    report.esdBins=int(obs.size());
+    report.esdSupport=support;
+    report.esdSeams=0;
+    for (int b=1;b<N;++b) if (hits[b]*2>total[b]) ++report.esdSeams;
+    qDebug()<<"[ESD] supporting bins"<<support<<"/"<<int(obs.size())
+            <<"supporting seams"<<report.esdSeams<<"/"<<N-1;
+    if (support<3 || support*2<=int(obs.size()) || report.esdSeams*2<=N-1) {
+        qWarning()<<"[ESD] insufficient cross-seam support, keeping amplitude solution";
         return true;
     }
     for (auto& br : ctx.burstResults) {

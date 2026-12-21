@@ -53,6 +53,7 @@ struct BurstRegResult {
     QVector<std::complex<float>> data;     // 重采样后数据
     double                       correlation = 0.0;
     double esdShift = 0.0;
+    double usedRate = 0.0;
 };
 
 // ── SLC数据包 ──
@@ -75,6 +76,12 @@ struct SlcDataBundle {
 // ── 质量报告 ──
 struct QualityReport {
     QString validationStatus;
+    int refinementPass=0;
+    bool amplitudeConverged=false;
+    double refinementRange=0, refinementAzimuth=0;
+    int esdBins=0, esdSupport=0, esdSeams=0;
+    int coherenceBlocks=0;
+    double localCoherenceMedian=0;
     int verifiedBursts=0;
     double offsetRmse       = 0.0;   // 偏移残差RMSE (2D 合并, 目标 <0.05)
     double rangeRmse        = 0.0;   // 距离向残差RMSE (px, 单独诊断)

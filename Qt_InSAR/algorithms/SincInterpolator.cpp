@@ -93,9 +93,9 @@ void initSincLUT(int sincWin, double beta,
                  QVector<QVector<float>>& weights)
 {
     int K = 2 * sincWin + 1;
-    weights.resize(256);
-    for (int frac = 0; frac < 256; ++frac) {
-        double fx = frac / 256.0;
+    weights.resize(2048);
+    for (int frac = 0; frac < weights.size(); ++frac) {
+        double fx = double(frac) / weights.size();
         weights[frac].resize(K);
         for (int i = -sincWin; i <= sincWin; ++i) {
             weights[frac][i + sincWin] = (float)(
