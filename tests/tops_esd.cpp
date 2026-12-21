@@ -115,6 +115,22 @@ int main(int argc, char** argv) {
     assert(QualityEvaluator().execute(ctx));
     assert(ctx.qualityReport.coherenceBlocks>0);
     assert(ctx.qualityReport.localCoherenceMedian>0.99);
+    assert(ctx.qualityReport.phaseSeams==8 && ctx.qualityReport.postPhaseP95<0.01);
+    assert(ctx.qualityReport.burstChecks.size()==9);
+    // Inject a one-radian step only in the final persisted burst.
+    auto damaged=static_cast<GDALDataset*>(GDALOpen("/vsimem/reg.tif",GA_Update));
+    assert(damaged);
+    std::vector<std::complex<float>> last(W*L);
+    auto io=[&](GDALRWFlag mode) {
+        return damaged->GetRasterBand(1)->RasterIO(mode,0,8*L,W,L,last.data(),W,L,GDT_CFloat32,0,0);
+    };
+    assert(io(GF_Read)==CE_None);
+    for(auto& z:last) z*=std::polar(1.f,1.f);
+    assert(io(GF_Write)==CE_None);
+    GDALClose(damaged);
+    ctx.qualityReport=QualityReport{};
+    assert(QualityEvaluator().execute(ctx));
+    assert(std::abs(ctx.qualityReport.postPhaseP95-1)<0.001);
     // Textureless patches must not assert intensity convergence.
     strategy.useFine=true;
     assert(EsdCorrector().execute(ctx));

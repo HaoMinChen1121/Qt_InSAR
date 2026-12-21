@@ -1,7 +1,9 @@
 #ifndef REG_CORRELATION_H
 #define REG_CORRELATION_H
 
+
 #include <complex>
+bool refineTopsDft(const std::complex<float>*,const std::complex<float>*,int,double&,double&);
 #include <QVector>
 #include "domain/registration/CorrelationMethod.h"
 

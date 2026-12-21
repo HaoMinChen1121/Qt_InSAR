@@ -74,9 +74,11 @@ static bool fft2D(std::complex<float>* data, int rows, int cols, bool inverse) {
         if (!p) {
             // MESURE需执行FFT测速 → 用临时buffer, 避免破坏调用者data
             fftwf_complex* tmp = fftwf_alloc_complex(N);
+            if (!tmp) return false;
             int sign = inverse ? FFTW_BACKWARD : FFTW_FORWARD;
             p = fftwf_plan_dft_2d(rows, cols, tmp, tmp, sign, FFTW_MEASURE);
             fftwf_free(tmp);
+            if (!p) return false;
             tlFftwCache.put(rows, cols, inverse, p);
         }
     }
@@ -335,4 +337,55 @@ double nccCorrelate(const QVector<std::complex<float>>& masterWin,
         subDy = pr + (dR!=0 ? (f0p1-f0m1)/dR : 0) - sr;
     } else { subDx = bestDx; subDy = bestDy; }
     return bestNcc;
+}
+
+// Local inverse DFT peak of conj(master) * slave. Linearize only inside
+// the central pixel selected independently by ZNCC.
+bool refineTopsDft(const std::complex<float>* a,const std::complex<float>* b,
+                   int n,double& dx,double& dy) {
+#if HAS_FFTW
+    if(n<32 || std::abs(dx)>0.5 || std::abs(dy)>0.5) return false;
+    using F=std::complex<float>;
+    const int size=n*n;
+    auto release=[](F* p){ fftwf_free(p); };
+    std::unique_ptr<F,decltype(release)> u(static_cast<F*>(fftwf_malloc(size*sizeof(F))),release);
+    std::unique_ptr<F,decltype(release)> v(static_cast<F*>(fftwf_malloc(size*sizeof(F))),release);
+    if(!u || !v) return false;
+    for(int side=0;side<2;++side) {
+        F* z=side?v.get():u.get();
+        double sum=0;
+        for(int i=0;i<size;++i) {
+            const float amp=std::abs(side?b[i]:a[i]);
+            if(!(amp>0 && std::isfinite(amp))) return false;
+            sum+=amp;
+            z[i]=amp;
+        }
+        for(int i=0;i<size;++i) z[i]-=float(sum/size);
+        applyHammingWindow(z,n,n);
+        if(!fft2D(z,n,n,false)) return false;
+    }
+    QVector<double> freq(n);
+    for(int i=0;i<n;++i) freq[i]=2*M_PI*(i<=n/2?i:i-n)/n;
+    double x=dx,y=dy;
+    for(int pass=0;pass<4;++pass) {
+        double gx=0,gy=0,hxx=0,hxy=0,hyy=0;
+        for(int j=0;j<n;++j) for(int i=0;i<n;++i) {
+            if(2*i==n || 2*j==n) continue;
+            const int k=j*n+i;
+            const double p=freq[i],q=freq[j];
+            auto z=std::complex<double>(std::conj(u.get()[k])*v.get()[k])*std::polar(1.,x*p+y*q);
+            gx-=p*z.imag(); gy-=q*z.imag();
+            hxx+=p*p*z.real(); hxy+=p*q*z.real(); hyy+=q*q*z.real();
+        }
+        const double det=hxx*hyy-hxy*hxy;
+        if(!(hxx>0 && det>1e-8*hxx*hxx)) return false;
+        const double sx=(gx*hyy-gy*hxy)/det,sy=(gy*hxx-gx*hxy)/det;
+        x+=sx; y+=sy;
+        if(!(std::abs(x-dx)<0.05 && std::abs(y-dy)<0.05 && std::abs(x)<=0.5 && std::abs(y)<=0.5)) return false;
+        if(std::hypot(sx,sy)<1e-5) { dx=x;dy=y;return true; }
+    }
+#else
+    Q_UNUSED(a); Q_UNUSED(b); Q_UNUSED(n); Q_UNUSED(dx); Q_UNUSED(dy);
+#endif
+    return false;
 }

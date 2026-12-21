@@ -215,6 +215,7 @@
     <ClInclude Include="services\registration\steps\SincResampler.h"><Filter>Services\Registration\Steps</Filter></ClInclude>
     <ClInclude Include="services\registration\steps\TOPSARDeramp.h"><Filter>Services\Registration\Steps</Filter></ClInclude>
     <ClInclude Include="services\registration\steps\TopsMath.h"><Filter>Services\Registration\Steps</Filter></ClInclude>
+    <ClInclude Include="services\registration\steps\TopsXml.h"><Filter>Services\Registration\Steps</Filter></ClInclude>
     <ClInclude Include="services\registration\steps\TopsGeometry.h"><Filter>Services\Registration\Steps</Filter></ClInclude>
   </ItemGroup>
   <!-- Controllers -->

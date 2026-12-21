@@ -42,7 +42,7 @@ struct BurstData {
     qint64    byteOffset = 0;       // TIFF 内字节偏移
     int       burstIdRelative = 0;  // 局部 burst 编号
     qint64    burstIdAbsolute = 0;  // 全局唯一 burst ID (跨影像匹配)
-    // 注: firstValidSample / lastValidSample (各 ~1494 int) 流式跳过不存储
+    QVector<int> firstValidSample, lastValidSample;
 };
 
 // ── 多普勒质心 (11组完整估计) ──

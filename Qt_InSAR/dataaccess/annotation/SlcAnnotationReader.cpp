@@ -419,8 +419,12 @@ QVector<BurstData> SlcAnnotationReader::readBurstTimingNoReset()
                         bd.burstIdAbsolute = attrs.value("absolute").toLongLong();
                         bd.burstIdRelative = readElementText().toInt();
                     } else if (n == "firstValidSample" || n == "lastValidSample") {
-                        // 跳过大数组 (各 ~1494 int), 不存储
-                        readElementText();
+                        auto& values=n=="firstValidSample" ? bd.firstValidSample : bd.lastValidSample;
+                        for(const auto& token:readElementText().simplified().split(' ')) {
+                            bool ok=false;
+                            int x=token.toInt(&ok);
+                            values.append(ok ? x : -1);
+                        }
                     }
                 }
             }
