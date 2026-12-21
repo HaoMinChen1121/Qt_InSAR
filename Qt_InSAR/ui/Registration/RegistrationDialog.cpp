@@ -16,6 +16,10 @@
 #include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QFrame>
+#include <QMessageBox>
+#include "dataaccess/SarProductFactory.h"
+#include "services/registration/strategy/ProductDetector.h"
+#include "services/registration/steps/TopsMath.h"
 
 RegistrationDialog::RegistrationDialog(QWidget* parent) : QDialog(parent)
 {
@@ -62,7 +66,7 @@ RegistrationDialog::RegistrationDialog(QWidget* parent) : QDialog(parent)
     mLevelGroup->setExclusive(true);
     mFastBtn = new QRadioButton(tr("◇ 快速\n   跳过精配准/ESD"));
     mStandardBtn = new QRadioButton(tr("★ 标准 (推荐)\n   完整流程"));
-    mHighBtn = new QRadioButton(tr("◆ 高精度\n   更多控制点/高阶模型"));
+    mHighBtn = new QRadioButton(tr("◆ 高精度\n   加密控制点"));
     mLevelGroup->addButton(mFastBtn, static_cast<int>(ProcessingLevel::Fast));
     mLevelGroup->addButton(mStandardBtn, static_cast<int>(ProcessingLevel::Standard));
     mLevelGroup->addButton(mHighBtn, static_cast<int>(ProcessingLevel::High));
@@ -167,7 +171,17 @@ RegistrationDialog::RegistrationDialog(QWidget* parent) : QDialog(parent)
 
     QDialogButtonBox* btnBox = new QDialogButtonBox(
         QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
-    connect(btnBox, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    connect(btnBox, &QDialogButtonBox::accepted, this, [this] {
+        if (!refreshProduct(true) || !refreshProduct(false)) {
+            QMessageBox::warning(this,tr("产品读取失败"),tr("请检查主辅产品路径及 SLC 元数据。"));
+            return;
+        }
+        accept();
+    });
+    connect(mMasterPath,&QLineEdit::editingFinished,this,[this]{ refreshProduct(true); });
+    connect(mSlavePath,&QLineEdit::editingFinished,this,[this]{ refreshProduct(false); });
+    connect(mOffsetPerBurst,QOverload<int>::of(&QSpinBox::valueChanged),this,[this]{ updateStrategyView(); });
+    connect(mPolyDegree,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[this]{ updateStrategyView(); });
     connect(btnBox, &QDialogButtonBox::rejected, this, &QDialog::reject);
     mainLayout->addWidget(btnBox);
 
@@ -179,11 +193,11 @@ RegistrationDialog::RegistrationDialog(QWidget* parent) : QDialog(parent)
 
     connect(masterBrowse, &QPushButton::clicked, this, [this]() {
         QString f = QFileDialog::getOpenFileName(this, tr("选择主影像"));
-        if (!f.isEmpty()) mMasterPath->setText(f);
+        if (!f.isEmpty()) { mMasterPath->setText(f); refreshProduct(true); }
     });
     connect(slaveBrowse, &QPushButton::clicked, this, [this]() {
         QString f = QFileDialog::getOpenFileName(this, tr("选择辅影像"));
-        if (!f.isEmpty()) mSlavePath->setText(f);
+        if (!f.isEmpty()) { mSlavePath->setText(f); refreshProduct(false); }
     });
     connect(dirBrowse, &QPushButton::clicked, this, [this]() {
         QString d = QFileDialog::getExistingDirectory(this, tr("选择输出目录"));
@@ -231,22 +245,86 @@ void RegistrationDialog::loadProfile(ProcessingLevel level)
 }
 
 // ── 策略解释 (随产品模式/等级/引擎覆盖联动) ──
+bool RegistrationDialog::refreshProduct(bool master)
+{
+    auto& p=mMetaHolder;
+    const QString path=(master ? mMasterPath : mSlavePath)->text().trimmed();
+    auto* label=master ? mMasterMeta : mSlaveMeta;
+    QString& old=master ? p.masterProductPath : p.slaveProductPath;
+    if (path==old && (!master || p.productMode!=ProductMode::GENERIC || path.isEmpty()))
+        return true;
+    if (path.isEmpty()) {
+        label->setText(tr("未选择"));
+        updateStrategyView();
+        return old.isEmpty();
+    }
+    QScopedPointer<ISarProduct> product(createSarProduct(path));
+    if (!product || !product->open(path) || product->bands().isEmpty()
+        || product->sensorInfo().productType!=SarProductType::SLC) {
+        label->setText(tr("无法读取 SLC 产品"));
+        updateStrategyView();
+        return false;
+    }
+    const auto info=product->sensorInfo();
+    const auto bands=product->bands();
+    const auto mode=ProductDetector::detect(info,bands.first().burstCount);
+    const QString name=QFileInfo(path).completeBaseName();
+    if (master) {
+        p.productMode=mode;
+        p.masterRangeSpacing=info.rangeSpacing;
+        p.masterAzimuthSpacing=info.azimuthSpacing;
+        p.masterNearRange=info.nearRange;
+        p.masterPrf=info.prf;
+        p.wavelength=info.wavelength;
+    }
+    if (path!=old) {
+        (master ? p.masterOrbitVectors : p.slaveOrbitVectors)=product->orbitStateVectors();
+        (master ? p.masterDoppler : p.slaveDoppler)=product->dopplerCentroid();
+        (master ? p.masterDisplayName : p.slaveDisplayName)=name;
+        old=path;
+    }
+    label->setText(tr("%1，%2 个波段").arg(productModeName(mode)).arg(bands.size()));
+    updateStrategyView();
+    return true;
+}
+
 void RegistrationDialog::updateStrategyView()
 {
-    mProductModeLabel->setText(QStringLiteral("产品模式: %1 (自动识别)")
-        .arg(productModeName(mMetaHolder.productMode)));
-
-    RegistrationStrategy strat = StrategyFactory::create(
-        mMetaHolder.productMode, mActiveLevel);
-    int engData = mCoarseEngineCombo->currentData().toInt();
-    if (engData >= 0) {
-        strat.coarseCorr = static_cast<CorrelationMethod>(engData);
-        strat.summary.prepend(QStringLiteral("(粗配准引擎已覆盖) "));
+    const auto mode=mMetaHolder.productMode;
+    const bool ready=!mMasterPath->text().trimmed().isEmpty()
+        && mMasterPath->text().trimmed()==mMetaHolder.masterProductPath;
+    const auto strat=StrategyFactory::create(mode,mActiveLevel);
+    const bool topsMode=ready && strat.offsetModel==OffsetModelKind::TOPS;
+    const int eng=mCoarseEngineCombo->currentData().toInt();
+    const auto method=eng<0 ? strat.coarseCorr : static_cast<CorrelationMethod>(eng);
+    mCoarseEngineCombo->setEnabled(!topsMode);
+    mCoarseWindow->setEnabled(!topsMode);
+    mSearchWindow->setEnabled(!topsMode && (!ready || method==CorrelationMethod::NCC));
+    mFineWindow->setEnabled(strat.useFine);
+    mCorrThreshold->setEnabled(!topsMode || strat.useFine);
+    mPolyDegree->setEnabled(!topsMode);
+    mResamplingMethod->setEnabled(!topsMode);
+    if (topsMode) mResamplingMethod->setCurrentIndex(0);
+    if (!ready) {
+        mProductModeLabel->setText(tr("产品模式待确认"));
+        mStrategySummary->setText(tr("请先在主辅影像页选择主产品。当前仅编辑等级预设。"));
+        return;
     }
-    QString text = strat.summary;
-    if (!strat.note.isEmpty())
-        text += QStringLiteral("\n说明: ") + strat.note;
-    mStrategySummary->setText(text);
+    mProductModeLabel->setText(tr("产品模式  %1").arg(productModeName(mode)));
+    if (topsMode) {
+        const auto grid=tops::grid(mOffsetPerBurst->value());
+        QString text=tr("轨道几何定位，可选 DEM。每个 Burst 计划 %1 × %2 = %3 个控制点。")
+            .arg(grid.cols).arg(grid.rows).arg(grid.cols*grid.rows);
+        text+=strat.useFine
+            ? tr("\n二维幅度 ZNCC 精化，距离 ±6、方位 ±4 像素。\n多 Burst 尝试 ESD，观测不足时保留已有偏移。")
+            : tr("\n快速预览，跳过相关精化和 ESD。");
+        mStrategySummary->setText(text+tr("\n复数 Sinc 重采样，灰色参数不参与 TOPS 计算。"));
+    } else {
+        mStrategySummary->setText(tr("粗配准  %1\n精配准  %2\n控制点  %3    方位模型参数数目  %4\n%5")
+            .arg(correlationMethodName(method))
+            .arg(strat.useFine ? correlationMethodName(strat.fineCorr) : tr("关闭"))
+            .arg(mOffsetPerBurst->value()).arg(mPolyDegree->currentData().toInt()).arg(strat.note));
+    }
 }
 
 // ── setParams / params ──
@@ -256,8 +334,8 @@ void RegistrationDialog::setParams(const RegistrationParams& p)
     mMetaHolder = p;
     mActiveLevel = p.level;
 
-    mMasterPath->setText(p.masterPath);
-    mSlavePath->setText(p.slavePath);
+    mMasterPath->setText(p.masterProductPath.isEmpty()?p.masterPath:p.masterProductPath);
+    mSlavePath->setText(p.slaveProductPath.isEmpty()?p.slavePath:p.slaveProductPath);
     mDemPath->setText(p.demPath);
 
     auto metaText = [&p](bool isMaster) -> QString {
@@ -297,14 +375,15 @@ void RegistrationDialog::setParams(const RegistrationParams& p)
     mOutputPrefix->setText(p.outputPrefix);
     mEstimateBaseline->setChecked(p.estimateBaseline);
 
+    refreshProduct(true);
+    refreshProduct(false);
     updateStrategyView();
 }
 
 RegistrationParams RegistrationDialog::params() const
 {
-    RegistrationParams p = mMetaHolder;
-
     saveCurrentProfile();
+    RegistrationParams p = mMetaHolder;
     p.level = mActiveLevel;
 
     p.masterPath = mMasterPath->text();
@@ -313,7 +392,7 @@ RegistrationParams RegistrationDialog::params() const
 
     // 引擎覆盖
     int engData = mCoarseEngineCombo->currentData().toInt();
-    if (engData >= 0)
+    if (mCoarseEngineCombo->isEnabled() && engData >= 0)
         p.coarseCorrOverride = static_cast<CorrelationMethod>(engData);
     else
         p.coarseCorrOverride.reset();

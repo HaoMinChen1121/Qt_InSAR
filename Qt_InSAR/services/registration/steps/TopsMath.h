@@ -5,7 +5,13 @@
 #include <vector>
 
 namespace tops {
-struct Observation { double shift, weight; };
+struct Grid { int cols, rows; };
+inline Grid grid(int requested) {
+    requested=std::max(12,requested);
+    const int cols=int(std::ceil(std::sqrt(2.0*requested)));
+    return {cols,(requested+cols-1)/cols};
+}
+struct Observation { double shift, weight; double azimuth=0; };
 
 // Weighted median limits the influence of isolated bright targets and bad seams.
 inline double median(std::vector<Observation> v) {
@@ -44,14 +50,15 @@ inline Observation rangePeak(const std::complex<float>* m, const std::complex<fl
     if (n < 2 * radius + 12 || radius < 2) return {};
     std::vector<double> a(n*n), b(n*n);
     for (int i = 0; i < n*n; ++i) { a[i] = std::abs(m[i]); b[i] = std::abs(s[i]); }
+    constexpr int Y=4;
     std::vector<double> scores;
     double best = -1;
     int bx = 0, by = 0;
-    for (int dy = -2; dy <= 2; ++dy) {
+    for (int dy = -Y; dy <= Y; ++dy) {
         for (int dx = -radius; dx <= radius; ++dx) {
             double x=0, y=0, xx=0, yy=0, xy=0;
             int count=0;
-            for (int r=2; r<n-2; ++r) for (int c=radius; c<n-radius; ++c) {
+            for (int r=Y; r<n-Y; ++r) for (int c=radius; c<n-radius; ++c) {
                 const int i = r*n+c;
                 const double u=a[i], v=b[i+dy*n+dx];
                 if (!(u>0 && v>0)) continue;
@@ -59,44 +66,50 @@ inline Observation rangePeak(const std::complex<float>* m, const std::complex<fl
             }
             const double vx=count*xx-x*x, vy=count*yy-y*y;
             double score = -1;
-            if (count >= (n-4)*(n-2*radius)/2 && vx>0 && vy>0)
+            if (count >= (n-2*Y)*(n-2*radius)/2 && vx>0 && vy>0)
                 score = (count*xy-x*y)/std::sqrt(vx*vy);
             scores.push_back(score);
             if (score>best) { best=score; bx=dx; by=dy; }
         }
     }
-    if (best < std::max(0.1,threshold) || std::abs(bx)==radius || std::abs(by)==2) return {};
-    const int stride=2*radius+1, k=(by+2)*stride+bx+radius;
+    if (best < std::max(0.1,threshold) || std::abs(bx)==radius || std::abs(by)==Y) return {};
+    const int stride=2*radius+1, k=(by+Y)*stride+bx+radius;
     for (int i=0; i<int(scores.size()); ++i)
-        if ((std::abs(i%stride-radius-bx)>1 || std::abs(i/stride-2-by)>1)
+        if ((std::abs(i%stride-radius-bx)>1 || std::abs(i/stride-Y-by)>1)
             && scores[i] > best*0.9) return {};
     const double l=scores[k-1], r=scores[k+1], curvature=2*best-l-r;
     if (curvature < 1e-6) return {};
     // Fit local gain, DC and fractional shift together. A three-point
     // parabola alone is biased towards integer lags for sharp speckle peaks.
-    double fraction=0.5*(r-l)/curvature;
-    const int direction=r>l ? 1 : -1;
-    double x=0,y=0,z=0,xx=0,yy=0,xy=0,xz=0,yz=0,zz=0;
-    int count=0;
-    for (int row=2;row<n-2;++row) for (int col=radius;col<n-radius;++col) {
-        const int i=row*n+col;
-        const double u=a[i], v=a[i-direction], w=b[i+by*n+bx];
-        if (!(u>0 && v>0 && w>0)) continue;
-        ++count;
-        x+=u; y+=v; z+=w; xx+=u*u; yy+=v*v; zz+=w*w;
-        xy+=u*v; xz+=u*w; yz+=v*w;
-    }
-    if (count>=64) {
-        xx-=x*x/count; yy-=y*y/count; zz-=z*z/count;
-        xy-=x*y/count; xz-=x*z/count; yz-=y*z/count;
-        const double det=xx*yy-xy*xy;
-        if (det>1e-8*xx*yy && zz>0) {
-            const double g0=(xz*yy-yz*xy)/det, g1=(yz*xx-xz*xy)/det;
-            const double explained=(g0*xz+g1*yz)/zz;
-            if (g0>0 && g1>=0 && g1<=g0 && explained>0.75)
-                fraction=direction*g1/(g0+g1);
+    const auto refine = [&](double left, double right, double curve, int step) {
+        double fraction=0.5*(right-left)/curve;
+        const int direction=right>left ? 1 : -1;
+        double x=0,y=0,z=0,xx=0,yy=0,xy=0,xz=0,yz=0,zz=0;
+        int count=0;
+        for (int row=Y;row<n-Y;++row) for (int col=radius;col<n-radius;++col) {
+            const int i=row*n+col;
+            const double u=a[i], v=a[i-direction*step], w=b[i+by*n+bx];
+            if (!(u>0 && v>0 && w>0)) continue;
+            ++count;
+            x+=u; y+=v; z+=w; xx+=u*u; yy+=v*v; zz+=w*w;
+            xy+=u*v; xz+=u*w; yz+=v*w;
         }
-    }
-    return {bx+fraction,best};
+        if (count>=64) {
+            xx-=x*x/count; yy-=y*y/count; zz-=z*z/count;
+            xy-=x*y/count; xz-=x*z/count; yz-=y*z/count;
+            const double det=xx*yy-xy*xy;
+            if (det>1e-8*xx*yy && zz>0) {
+                const double g0=(xz*yy-yz*xy)/det, g1=(yz*xx-xz*xy)/det;
+                const double explained=(g0*xz+g1*yz)/zz;
+                if (g0>0 && g1>=0 && g1<=g0 && explained>0.75)
+                    fraction=direction*g1/(g0+g1);
+            }
+        }
+        return fraction;
+    };
+    const double up=scores[k-stride], down=scores[k+stride];
+    const double curveY=2*best-up-down;
+    if (curveY<1e-6) return {};
+    return {bx+refine(l,r,curvature,1),best,by+refine(up,down,curveY,n)};
 }
 }

@@ -169,12 +169,14 @@ void RegistrationServiceImpl::execute() {
         strat.applyOverrides(mParams);
         if (!detectWarning.isEmpty())
             qWarning() << "[Reg] ProductDetector:" << detectWarning;
+        lastCoarseMethod = strat.offsetModel==OffsetModelKind::TOPS
+            ? QStringLiteral("Orbit geometry") : correlationMethodName(strat.coarseCorr);
         qDebug() << "[Reg] strategy:" << productModeName(pm)
                  << "level=" << processingLevelName(mParams.level)
-                 << "coarse=" << correlationMethodName(strat.coarseCorr)
+                 << "coarse=" << lastCoarseMethod
                  << "fine=" << strat.useFine
                  << "esd=" << (strat.azimuthCorrection == AzimuthCorrection::ESD);
-        lastCoarseMethod = correlationMethodName(strat.coarseCorr);
+
 
         PipelineContext ctx;
         ctx.params     = &resolved;
@@ -211,8 +213,20 @@ void RegistrationServiceImpl::execute() {
         bool ok = true;
         for (int si = 0; si < steps.size(); ++si) {
             if (mCancelled) { ok = false; break; }
-            emit progressChanged(i * 100 / pairs.size() + si,
-                QStringLiteral("[%1/%2] %3").arg(i+1).arg(pairs.size()).arg(steps[si]->name()));
+            QString label=steps[si]->name();
+            if (strat.offsetModel==OffsetModelKind::TOPS) {
+                if (label.contains("Coarse Correlator")) label=QStringLiteral("4. 轨道几何控制点");
+                if (label.contains("Offset Extractor")) label=QStringLiteral("5. 保留几何控制点");
+                if (label.contains("Fine Correlator")) {
+                    label=strat.useFine ? QStringLiteral("6. 二维幅度 ZNCC 精化") : QStringLiteral("6. 跳过精化");
+                }
+                if (label.contains("Polynomial Fitter")) label=QStringLiteral("7. 距离偏移拟合");
+                if (label.contains("ESD Corrector") && (ctx.data.burstCount<2 ||
+                    strat.azimuthCorrection!=AzimuthCorrection::ESD))
+                    label=QStringLiteral("8. 初始化逐 Burst 偏移（跳过 ESD）");
+            }
+            emit progressChanged(100 * (i * steps.size() + si) / (pairs.size() * steps.size()),
+                QStringLiteral("[%1/%2] %3").arg(i+1).arg(pairs.size()).arg(label));
             if (!steps[si]->execute(ctx)) {
                 qWarning() << "[Reg] step failed:" << steps[si]->name() << ctx.errorMessage;
                 ok = false; break;
@@ -444,7 +458,9 @@ void RegistrationServiceImpl::execute() {
                     po["aziRmse"] = q.aziRmse;
                     po["polyRangeRmse"] = q.polyRangeRmse;
                     po["polyAziRmse"] = q.polyAziRmse;
-                    po["esdMaxResidual"] = q.esdMaxResidual;
+                    po["validationStatus"] = q.validationStatus;
+                    po["verifiedBursts"] = q.verifiedBursts;
+                    po["esdMaxResidual"] = q.esdDone ? QJsonValue(q.esdMaxResidual) : QJsonValue(QJsonValue::Null);
                     po["validRatio"] = (q.totalPoints > 0)
                         ? static_cast<double>(q.validPoints) / q.totalPoints : 0.0;
                     // ── 验收指标 (残差 mean/std 区分偏差/噪声; 斜率查 range-dependent) ──

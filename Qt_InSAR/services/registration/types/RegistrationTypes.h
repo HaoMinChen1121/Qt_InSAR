@@ -15,6 +15,7 @@ struct OffsetPoint {
     double aziOff   = 0.0;     // 方位向偏移 (pixel)
     double correlation = 0.0;  // NCC系数
     double measuredRange = 0.0;
+    double measuredAzimuth = 0.0;
 };
 
 // ── 距离向多项式: Δr = a0 + a1·r + a2·a + a3·r·a + a4·r² + a5·a² ──
@@ -73,6 +74,8 @@ struct SlcDataBundle {
 
 // ── 质量报告 ──
 struct QualityReport {
+    QString validationStatus;
+    int verifiedBursts=0;
     double offsetRmse       = 0.0;   // 偏移残差RMSE (2D 合并, 目标 <0.05)
     double rangeRmse        = 0.0;   // 距离向残差RMSE (px, 单独诊断)
     double aziRmse          = 0.0;   // 方位向残差RMSE (px, 单独诊断)

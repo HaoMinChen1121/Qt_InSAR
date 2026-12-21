@@ -102,6 +102,7 @@ static QVector<OffsetPoint> processFineBatch(
                 const auto peak = tops::rangePeak(mWin.constData(), sWin.constData(),
                                                   cfg.winSize, 6, cfg.threshold);
                 pt.rangeOff = (sX0 - mX0) + peak.shift;
+                pt.aziOff = (sY0 + half - w.slaveRow) + peak.azimuth;
                 pt.correlation = peak.weight;
                 results.append(pt);
                 continue;
@@ -164,6 +165,7 @@ static QVector<OffsetPoint> processFineBatch(
                 const auto peak = tops::rangePeak(mWin.constData(), sWin.constData(),
                                                   cfg.winSize, 6, cfg.threshold);
                 pt.rangeOff = (sX0 - mX0) + peak.shift;
+                pt.aziOff = (sY0 + half - w.slaveRow) + peak.azimuth;
                 pt.correlation = peak.weight;
                 results.append(pt);
                 continue;
@@ -259,13 +261,35 @@ bool FineCorrelator::execute(PipelineContext& ctx) {
         futures.append(QtConcurrent::run(processFineBatch, batches[i], cfg));
 
     if (ctx.isTopsar) {
-        std::vector<tops::Observation> shifts;
+        std::vector<tops::Observation> shifts, along;
+        const int bursts=ctx.data.burstCount;
+        std::vector<std::vector<tops::Observation>> perBurst(bursts);
         for (auto& f : futures) for (const auto& r : f.result()) {
             if (r.correlation <= 0 || r.origIdx < 0 || r.origIdx >= N) continue;
             auto& pt = ctx.offsetPoints[r.origIdx];
             shifts.push_back({r.rangeOff - pt.rangeOff, r.correlation});
             pt.correlation = r.correlation;
             pt.measuredRange = r.rangeOff;
+            pt.measuredAzimuth = r.aziOff;
+            perBurst[pt.row/ctx.data.linesPerBurst].push_back({r.aziOff-pt.aziOff,r.correlation});
+        }
+        // Equal vote per burst. A single textured patch must not move the scene.
+        for (const auto& samples : perBurst) {
+            const double center=tops::median(samples);
+            int votes=0;
+            for (auto obs : samples) if (std::abs(obs.shift-center)<=0.35) ++votes;
+            if (votes>=3 && votes*2>int(samples.size())) along.push_back({center,1});
+        }
+        const double az=tops::median(along);
+        int agreeing=0;
+        for (auto obs : along) if (std::abs(obs.shift-az)<=0.25) ++agreeing;
+        const bool reliable=agreeing*2>bursts && std::abs(az)<=3.5
+            && ctx.geometryAzimuth.size()==bursts;
+        qDebug() << "[TOPS] measured azimuth residual (px)" << az
+                 << "agreeing bursts" << agreeing << "/" << bursts << "applied" << reliable;
+        if (reliable) {
+            for (auto& model : ctx.geometryAzimuth) model.coeffs[0]+=az;
+            for (auto& pt : ctx.offsetPoints) pt.aziOff+=az;
         }
         const double shift = tops::median(shifts);
         int support = 0;
