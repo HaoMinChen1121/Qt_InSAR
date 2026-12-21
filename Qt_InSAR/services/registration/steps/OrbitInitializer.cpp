@@ -126,11 +126,11 @@ bool OrbitInitializer::execute(PipelineContext& ctx) {
         const auto& sAnx = ctx.slaveBand->burstAzimuthAnxTimes;
         const auto& mBurstTimes = ctx.masterBand->burstAzimuthTimes;
         const auto& sBurstTimes = ctx.slaveBand->burstAzimuthTimes;
-        const double prf = p.masterPrf > 0 ? p.masterPrf
-            : ctx.data.masterAzimuthFrequency;
+        const double prf = ctx.data.masterAzimuthFrequency > 0 ? ctx.data.masterAzimuthFrequency
+            : p.masterPrf;
         for (int b = 0; b < N; ++b) {
             double rangeOff = 0, aziOff = 0;
-            int j = b;   // 辅 burst 索引 (burstPairs 匹配结果)
+            int j = ctx.burstPairs[b].slaveBurstIdx;   // 辅 burst 索引 (burstPairs 匹配结果)
             // 方位偏移 = 主辅 burst ANX 时间差 × PRF (逐 burst 常数 — 真值!)
             // 2026-08-16 第十九轮定案: ANX 差值与绝对 burst 时间差值逐 burst
             // 完全一致 (差值 = 12 天 − 0.5645s 恒定, <0.001px 散布) → ANX 值
@@ -142,7 +142,7 @@ bool OrbitInitializer::execute(PipelineContext& ctx) {
             // = [initAzi_b, 0, 0] (见该文件)。零多普勒轨道法 (δt·prf ≈
             // −274px) 只含沿轨偏移、缺 burst 起始对齐项 (+276px), 两者
             // 相消才得 +1.35px — 不可单独使用。
-            if (prf > 0 && mAnx.size() > b && sAnx.size() > b) {
+            if (prf > 0 && mAnx.size() > b && sAnx.size() > j) {
                 if (ctx.burstPairs.size() == N
                     && ctx.burstPairs[b].isValid
                     && ctx.burstPairs[b].slaveBurstIdx >= 0

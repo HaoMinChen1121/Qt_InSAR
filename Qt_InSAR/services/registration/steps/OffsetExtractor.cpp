@@ -4,7 +4,7 @@
 
 bool OffsetExtractor::execute(PipelineContext& ctx) {
     // Fast 等级无精配准，不需要过滤
-    if (!ctx.strategy || !ctx.strategy->useFine)
+    if (ctx.isTopsar || !ctx.strategy || !ctx.strategy->useFine)
         return true;
 
     const auto& p = *ctx.params;

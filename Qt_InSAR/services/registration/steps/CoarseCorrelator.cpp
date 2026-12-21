@@ -103,7 +103,7 @@ static QVector<OffsetPoint> processCoarseBatch(
                 if (sWin.size() < slaveWinSz * slaveWinSz) continue;
                 t.start();
                 int bestDx, bestDy; double subDx, subDy;
-                nccCorrelate(mWin, sWin, cfg.winSize, cfg.winSize,
+                pt.correlation = nccCorrelate(mWin, sWin, cfg.winSize, cfg.winSize,
                              slaveWinSz, slaveWinSz, bestDx, bestDy, subDx, subDy);
                 qint64 fftTime = t.nsecsElapsed() / 1000;
                 if (!cfg.azimuthFromOrbit)
@@ -111,7 +111,7 @@ static QVector<OffsetPoint> processCoarseBatch(
                                             // 相关面为噪声, 任何精化都是随机游走 — 第十八轮实测
                                             // 锁到 −3px/0px vs 真值 +2.6px 的教训)
                 if (!cfg.azimuthFromOrbit) pt.aziOff += subDy;
-                pt.correlation = 1.0;
+
                 prof.add(readTime, fftTime, 0);
             } else {
                 int sX0c = w.col + (int)w.initRangeOff - half;
@@ -169,7 +169,7 @@ static QVector<OffsetPoint> processCoarseBatch(
                 readTime += t.nsecsElapsed() / 1000;
                 t.start();
                 int bestDx, bestDy; double subDx, subDy;
-                nccCorrelate(mWin, sWin, cfg.winSize, cfg.winSize,
+                pt.correlation = nccCorrelate(mWin, sWin, cfg.winSize, cfg.winSize,
                              slaveWinSz, slaveWinSz, bestDx, bestDy, subDx, subDy);
                 qint64 fftTime = t.nsecsElapsed() / 1000;
                 if (!cfg.azimuthFromOrbit)
@@ -177,7 +177,7 @@ static QVector<OffsetPoint> processCoarseBatch(
                                             // 相关面为噪声, 任何精化都是随机游走 — 第十八轮实测
                                             // 锁到 −3px/0px vs 真值 +2.6px 的教训)
                 if (!cfg.azimuthFromOrbit) pt.aziOff += subDy;
-                pt.correlation = 1.0;
+
                 prof.add(readTime, fftTime, 0);
             } else {
                 int sX0c = w.col + (int)w.initRangeOff - half;
@@ -219,6 +219,101 @@ static QVector<OffsetPoint> processCoarseBatch(
     return results;
 }
 
+#include "TopsGeometry.h"
+namespace {
+bool stateAt(const QList<OrbitStateVector>& vectors, const QDateTime& start,
+             double seconds, tops::State& out) {
+    if (!start.isValid()) return false;
+    for (int i=1; i<vectors.size(); ++i) {
+        const auto& a=vectors[i-1];
+        const auto& b=vectors[i];
+        if (!a.utcTime.isValid() || !b.utcTime.isValid()) continue;
+        const double dt=a.utcTime.msecsTo(b.utcTime)*0.001;
+        const double t=seconds+a.utcTime.msecsTo(start)*0.001;
+        if (dt<=0 || t<0 || t>dt) continue;
+        out=tops::hermite({{a.x,a.y,a.z},{a.vx,a.vy,a.vz}},
+                          {{b.x,b.y,b.z},{b.vx,b.vy,b.vz}},dt,t/dt);
+        return true;
+    }
+    return false;
+}
+
+bool heightAt(const PipelineContext& ctx, tops::Vec p, double& h) {
+    if (!ctx.demData || !ctx.demGeographic) return false;
+    constexpr double deg=57.29577951308232;
+    const double lon=std::atan2(p.y,p.x)*deg;
+    const double lat=std::atan2(p.z,std::hypot(p.x,p.y)*0.99330562001)*deg;
+    const auto& g=ctx.demInverse;
+    const double x=g[0]+g[1]*lon+g[2]*lat, y=g[3]+g[4]*lon+g[5]*lat;
+    if (!(x>=0 && x<ctx.demW && y>=0 && y<ctx.demH)) return false;
+    const double z=(*ctx.demData)[size_t(y)*ctx.demW+int(x)];
+    if (!(z>=-500 && z<=9000) || z==ctx.demNoData) return false;
+    h=z;
+    return true;
+}
+
+// Project a complete control grid or keep the original geometry for that burst.
+// QDateTime has only millisecond resolution. Anchor the azimuth intercept to
+// ANX and use differential orbit times for the spatial slopes.
+bool projectGrid(PipelineContext& ctx, int b, int first, int count, int cols) {
+    const auto& m=*ctx.masterBand;
+    const auto& s=*ctx.slaveBand;
+    const int j=ctx.burstPairs[b].slaveBurstIdx;
+    if (j<0 || j>=s.burstAzimuthTimes.size() || b>=m.burstAzimuthTimes.size()
+        || !(m.rangeSpacing>0 && s.rangeSpacing>0 && m.nearRange>0 && s.nearRange>0
+             && m.azimuthFrequency>0 && s.azimuthFrequency>0)) return false;
+    const int L=ctx.data.linesPerBurst;
+    QVector<double> range(count), az(count);
+    int demHits=0;
+    for (int k=0; k<count; ++k) {
+        const auto& pt=ctx.offsetPoints[first+k];
+        const int line=pt.row-b*L;
+        const double t=line/m.azimuthFrequency;
+        const double distance=m.nearRange+pt.col*m.rangeSpacing;
+        tops::State sat;
+        if (!stateAt(ctx.params->masterOrbitVectors,m.burstAzimuthTimes[b],t,sat)) return false;
+        tops::Vec p;
+        if (!tops::ground(sat,distance,0,p)) return false;
+        double height=0;
+        if (heightAt(ctx,p,height)) {
+            ++demHits;
+            for (int iter=0;iter<3;++iter) {
+                if (!tops::ground(sat,distance,height,p)) return false;
+                double next=0;
+                if (!heightAt(ctx,p,next) || std::abs(next-height)<1) break;
+                height=next;
+            }
+        }
+        double ts=t, rs=0;
+        if (!tops::project(p,[&](double time,tops::State& state) {
+            return stateAt(ctx.params->slaveOrbitVectors,s.burstAzimuthTimes[j],time,state);
+        },ts,rs)) return false;
+        range[k]=(rs-s.nearRange)/s.rangeSpacing-pt.col;
+        az[k]=ts*s.azimuthFrequency-line;
+        if (!std::isfinite(range[k]) || std::abs(range[k])>200 || std::abs(az[k])>L) return false;
+    }
+    const int W=ctx.data.masterWidth, H=ctx.data.masterHeight;
+    const auto& left=ctx.offsetPoints[first];
+    const auto& right=ctx.offsetPoints[first+cols-1];
+    const auto& bottom=ctx.offsetPoints[first+count-cols];
+    if (right.col==left.col || bottom.row==left.row) return false;
+    const double dx=(az[cols-1]-az[0])*W/(right.col-left.col);
+    const double dy=(az[count-cols]-az[0])*H/(bottom.row-left.row);
+    AzimuthPolynomial model;
+    model.coeffs[0]=ctx.initialOffsets[b].aziOff-0.5*dx-dy*(b+0.5)*L/H;
+    model.coeffs[1]=dy;
+    model.coeffs[2]=dx;
+    for (int k=0;k<count;++k) {
+        auto& pt=ctx.offsetPoints[first+k];
+        pt.rangeOff=range[k];
+        pt.aziOff=model.coeffs[0]+dy*pt.row/H+dx*pt.col/W;
+    }
+    ctx.geometryAzimuth[b]=model;
+    qDebug() << "[TOPS] projected burst" << b << "points" << count << "DEM hits" << demHits;
+    return true;
+}
+}
+
 bool CoarseCorrelator::execute(PipelineContext& ctx) {
     QElapsedTimer stepTimer;
     stepTimer.start();
@@ -232,6 +327,34 @@ bool CoarseCorrelator::execute(PipelineContext& ctx) {
     bool useNcc = ctx.strategy
         && ctx.strategy->coarseCorr == CorrelationMethod::NCC;
     int searchHalf = useNcc ? p.coarseSearchWindow : 0;
+
+    if (ctx.isTopsar) {
+        // Seed a 2-D grid. Only the fine stage measures range residuals.
+        ctx.offsetPoints.clear();
+        if (N <= 0 || L <= 0 || ctx.initialOffsets.size() < N) {
+            ctx.errorMessage = "Missing TOPS burst geometry";
+            return false;
+        }
+        const int requested = qMax(12, nPerBurst);
+        const int cols = qMax(4, int(std::ceil(std::sqrt(2.0 * requested))));
+        const int rows = (requested + cols - 1) / cols;
+        const int count = rows * cols;
+        ctx.geometryAzimuth.resize(N);
+        for (int b = 0; b < N; ++b) {
+            for (int k = 0; k < count; ++k) {
+                OffsetPoint pt;
+                pt.row = b*L + (2*(k/cols)+1)*L/(2*rows);
+                pt.col = (2*(k%cols)+1)*w/(2*cols);
+                pt.rangeOff = ctx.initialOffsets[b].rangeOff;
+                pt.aziOff = ctx.initialOffsets[b].aziOff;
+                ctx.offsetPoints.append(pt);
+            }
+            ctx.geometryAzimuth[b].coeffs[0]=ctx.initialOffsets[b].aziOff;
+            if (!projectGrid(ctx,b,b*count,count,cols))
+                qWarning() << "[TOPS] geometry fallback for burst" << b;
+        }
+        return true;
+    }
 
     QVector<CoarseWorkItem> items;
     items.reserve(N * nPerBurst);

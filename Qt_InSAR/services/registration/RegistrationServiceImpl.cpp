@@ -15,6 +15,7 @@
 #include "domain/QsarProduct.h"
 
 #include <gdal_priv.h>
+#include <ogr_spatialref.h>
 #include <QDebug>
 #include <QDir>
 #include <QFileInfo>
@@ -55,6 +56,9 @@ void RegistrationServiceImpl::execute() {
 
     // 从轨道向量计算基线
     SarSensorInfo mSi = master->sensorInfo();
+    RegistrationParams resolved = mParams;
+    if (resolved.masterOrbitVectors.size()<2) resolved.masterOrbitVectors=master->orbitStateVectors();
+    if (resolved.slaveOrbitVectors.size()<2) resolved.slaveOrbitVectors=slave->orbitStateVectors();
     sar::BaselineResult baseline;
     if (mParams.estimateBaseline) {
         baseline = sar::computeBaseline(
@@ -79,6 +83,10 @@ void RegistrationServiceImpl::execute() {
     // ── 地形校正配准: DEM 全量加载 (2026-08-16 相位质量根因修复) ──
     // 地形引起的距离偏移差 h·Δ(1/tanθ) ≈ h·0.0114 (~7 px @1500m) 未被
     // 平地多项式配准建模 → 山区逐像素失配 → 全分辨率去相关
+    resolved.baselinePerp=mParams.baselinePerp;
+    resolved.baselinePar=mParams.baselinePar;
+    double inverse[6]={}, noData=-9999;
+    bool geographic=false;
     mTerrainDem.clear();
     mTerrainDemW = mTerrainDemH = 0;
     {
@@ -93,6 +101,11 @@ void RegistrationServiceImpl::execute() {
             if (dem.open(demPath)) {
                 const QVector<float> elev = dem.readElevation();
                 if (!elev.isEmpty()) {
+                    OGRSpatialReference crs;
+                    geographic = crs.SetFromUserInput(dem.projection().toUtf8().constData())==OGRERR_NONE
+                        && crs.IsGeographic() && GDALInvGeoTransform(dem.geoTransform(),inverse);
+                    if (!geographic) qWarning() << "[TOPS] geographic DEM required, using ellipsoid";
+                    noData=dem.noDataValue();
                     mTerrainDem.assign(elev.begin(), elev.end());
                     mTerrainDemW = dem.width();
                     mTerrainDemH = dem.height();
@@ -164,7 +177,10 @@ void RegistrationServiceImpl::execute() {
         lastCoarseMethod = correlationMethodName(strat.coarseCorr);
 
         PipelineContext ctx;
-        ctx.params     = &mParams;
+        ctx.params     = &resolved;
+        ctx.demGeographic=geographic;
+        ctx.demNoData=noData;
+        for (int k=0;k<6;++k) ctx.demInverse[k]=inverse[k];
         ctx.strategy   = &strat;
         ctx.masterBand = &pairs[i].m;
         ctx.slaveBand  = &pairs[i].s;
@@ -331,13 +347,13 @@ void RegistrationServiceImpl::execute() {
                 meta.tops.swaths.append(ns);
                 sw = &meta.tops.swaths.last();
             }
-            // ESD 逐 burst 修正: 首个成功 pair 填充 (aziPoly 常数项 b0)
+            // ESD 逐 burst 修正: 首个成功 pair 填充 (仅 ESD 残差)
             for (int k = 0; k < okPairIdx.size(); ++k) {
                 if (okPairIdx[k] != i) continue;
                 for (const auto& br : pairBurstResults[k]) {
                     if (br.burstIndex >= 0 && br.burstIndex < sw->bursts.size()
                         && std::abs(sw->bursts[br.burstIndex].esdCorrection) < 1e-12) {
-                        sw->bursts[br.burstIndex].esdCorrection = br.aziPoly.coeffs[0];
+                        sw->bursts[br.burstIndex].esdCorrection = br.esdShift;
                     }
                 }
                 break;

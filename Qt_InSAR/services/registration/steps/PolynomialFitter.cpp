@@ -11,6 +11,16 @@ bool PolynomialFitter::execute(PipelineContext& ctx) {
     }
     int w = ctx.data.masterWidth, h = ctx.data.masterHeight;
 
+    if (ctx.isTopsar) {
+        // Burst-local ANX steps must not reject valid range observations in RANSAC.
+        auto grid = ctx.offsetPoints;
+        for (auto& pt : grid) pt.aziOff = 0;
+        if (fitJointPolynomial(grid,w,h,0,h,1,ctx.rangePoly,ctx.aziPoly)
+            || fitReducedPolynomial(grid,w,h,ctx.rangePoly,ctx.aziPoly)) return true;
+        ctx.errorMessage = "TOPS range fit failed";
+        return false;
+    }
+
     // ── 拟合前统计: 定位偏移场是否退化 (诊断用) ──
     {
         double minR=1e9, maxR=-1e9, minA=1e9, maxA=-1e9, sumR=0, sumA=0, sumR2=0, sumA2=0;

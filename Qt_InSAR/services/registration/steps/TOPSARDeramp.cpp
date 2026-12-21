@@ -29,8 +29,9 @@ bool TOPSARDeramp::execute(PipelineContext& ctx)
         return true;
     }
 
-    int burstCount = ctx.data.burstCount;
-    const int L = ctx.data.linesPerBurst;
+    int burstCount = ctx.slaveBand->burstCount;
+    const int L = ctx.slaveBand->linesPerBurst;
+    if (L <= 0 || burstCount <= 0) return false;
     // 数据驱动实测 chirp: annotation azimuthFmRate 与数据真实 chirp 可差
     // ~750 Hz/s (2026-08-15 实测 −2195.78 vs −1450), 用错值 deramp 会在插值
     // 核内相位旋转 → 重采样输出相位=噪声且不可修复。取中间 burst 实测。
@@ -57,6 +58,7 @@ bool TOPSARDeramp::execute(PipelineContext& ctx)
         }
     }
 
+    ctx.derampRate = kt;
     qDebug() << "[TOPSARDeramp] deramping" << burstCount << "slave bursts prf=" << prf;
     for (int b = 0; b < burstCount; ++b) {
         ctx.slaveSdr->derampBurst(b, prf, kt);
