@@ -49,7 +49,7 @@ bool TOPSARDeramp::execute(PipelineContext& ctx)
                 ctx.errorMessage="Invalid XML burst buffer";
                 return false;
             }
-            tops::rotateXml(v,model);
+            ctx.roundTrip.append(tops::rotateChecked(v,model,b));
         }
         return true;
     }

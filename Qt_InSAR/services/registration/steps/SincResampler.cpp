@@ -190,6 +190,7 @@ struct ResampleConfig {
     tops::BurstCarrier carrier;
     sar::ComplexSoAView fullBurstSoA;  // SoA burst缓冲区(已deramp)
     int sW, burstH, burstRow0, sH, mW, mH;
+    const tops::Mask *sourceMask=nullptr,*targetMask=nullptr;
     int sincW; double beta;
     QVector<QVector<float>>* sincLUT;
     // 地形校正 (共享 DEM 只读)
@@ -246,7 +247,10 @@ static QVector<QPair<int, QVector<std::complex<float>>>> processResampleBatch(
             actualStripH, cfg.mW, syBuf, *cfg.sincLUT, cfg.sincW, rowBuf.data());
 
         for (int c = 0; c < cfg.mW; ++c) {
-            if (syBuf[c] < 0 || syBuf[c] > actualStripH-1 || rc.sx[c] < 0 || rc.sx[c] > cfg.sW-1)
+            const double localY=actualStripY0-cfg.burstRow0+syBuf[c];
+            if (!tops::valid(cfg.targetMask,w.gRowSrc-cfg.burstRow0,c) ||
+                !tops::valid(cfg.sourceMask,int(std::floor(localY)),int(std::floor(rc.sx[c]))) ||
+                syBuf[c] < 0 || syBuf[c] > actualStripH-1 || rc.sx[c] < 0 || rc.sx[c] > cfg.sW-1)
                 rowBuf[c] = {0, 0};
             else
                 rowBuf[c] = cfg.carrier.restore(rowBuf[c], rc.sx[c],
@@ -258,6 +262,7 @@ static QVector<QPair<int, QVector<std::complex<float>>>> processResampleBatch(
 }
 
 bool SincResampler::resampleTopsar(PipelineContext& ctx) {
+    ctx.rowProbes.clear();
     const auto& p = *ctx.params;
     int mW = ctx.data.masterWidth, mH = ctx.data.masterHeight;
     int sW = ctx.data.slaveWidth, sH = ctx.data.slaveHeight;
@@ -365,7 +370,7 @@ bool SincResampler::resampleTopsar(PipelineContext& ctx) {
             if (!ctx.xmlPhase.empty()) {
                 tops::BurstCarrier model{sW,sL};
                 ctx.attachPhase(model,slaveBurstIdx);
-                tops::rotateXml(soaBurst.view(0,sW*sL),model);
+                ctx.roundTrip.append(tops::rotateChecked(soaBurst.view(0,sW*sL),model,slaveBurstIdx));
             } else if (doDeramp) {
                 // 数据驱动实测 chirp (annotation 值与数据真实值可差 ~750 Hz/s —
                 // 用错值 deramp 后插值核内相位旋转 → 输出相位=噪声不可修复)
@@ -410,6 +415,8 @@ bool SincResampler::resampleTopsar(PipelineContext& ctx) {
 
         // ── SoA直传: 所有线程共享 burst 只读视图 ──
         ResampleConfig rcfg;
+        rcfg.targetMask=ctx.mask(b,false);
+        rcfg.sourceMask=ctx.mask(b,true);
         rcfg.carrier = {sW, sL, prf, br.usedRate, ctx.slaveBand->nearRange,
                         ctx.slaveBand->rangeSpacing, ctx.useBurstCache ? ctx.slaveBand->azimuthFmRate : kt};
         ctx.attachPhase(rcfg.carrier,slaveBurstIdx);
@@ -486,6 +493,11 @@ bool SincResampler::resampleTopsar(PipelineContext& ctx) {
         // ── 写出 ──
         st.start();
         for (const auto& row : allRows) {
+            const int local=row.first-burstRow0;
+            if (local==L/16 || local==L/2 || local==L-1-L/16) {
+                const int x=mW/2-qMin(64,mW/2);
+                ctx.rowProbes.append(PipelineContext::RowProbe{x,row.first,row.second.mid(x,qMin(128,mW))});
+            }
             if (!writer.writeRow(row.first, row.second)) {
                 ctx.errorMessage = QStringLiteral("Cannot write output row %1 to %2")
                     .arg(row.first).arg(ctx.outputPath);

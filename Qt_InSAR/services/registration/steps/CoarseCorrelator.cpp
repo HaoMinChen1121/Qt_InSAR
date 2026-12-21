@@ -387,6 +387,8 @@ bool CoarseCorrelator::execute(PipelineContext& ctx) {
             if (std::isfinite(changes[b])) row["unappliedPx"]=changes[b]-delta;
             details[b]=row;
         }
+        ctx.projectedPoints=ctx.offsetPoints;
+        ctx.projectedAzimuth=ctx.geometryAzimuth;
         const QString mode=apply ? "ANX_COMMON" : allAnx ? "ANX_ONLY" : "INITIAL_GRID";
         ctx.qualityReport.azimuthGeometry={{"mode",mode},{"commonPx",delta},
             {"madPx",common.mad},{"support",common.support},{"valid",common.valid},{"bursts",details}};

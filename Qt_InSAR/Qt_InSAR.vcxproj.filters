@@ -216,6 +216,7 @@
     <ClInclude Include="services\registration\steps\TOPSARDeramp.h"><Filter>Services\Registration\Steps</Filter></ClInclude>
     <ClInclude Include="services\registration\steps\TopsMath.h"><Filter>Services\Registration\Steps</Filter></ClInclude>
     <ClInclude Include="services\registration\steps\TopsXml.h"><Filter>Services\Registration\Steps</Filter></ClInclude>
+    <ClInclude Include="services\registration\steps\TopsValidity.h"><Filter>Services\Registration\Steps</Filter></ClInclude>
     <ClInclude Include="services\registration\steps\TopsPairAudit.h"><Filter>Services\Registration\Steps</Filter></ClInclude>
     <ClInclude Include="services\registration\steps\TopsGeometry.h"><Filter>Services\Registration\Steps</Filter></ClInclude>
   </ItemGroup>

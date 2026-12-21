@@ -32,62 +32,78 @@ bool refineOffsets(PipelineContext& ctx, double hz, double kt) {
     QVector<QVector<float>> lut;
     initSincLUT(k,ctx.params->sincBeta,lut);
     const auto& band=*ctx.slaveBand;
+    auto probe=[&](int b,int cx,int cy,double extra,bool training)->tops::Observation {
+        const auto& p=ctx.burstResults[b].rangePoly.coeffs;
+        const auto& q=ctx.burstResults[b].aziPoly.coeffs;
+        const double t=double(cx)/W,a=double(cy)/ctx.data.masterHeight;
+        const double dx=extra+p[0]+p[1]*t+p[2]*a+p[3]*a*t+p[4]*t*t+p[5]*a*a;
+        const double dy=q[0]+q[1]*a+q[2]*t;
+        if (!std::isfinite(dx) || !std::isfinite(dy)) return {};
+        const int mx=cx-n/2,my=cy-n/2;
+        const int sx=mx+int(std::floor(dx))-k;
+        const int sy=ctx.slaveRowFor(my)+int(std::floor(dy))-k;
+        const int base=ctx.slaveRowFor(b*L);
+        if (sx<0 || sx+side>sw || sy<base || sy+side>base+L) return {};
+        for (int r=0;r<n;++r) {
+            const int line=my-b*L+r;
+            if (!tops::valid(ctx.mask(b,false),line,mx) ||
+                !tops::valid(ctx.mask(b,false),line,mx+n-1) ||
+                !tops::valid(ctx.mask(b,true),sy-base+k+r,sx+k) ||
+                !tops::valid(ctx.mask(b,true),sy-base+k+r,sx+k+n-1)) return {};
+        }
+        Window m(n*n),s(side*side),tmp(n*side),aligned(n*n);
+        if (ctx.useBurstCache) {
+            if (!ctx.masterSdr->readWindow(mx,my,n,n,m.data()) ||
+                !ctx.slaveSdr->readWindow(sx,sy,side,side,s.data())) return {};
+        } else {
+            m=ctx.masterReader->readBandWindow(0,mx,my,n,n);
+            s=ctx.slaveReader->readBandWindow(0,sx,sy,side,side);
+            if (m.size()!=n*n || s.size()!=side*side) return {};
+            tops::BurstCarrier model{sw,L,hz,kt,band.nearRange,band.rangeSpacing,band.azimuthFmRate};
+            ctx.attachPhase(model,base/L);
+            for(int y=0;y<side;++y) for(int x=0;x<side;++x)
+                s[y*side+x]*=std::complex<float>(std::polar(1.,model.phase(sx+x,sy-base+y)));
+        }
+        const auto& wx=lut[int((dx-std::floor(dx))*lut.size())];
+        const auto& wy=lut[int((dy-std::floor(dy))*lut.size())];
+        const auto* source=s.constData();
+        auto* horizontal=tmp.data();
+        auto* out=aligned.data();
+        for (int y=0;y<side;++y) for (int x=0;x<n;++x)
+            for (int j=0;j<=2*k;++j) horizontal[y*n+x]+=source[y*side+x+j]*wx[j];
+        for (int y=0;y<n;++y) for (int x=0;x<n;++x)
+            for (int j=0;j<=2*k;++j) out[y*n+x]+=horizontal[(y+j)*n+x]*wy[j];
+        auto pk=tops::rangePeak(m.constData(),out,n,3,ctx.params->correlationThreshold);
+        if (pk.weight<=0 || std::abs(pk.shift)>0.5 || std::abs(pk.azimuth)>0.5) return {};
+        if (!training) return pk;
+        ++report.dftCandidates;
+        const char* reason=nullptr;
+        if (refineTopsDft(m.constData(),out,n,pk.shift,pk.azimuth,&reason)) ++report.dftAccepted;
+        else {
+            const auto key=QString::fromLatin1(reason);
+            report.dftRejected[key]=report.dftRejected.value(key).toInt()+1;
+        }
+        return pk;
+    };
+    std::vector<tops::Sample> train;
     auto best=ctx.burstResults;
     double bestError=1e9;
     for (int pass=1;pass<=4;++pass) {
         std::vector<tops::Observation> rg,az;
+        std::vector<tops::Sample> current;
         for (int b=0;b<N;++b) {
             std::vector<tops::Observation> localR,localA;
-            const auto& p=ctx.burstResults[b].rangePoly.coeffs;
-            const auto& q=ctx.burstResults[b].aziPoly.coeffs;
             for (int i=0;i<5;++i) {
                 const int cx=(2*i+1)*W/10, cy=b*L+(i%2?L/3:2*L/3);
-                const double t=double(cx)/W,a=double(cy)/ctx.data.masterHeight;
-                const double dx=p[0]+p[1]*t+p[2]*a+p[3]*a*t+p[4]*t*t+p[5]*a*a;
-                const double dy=q[0]+q[1]*a+q[2]*t;
-                if (!std::isfinite(dx) || !std::isfinite(dy)) continue;
-                const int mx=cx-n/2,my=cy-n/2;
-                const int sx=mx+int(std::floor(dx))-k;
-                const int sy=ctx.slaveRowFor(my)+int(std::floor(dy))-k;
-                const int base=ctx.slaveRowFor(b*L);
-                if (sx<0 || sx+side>sw || sy<base || sy+side>base+L) continue;
-                Window m(n*n),s(side*side),tmp(n*side),aligned(n*n);
-                if (ctx.useBurstCache) {
-                    if (!ctx.masterSdr->readWindow(mx,my,n,n,m.data()) ||
-                        !ctx.slaveSdr->readWindow(sx,sy,side,side,s.data())) continue;
-                } else {
-                    m=ctx.masterReader->readBandWindow(0,mx,my,n,n);
-                    s=ctx.slaveReader->readBandWindow(0,sx,sy,side,side);
-                    if (m.size()!=n*n || s.size()!=side*side) continue;
-                    tops::BurstCarrier model{sw,L,hz,kt,band.nearRange,band.rangeSpacing,band.azimuthFmRate};
-                    ctx.attachPhase(model,base/L);
-                    for(int y=0;y<side;++y) for(int x=0;x<side;++x)
-                        s[y*side+x]*=std::complex<float>(std::polar(1.,model.phase(sx+x,sy-base+y)));
-                }
-                const auto& wx=lut[int((dx-std::floor(dx))*lut.size())];
-                const auto& wy=lut[int((dy-std::floor(dy))*lut.size())];
-                const auto* source=s.constData();
-                auto* horizontal=tmp.data();
-                auto* out=aligned.data();
-                for (int y=0;y<side;++y) for (int x=0;x<n;++x)
-                    for (int j=0;j<=2*k;++j) horizontal[y*n+x]+=source[y*side+x+j]*wx[j];
-                for (int y=0;y<n;++y) for (int x=0;x<n;++x)
-                    for (int j=0;j<=2*k;++j) out[y*n+x]+=horizontal[(y+j)*n+x]*wy[j];
-                auto pk=tops::rangePeak(m.constData(),out,n,3,ctx.params->correlationThreshold);
-                if (pk.weight<=0 || std::abs(pk.shift)>0.5 || std::abs(pk.azimuth)>0.5) continue;
-                ++report.dftCandidates;
-                const char* reason=nullptr;
-                if (refineTopsDft(m.constData(),out,n,pk.shift,pk.azimuth,&reason)) ++report.dftAccepted;
-                else {
-                    const auto key=QString::fromLatin1(reason);
-                    report.dftRejected[key]=report.dftRejected.value(key).toInt()+1;
-                }
+                auto pk=probe(b,cx,cy,0,true);
+                if (!(pk.weight>0)) continue;
                 localR.push_back({pk.shift,pk.weight});
                 localA.push_back({pk.azimuth,pk.weight});
             }
             if (localR.size()<2) continue;
             rg.push_back({tops::median(localR),1});
             az.push_back({tops::median(localA),1});
+            current.push_back({(b+0.5)/N,rg.back().shift});
         }
         const double dr=tops::median(rg), da=tops::median(az);
         int votes=0;
@@ -97,6 +113,7 @@ bool refineOffsets(PipelineContext& ctx, double hz, double kt) {
         if (votes*2<=N) break;
         const double error=std::max(std::abs(dr),std::abs(da));
         if (error>=bestError) break;
+        train=current;
         bestError=error;
         best=ctx.burstResults;
         report.refinementPass=pass;
@@ -110,7 +127,57 @@ bool refineOffsets(PipelineContext& ctx, double hz, double kt) {
     }
     ctx.burstResults=best;
     report.amplitudeConverged=bestError<=0.02;
-    return report.amplitudeConverged;
+    // Fit only a continuous range slope. Keep the centre fixed. Test on
+    // separate columns by resampling the original complex patch twice.
+    auto& audit=report.esdLoop;
+    audit["rangeDecision"]="NOT_ELIGIBLE";
+    const auto fit=tops::robustTrend(train);
+    if (!report.amplitudeConverged || W<32*n || N<5 || int(train.size())*2<=N ||
+        !fit.valid || fit.span<0.6) return report.amplitudeConverged;
+    audit["rangeSlopePx"]=fit.slope;
+    audit["rangeMadPx"]=fit.mad;
+    if (std::abs(fit.slope)>0.10 || std::abs(fit.slope)*fit.span<std::max(0.012,3.*fit.mad)) {
+        audit["rangeDecision"]="WEAK_OR_UNSAFE";
+        return true;
+    }
+    std::vector<double> before,after;
+    int improved=0,lost=0;
+    double baseline=0,candidate=0;
+    for (int b=0;b<N;++b) {
+        std::vector<double> oldValues,newValues;
+        for (int percent:{23,39,56,76}) {
+            const int cx=percent*W/100, cy=b*L+L/2;
+            auto u=probe(b,cx,cy,0,false);
+            if (!(u.weight>0)) continue;
+            auto v=probe(b,cx,cy,fit.slope*(double(cy)/ctx.data.masterHeight-0.5),false);
+            if (!(v.weight>0)) { ++lost; continue; }
+            oldValues.push_back(u.shift); newValues.push_back(v.shift);
+        }
+        if (oldValues.size()<2) continue;
+        const double x=std::abs(tops::midpointMedian(oldValues)),y=std::abs(tops::midpointMedian(newValues));
+        baseline+=x; candidate+=y;
+        before.push_back(x); after.push_back(y);
+        if (y<x) ++improved;
+    }
+    const int votes=int(before.size());
+    audit["rangeVerifiedBursts"]=votes;
+    audit["rangeImproved"]=improved;
+    audit["rangeLostWindows"]=lost;
+    if (votes) {
+        audit["rangeBeforeMaePx"]=baseline/votes;
+        audit["rangeAfterMaePx"]=candidate/votes;
+    }
+    const bool accept=votes*2>N && !lost && improved*2>votes &&
+        candidate+0.001*votes<baseline && candidate<0.9*baseline &&
+        *std::max_element(after.begin(),after.end())<=*std::max_element(before.begin(),before.end())+0.003;
+    if (accept) for (auto& br:ctx.burstResults) {
+        br.rangePoly.coeffs[0]-=0.5*fit.slope;
+        br.rangePoly.coeffs[2]+=fit.slope;
+    }
+    audit["rangeDecision"]=accept ? "APPLIED" : "RETAINED";
+    qDebug()<<"[RangeTrend]"<<audit["rangeDecision"].toString()<<"slope"<<fit.slope
+            <<"before/after MAE"<<(votes?baseline/votes:-1.)<<(votes?candidate/votes:-1.);
+    return true;
 }
 
 double cycleSeconds(const SarBandDescriptor& band, int b) {
@@ -143,11 +210,12 @@ OverlapPatch overlapPatch(const PipelineContext& ctx,int b,double hz) {
 
 bool interferograms(PipelineContext& ctx,int b,int top,int h,tops::SeamWindow window,
                     double hz,double kt,const Lut& lut,const std::vector<double>& offsets,
-                    Looks& out,const tops::PhaseTable* alternative=nullptr) {
+                    Looks& out,const tops::PhaseTable* alternative=nullptr,
+                    const BurstRegResult* overrideModel=nullptr) {
     const int L=ctx.data.linesPerBurst, W=ctx.data.masterWidth, sw=ctx.data.slaveWidth;
     const int x=window.x,w=window.width,my=b*L+top,base=ctx.slaveRowFor(b*L);
     const int k=qMax(1,ctx.params->sincWindowSize);
-    const auto& br=ctx.burstResults[b];
+    const auto& br=overrideModel ? *overrideModel : ctx.burstResults[b];
     const auto& p=br.rangePoly.coeffs;
     const auto& q=br.aziPoly.coeffs;
     QVector<double> u(w*h),v(w*h);
@@ -222,6 +290,8 @@ bool interferograms(PipelineContext& ctx,int b,int top,int h,tops::SeamWindow wi
                 const int i=r*w+c;
                 const double yy=v[i]+offsets[j];
                 if (u[i]<0 || u[i]>sw-1 || yy<0 || yy>L-1) continue;
+                if (!tops::valid(ctx.mask(b,false),top+r,x+c) ||
+                    !tops::valid(ctx.mask(b,true),int(yy),int(u[i]))) continue;
                 // Reject zero-filled samples even when sinc sidelobes leak in.
                 const int ix=qRound(u[i])-x0,iy=qRound(yy)-y0;
                 if (ix<0 || ix>=nx || iy<0 || iy>=ny || !(std::norm(mask[iy*nx+ix])>0)) continue;
@@ -238,6 +308,30 @@ struct Measurement {
     double coherence() const { return aa>0 && dd>0 ? std::abs(sum)/std::sqrt(aa*dd) : 0; }
     double phase() const { return std::arg(sum); }
 };
+
+bool accumulateLooks(const Looks& a,const Looks& d,const OverlapPatch& patch,tops::SeamWindow win,
+                     std::vector<Measurement>& result,int& count) {
+    result.assign(a.size(),Measurement{});
+    std::vector<Complex> u(a.size());
+    int available=0; count=0;
+    for (int i=0;i<win.width*patch.h;++i) {
+        bool valid=true;
+        for (size_t j=0;j<a.size();++j) {
+            u[j]=tops::aligned(a[j],i,win.width,patch.fraction);
+            const double energy=std::norm(u[j])*std::norm(d[j][i]);
+            if (!(energy>0 && std::isfinite(energy))) { valid=false; break; }
+            if (!j) ++available;
+        }
+        if (!valid) continue;
+        ++count;
+        for (size_t j=0;j<a.size();++j) {
+            auto& val=result[j];
+            val.sum+=u[j]*std::conj(d[j][i]);
+            val.aa+=std::norm(u[j]); val.dd+=std::norm(d[j][i]);
+        }
+    }
+    return count>=128 && count*10>=9*available;
+}
 
 // Paired observations on the intersection of valid pixels, without selecting
 // bins on the candidate's coherence. Trials cannot drop difficult locations.
@@ -256,26 +350,34 @@ bool measure(PipelineContext& ctx,const OverlapPatch& patch,tops::SeamWindow win
             a.push_back(std::move(u.front())); d.push_back(std::move(v.front()));
         }
     }
-    result.assign(a.size(),Measurement{});
-    std::vector<Complex> u(a.size());
-    int count=0,available=0;
-    for (int i=0;i<win.width*patch.h;++i) {
-        bool valid=true;
-        for (size_t j=0;j<a.size();++j) {
-            u[j]=tops::aligned(a[j],i,win.width,patch.fraction);
-            const double energy=std::norm(u[j])*std::norm(d[j][i]);
-            if (!(energy>0 && std::isfinite(energy))) { valid=false; break; }
-            if (!j) ++available;
-        }
-        if (!valid) continue;
-        ++count;
-        for (size_t j=0;j<a.size();++j) {
-            auto& val=result[j];
-            val.sum+=u[j]*std::conj(d[j][i]);
-            val.aa+=std::norm(u[j]); val.dd+=std::norm(d[j][i]);
-        }
+    int pixels=0;
+    return accumulateLooks(a,d,patch,win,result,pixels) && result[0].coherence()>=0.3;
+}
+
+double separation(const PipelineContext& ctx,const OverlapPatch& patch,tops::SeamWindow win,double hz,double kt) {
+    const int L=ctx.data.linesPerBurst,W=ctx.data.masterWidth,sw=ctx.data.slaveWidth;
+    const int b=patch.b,skip=patch.second,h=patch.h,x=win.x,w=win.width;
+    const double cycle=patch.cycle;
+    const auto& band=*ctx.slaveBand;
+    double df=ctx.params->deltaFdoppler;
+    if(!ctx.xmlPhase.empty()) {
+        // Difference of the two raw instantaneous frequencies at
+        // the mapped overlap centre. Account for both offset axes.
+        auto frequency=[&](int burst,double row) {
+            const auto& br=ctx.burstResults[burst];
+            const auto& p=br.rangePoly.coeffs; const auto& q=br.aziPoly.coeffs;
+            const double col=x+w*0.5, t=col/W, a=(burst*L+row)/ctx.data.masterHeight;
+            const double sx=col+p[0]+p[1]*t+p[2]*a+p[3]*t*a+p[4]*t*t+p[5]*a*a;
+            const double sy=row+q[0]+q[1]*a+q[2]*t;
+            const auto& c=ctx.xmlPhase.at(ctx.slaveRowFor(burst*L)/L)[qBound(0,qRound(sx),sw-1)];
+            return c.kt*(sy/ctx.xmlHz-c.reference)+c.dc;
+        };
+        const double y=skip+(h-1)*0.5;
+        df=frequency(b-1,y+cycle*hz)-frequency(b,y);
+    } else if(df==0) {
+        df=-tops::rate(x+w*0.5,sw,band.nearRange,band.rangeSpacing,kt,band.azimuthFmRate)*cycle;
     }
-    return count>=128 && count*10>=9*available && result[0].coherence()>=0.3;
+    return df;
 }
 
 struct Trial {
@@ -312,6 +414,31 @@ bool EsdCorrector::execute(PipelineContext& ctx) {
     ctx.qualityReport.dftAccepted=ctx.qualityReport.dftCandidates=0;
     ctx.qualityReport.amplitudeConverged=false;
     ctx.qualityReport.esdBins=ctx.qualityReport.esdSupport=ctx.qualityReport.esdSeams=0;
+    ctx.traceReady=false;
+    ctx.amplitude.clear();
+    if (L<=0 || N<=0) {
+        ctx.errorMessage="Missing TOPS burst extent";
+        return false;
+    }
+    ctx.prepareMasks();
+    QJsonArray coverage;
+    for (int b=0;b<N;++b) {
+        QJsonObject row{{"burst",b+1},{"slaveBurst",ctx.slaveRowFor(b*L)/L+1}};
+        for (bool source:{false,true}) {
+            const auto& rows=*ctx.mask(b,source);
+            if (rows.empty()) continue; // No XML mask, keep legacy zero checks.
+            int usable=0;
+            for (auto interval:rows) if (interval.lo<=interval.hi) ++usable;
+            if (!usable) {
+                ctx.errorMessage=QStringLiteral("Invalid or empty %1 XML mask at burst %2")
+                    .arg(source ? QStringLiteral("slave") : QStringLiteral("master")).arg(b+1);
+                return false;
+            }
+            row[source ? "sourceKernelRows" : "targetRows"]=usable;
+        }
+        coverage.append(row);
+    }
+    loop["maskCoverage"]=coverage;
     ctx.esdApplied = false;
     ctx.esdResidualPhases.clear();
     ctx.burstResults.clear();
@@ -352,13 +479,17 @@ bool EsdCorrector::execute(PipelineContext& ctx) {
         qWarning() << "[ESD] missing deramp rate";
         return finish("MISSING_CARRIER");
     }
-    if (ctx.strategy->useFine && !refineOffsets(ctx,hz,kt)) {
+    const bool converged=!ctx.strategy->useFine || refineOffsets(ctx,hz,kt);
+    ctx.amplitude=ctx.burstResults;
+    ctx.traceKt=kt;
+    ctx.traceReady=true;
+    if (!converged) {
         qWarning()<<"[Refine] no convergence within 0.02 px; retaining best grid, ESD skipped";
         return finish("AMPLITUDE_NOT_CONVERGED");
     }
     if (N<2) return finish("NO_OVERLAP");
     if (ctx.strategy->azimuthCorrection!=AzimuthCorrection::ESD) return finish("DISABLED");
-    const int common=qMin(W,sw), bins=qMin(16,common/64);
+
     // The fitted shift and the sampling polynomial are in slave lines.
     const double slaveHz=ctx.xmlPhase.empty() ? hz : ctx.xmlHz;
     Lut lut;
@@ -371,10 +502,11 @@ bool EsdCorrector::execute(PipelineContext& ctx) {
         QJsonArray audit;
         for (int b=1;b<N;++b) {
             const auto patch=overlapPatch(ctx,b,hz);
+            const int bins=ctx.seamBins(b);
             if (patch.h<4) continue;
             for (int bin=0;bin<bins;bin+=qMax(1,bins/4)) {
                 if (mCancelled) return false;
-                auto win=tops::seamWindow(common,bins,bin,tops::SeamZone::Estimate);
+                auto win=ctx.seamSample(b,bins,bin,tops::SeamZone::Estimate);
                 const int width=qMin(96,win.width);
                 win.x+=(win.width-width)/2; win.width=width;
                 std::vector<Measurement> data;
@@ -397,35 +529,18 @@ bool EsdCorrector::execute(PipelineContext& ctx) {
     for (int b=1; b<N; ++b) {
         if (mCancelled) return false;
         const auto patch=overlapPatch(ctx,b,hz);
-        const double cycle=patch.cycle, fraction=patch.fraction;
+        const int bins=ctx.seamBins(b);
+        const double fraction=patch.fraction;
         const int h=patch.h, skip=patch.second, overlap=L-patch.first+skip;
         if (h<4) continue;
         for (int bin=0; bin<bins; ++bin) {
             if (mCancelled) return false;
-            const auto win=tops::seamWindow(common,bins,bin,tops::SeamZone::Estimate);
-            const int x=win.x,w=win.width;
+            const auto win=ctx.seamSample(b,bins,bin,tops::SeamZone::Estimate);
             std::vector<Measurement> measured;
             if (!measure(ctx,patch,win,hz,kt,lut,{0},measured)) continue;
             const Complex sum=measured[0].sum;
             const double coherence=measured[0].coherence();
-            double df=ctx.params->deltaFdoppler;
-            if(!ctx.xmlPhase.empty()) {
-                // Difference of the two raw instantaneous frequencies at
-                // the mapped overlap centre. Account for both offset axes.
-                auto frequency=[&](int burst,double row) {
-                    const auto& br=ctx.burstResults[burst];
-                    const auto& p=br.rangePoly.coeffs; const auto& q=br.aziPoly.coeffs;
-                    const double col=x+w*0.5, t=col/W, a=(burst*L+row)/ctx.data.masterHeight;
-                    const double sx=col+p[0]+p[1]*t+p[2]*a+p[3]*t*a+p[4]*t*t+p[5]*a*a;
-                    const double sy=row+q[0]+q[1]*a+q[2]*t;
-                    const auto& c=ctx.xmlPhase.at(ctx.slaveRowFor(burst*L)/L)[qBound(0,qRound(sx),sw-1)];
-                    return c.kt*(sy/ctx.xmlHz-c.reference)+c.dc;
-                };
-                const double y=skip+(h-1)*0.5;
-                df=frequency(b-1,y+cycle*hz)-frequency(b,y);
-            } else if(df==0) {
-                df=-tops::rate(x+w*0.5,sw,band.nearRange,band.rangeSpacing,kt,band.azimuthFmRate)*cycle;
-            }
+            const double df=separation(ctx,patch,win,hz,kt);
             if (!std::isfinite(df) || std::abs(df)<1e-6) continue;
             const double shift=tops::azShift(std::arg(sum),df,slaveHz);
             if (!std::isfinite(shift) || std::abs(shift)>0.5) continue;
@@ -476,12 +591,13 @@ bool EsdCorrector::execute(PipelineContext& ctx) {
     QJsonArray paired;
     for (int b=1;b<N;++b) {
         const auto patch=overlapPatch(ctx,b,hz);
+        const int bins=ctx.seamBins(b);
         if (patch.h<4) continue;
         std::vector<std::vector<double>> local(offsets.size());
         std::vector<int> weak(offsets.size());
         for (int bin=0;bin<bins;++bin) {
             if (mCancelled) return false;
-            const auto win=tops::seamWindow(common,bins,bin,tops::SeamZone::Trial);
+            const auto win=ctx.seamSample(b,bins,bin,tops::SeamZone::Trial);
             std::vector<Measurement> measured;
             if (!measure(ctx,patch,win,hz,kt,lut,offsets,measured)) continue;
             for (size_t j=0;j<offsets.size();++j) {
@@ -536,4 +652,128 @@ bool EsdCorrector::execute(PipelineContext& ctx) {
     ctx.esdApplied=true;
     loop["appliedPx"]=offsets[selected];
     return finish(selected==1 ? "ACCEPTED_FULL" : "ACCEPTED_HALF");
+}
+
+// Recompute on fixed master pixels after the TIFF has been closed. The
+// projection, refined, selected and persisted looks share one support mask.
+QJsonObject EsdCorrector::trace(PipelineContext& ctx,GdalSlcReader& master,GdalSlcReader& output) {
+    QJsonObject report;
+    int samples=0,changed=0,errors=0;
+    double maxDiff=0;
+    for (const auto& row:ctx.rowProbes) {
+        auto disk=output.readBandWindow(0,row.x,row.y,row.values.size(),1);
+        if (disk.size()!=row.values.size()) {++errors;continue;}
+        for (int i=0;i<disk.size();++i) {
+            const double d=std::abs(disk[i]-row.values[i]);
+            ++samples;
+            if (!std::isfinite(d) || d>0) ++changed;
+            maxDiff=std::max(maxDiff,d);
+        }
+    }
+    report["ioSamples"]=samples; report["ioChanges"]=changed;
+    report["ioReadErrors"]=errors; report["ioMaxAbsDiff"]=maxDiff;
+    report["roundTrip"]=ctx.roundTrip;
+    qDebug()<<"[PhaseIO] compared / changed / read errors"<<samples<<changed<<errors;
+    const int n=ctx.data.burstCount,L=ctx.data.linesPerBurst;
+    if (!ctx.traceReady || n<2 || ctx.amplitude.size()!=n || ctx.burstResults.size()!=n ||
+        (!ctx.useBurstCache && (!ctx.masterReader || !ctx.slaveReader))) return report;
+    const double hz=ctx.data.masterAzimuthFrequency>0 ? ctx.data.masterAzimuthFrequency : ctx.params->masterPrf;
+    Lut lut;
+    initSincLUT(qMax(1,ctx.params->sincWindowSize),ctx.params->sincBeta,lut);
+    QJsonArray stages,rows;
+    std::vector<const QVector<BurstRegResult>*> models;
+    if (ctx.projected.size()==n) { stages.append("geometry");models.push_back(&ctx.projected); }
+    stages.append("amplitude"); models.push_back(&ctx.amplitude);
+    stages.append("selected"); models.push_back(&ctx.burstResults);
+    stages.append("disk");
+    report["stages"]=stages;
+    for (int b=1;b<n;++b) {
+        const auto patch=overlapPatch(ctx,b,hz);
+        const int bins=ctx.seamBins(b),h=patch.h;
+        if (h<4 || !bins) continue;
+        QJsonArray windows;
+        std::vector<tops::Sample> fit;
+        for (int bin=0;bin<bins;bin+=std::max(1,bins/12)) {
+            auto win=ctx.seamSample(b,bins,bin,tops::SeamZone::Estimate);
+            const int w=qMin(96,win.width);
+            win.x+=(win.width-w)/2; win.width=w;
+            auto load=[&](int burst,int top,Looks& looks) {
+                for (auto model:models) {
+                    Looks im;
+                    if (!interferograms(ctx,burst,top,h,win,hz,ctx.traceKt,lut,{0},im,nullptr,
+                                        &model->at(burst))) return false;
+                    looks.push_back(std::move(im.front()));
+                }
+                const int y=burst*L+top;
+                Window ref(w*h);
+                if (ctx.useBurstCache) {
+                    if (!ctx.masterSdr->readWindow(win.x,y,w,h,ref.data())) return false;
+                } else ref=master.readBandWindow(0,win.x,y,w,h);
+                auto disk=output.readBandWindow(0,win.x,y,w,h);
+                if (ref.size()!=w*h || disk.size()!=w*h) return false;
+                QVector<Complex> im(w*h);
+                for(int i=0;i<w*h;++i) im[i]=Complex(ref[i])*std::conj(Complex(disk[i]));
+                looks.push_back(std::move(im));
+                return true;
+            };
+            Looks a,d;
+            if (!load(b-1,patch.first,a) || !load(b,patch.second,d)) continue;
+            std::vector<Measurement> data;
+            int pixels=0;
+            if (!accumulateLooks(a,d,patch,win,data,pixels)) continue;
+            QJsonArray phases,coherence;
+            bool good=true;
+            for (auto& m:data) {
+                phases.append(m.phase()); coherence.append(m.coherence());
+                if (!(m.coherence()>=0.3)) good=false;
+            }
+            QJsonObject item{{"x",win.x},{"width",w},{"pixels",pixels},{"phaseRad",phases},
+                             {"coherence",coherence},{"allReliable",good}};
+            if (!ctx.xmlPhase.empty()) {
+                const double df=separation(ctx,patch,win,hz,ctx.traceKt);
+                const double factor=2*M_PI*df/ctx.xmlHz;
+                if (std::isfinite(factor)) {
+                    item["radPerPixel"]=factor;
+                    if (data.back().coherence()>=0.3) fit.push_back({factor,data.back().phase()});
+                }
+            }
+            windows.append(item);
+        }
+        QJsonObject row{{"seam",b},{"fractionalLine",patch.fraction},{"firstLocalRow",patch.first},
+                        {"secondLocalRow",patch.second},{"height",h},{"windows",windows},
+                        {"usable",int(fit.size())},{"phaseFit","INSUFFICIENT"}};
+        // A constant seam term and common timing error are confounded when
+        // Doppler separation barely varies. Never feed this fit back to SLC.
+        if (fit.size()>=5) {
+            Complex center{};
+            for(auto p:fit) center+=std::polar(1.,p.y);
+            const double mean=std::arg(center);
+            double mx=0,my=0;
+            for(auto& p:fit) {
+                p.y=mean+std::remainder(p.y-mean,2*M_PI);
+                mx+=p.x; my+=p.y;
+            }
+            mx/=fit.size(); my/=fit.size();
+            double xx=0,xy=0;
+            for(auto p:fit){xx+=(p.x-mx)*(p.x-mx);xy+=(p.x-mx)*(p.y-my);}
+            row["phaseFit"]="CONFOUNDED";
+            row["factorStd"]=std::sqrt(xx/fit.size());
+            if (xx>1e-10 && std::abs(center)>0.9*fit.size()) {
+                const double shift=xy/xx;
+                double ss=0;
+                for(auto p:fit) ss+=std::pow(p.y-my-shift*(p.x-mx),2);
+                const double se=std::sqrt(ss/(fit.size()-2)/xx);
+                row["shiftSePx"]=se;
+                if (se<0.003 && std::abs(shift)<0.05 && std::sqrt(xx/fit.size())>0.01*std::abs(mx)) {
+                    row["phaseFit"]="DIAGNOSTIC_ONLY";
+                    row["constantRad"]=std::remainder(my-shift*mx,2*M_PI);
+                    row["timingPx"]=shift;
+                }
+            }
+        }
+        qDebug()<<"[PhaseTrace] seam"<<b<<"windows"<<windows.size()<<"fit"<<row["phaseFit"].toString();
+        rows.append(row);
+    }
+    report["seams"]=rows;
+    return report;
 }

@@ -12,6 +12,22 @@ bool PolynomialFitter::execute(PipelineContext& ctx) {
     int w = ctx.data.masterWidth, h = ctx.data.masterHeight;
 
     if (ctx.isTopsar) {
+        // Freeze a geometry-only model before measuring phase at fixed locations.
+        ctx.projected.clear();
+        if (ctx.projectedPoints.size()>=6 && ctx.projectedAzimuth.size()==ctx.data.burstCount) {
+            auto raw=ctx.projectedPoints;
+            for (auto& point:raw) point.aziOff=0;
+            RangePolynomial range;
+            AzimuthPolynomial unused;
+            if (fitProjectedRange(raw,w,h,range) ||
+                fitReducedPolynomial(raw,w,h,range,unused)) {
+                for (int b=0;b<ctx.data.burstCount;++b) {
+                    BurstRegResult model;
+                    model.burstIndex=b; model.rangePoly=range; model.aziPoly=ctx.projectedAzimuth[b];
+                    ctx.projected.append(model);
+                }
+            }
+        }
         // Burst-local ANX steps must not reject valid range observations in RANSAC.
         auto grid = ctx.offsetPoints;
         for (auto& pt : grid) pt.aziOff = 0;

@@ -20,4 +20,6 @@ bool fitReducedPolynomial(const QVector<OffsetPoint>& points,
                           int masterW, int masterH,
                           RangePolynomial& rPoly, AzimuthPolynomial& aPoly);
 
+bool fitProjectedRange(const QVector<OffsetPoint>& points,int w,int h,RangePolynomial& result);
+
 #endif // REG_POLYNOMIALFIT_H
