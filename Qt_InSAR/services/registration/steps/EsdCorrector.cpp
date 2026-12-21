@@ -75,7 +75,12 @@ bool refineOffsets(PipelineContext& ctx, double hz, double kt) {
                 auto pk=tops::rangePeak(m.constData(),out,n,3,ctx.params->correlationThreshold);
                 if (pk.weight<=0 || std::abs(pk.shift)>0.5 || std::abs(pk.azimuth)>0.5) continue;
                 ++report.dftCandidates;
-                if (refineTopsDft(m.constData(),out,n,pk.shift,pk.azimuth)) ++report.dftAccepted;
+                const char* reason=nullptr;
+                if (refineTopsDft(m.constData(),out,n,pk.shift,pk.azimuth,&reason)) ++report.dftAccepted;
+                else {
+                    const auto key=QString::fromLatin1(reason);
+                    report.dftRejected[key]=report.dftRejected.value(key).toInt()+1;
+                }
                 localR.push_back({pk.shift,pk.weight});
                 localA.push_back({pk.azimuth,pk.weight});
             }
@@ -171,6 +176,7 @@ bool interferogram(PipelineContext& ctx, int b, int top, int h, int x, int w,
 bool EsdCorrector::execute(PipelineContext& ctx) {
     if (!ctx.isTopsar) return true;
     const int N=ctx.data.burstCount, L=ctx.data.linesPerBurst, W=ctx.data.masterWidth;
+    ctx.qualityReport.dftRejected=QJsonObject{};
     ctx.qualityReport.refinementPass=0;
     ctx.qualityReport.dftAccepted=ctx.qualityReport.dftCandidates=0;
     ctx.qualityReport.amplitudeConverged=false;
@@ -224,7 +230,8 @@ bool EsdCorrector::execute(PipelineContext& ctx) {
     std::vector<double> scales;
     for (int b=1; b<N; ++b) {
         if (mCancelled) return false;
-        const double cycle = cycleSeconds(*ctx.masterBand,b);
+        const double cycle = ctx.masterCycle(b,cycleSeconds(*ctx.masterBand,b));
+        const double fraction=cycle*hz-std::round(cycle*hz);
         const int overlap = tops::overlap(L,cycle,hz);
         const int cap=ctx.params->esdOverlapLines;
         const int h=cap>0 ? qMin(cap,overlap) : overlap;
@@ -242,16 +249,32 @@ bool EsdCorrector::execute(PipelineContext& ctx) {
             double aa=0, dd=0;
             int count=0;
             for (int k=0; k<a.size(); ++k) {
-                if (!std::norm(a[k]) || !std::norm(d[k])) continue;
-                sum += a[k]*std::conj(d[k]);
-                aa += std::norm(a[k]); dd += std::norm(d[k]); ++count;
+                const auto u=tops::aligned(a,k,w,fraction);
+                if (!std::norm(u) || !std::norm(d[k])) continue;
+                sum += u*std::conj(d[k]);
+                aa += std::norm(u); dd += std::norm(d[k]); ++count;
             }
             if (count<128 || !(aa>0 && dd>0)) continue;
             const double coherence=std::abs(sum)/std::sqrt(aa*dd);
             if (!(coherence>=0.3)) continue;
-            // Raw chirp convention in DerampCore is exp(-i*pi*kt*t^2).
-            const double df=!ctx.xmlPhase.empty() ? ctx.xmlPhase.at(ctx.slaveRowFor(b*L)/L)[x+w/2].kt*cycle : ctx.params->deltaFdoppler!=0 ? ctx.params->deltaFdoppler :
-                -tops::rate(x+w*0.5,sw,band.nearRange,band.rangeSpacing,kt,band.azimuthFmRate)*cycle;
+            double df=ctx.params->deltaFdoppler;
+            if(!ctx.xmlPhase.empty()) {
+                // Difference of the two raw instantaneous frequencies at
+                // the mapped overlap centre. Account for both offset axes.
+                auto frequency=[&](int burst,double row) {
+                    const auto& br=ctx.burstResults[burst];
+                    const auto& p=br.rangePoly.coeffs; const auto& q=br.aziPoly.coeffs;
+                    const double col=x+w*0.5, t=col/W, a=(burst*L+row)/ctx.data.masterHeight;
+                    const double sx=col+p[0]+p[1]*t+p[2]*a+p[3]*t*a+p[4]*t*t+p[5]*a*a;
+                    const double sy=row+q[0]+q[1]*a+q[2]*t;
+                    const auto& c=ctx.xmlPhase.at(ctx.slaveRowFor(burst*L)/L)[qBound(0,qRound(sx),sw-1)];
+                    return c.kt*(sy/ctx.xmlHz-c.reference)+c.dc;
+                };
+                const double y=skip+(h-1)*0.5;
+                df=frequency(b-1,y+cycle*hz)-frequency(b,y);
+            } else if(df==0) {
+                df=-tops::rate(x+w*0.5,sw,band.nearRange,band.rangeSpacing,kt,band.azimuthFmRate)*cycle;
+            }
             if (!std::isfinite(df) || std::abs(df)<1e-6) continue;
             const double shift=tops::azShift(std::arg(sum),df,hz);
             if (!std::isfinite(shift) || std::abs(shift)>0.5) continue;
@@ -259,7 +282,7 @@ bool EsdCorrector::execute(PipelineContext& ctx) {
             obs.push_back({shift,coherence*coherence});
             scales.push_back(2*M_PI*df/hz);
         }
-        qDebug() << "[ESD] seam" << b << "overlap lines" << overlap << "used" << h;
+        qDebug() << "[ESD] seam" << b << "overlap lines" << overlap << "used" << h << "fractional line" << fraction;
     }
     // Each seam casts one vote, regardless of how many bright bins it contains.
     std::vector<tops::Observation> seamVotes;

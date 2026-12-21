@@ -73,8 +73,8 @@ void RegistrationServiceImpl::execute() {
     sar::BaselineResult baseline;
     if (mParams.estimateBaseline) {
         baseline = sar::computeBaseline(
-            master->orbitStateVectors(),
-            slave->orbitStateVectors(),
+            resolved.masterOrbitVectors,
+            resolved.slaveOrbitVectors,
             mSi.acquisitionStart,
             slave->sensorInfo().acquisitionStart,
             mSi.nearRange,
@@ -192,6 +192,8 @@ void RegistrationServiceImpl::execute() {
         ctx.slaveBand  = &pairs[i].s;
         const auto& sb=*ctx.slaveBand;
         const auto xml=slave->allAnnotations().value(sb.subSwath+"/"+sb.polarization);
+        ctx.masterTiming=master->allAnnotations().value(sb.subSwath+"/"+sb.polarization).burstList;
+        ctx.slaveTiming=xml.burstList;
         ctx.xmlPhase=tops::xmlTable(xml,sb.rasterSize.width(),sb.linesPerBurst,sb.burstCount);
         if (!ctx.xmlPhase.empty()) {
             ctx.xmlHz=1./xml.azimuthTimeInterval;
@@ -479,6 +481,7 @@ void RegistrationServiceImpl::execute() {
                     po["esdBins"] = q.esdBins;
                     po["esdSupport"] = q.esdSupport;
                     po["esdSupportingSeams"] = q.esdSeams;
+                    po["dftRejected"]=q.dftRejected;
                     po["dftAccepted"]=q.dftAccepted; po["dftCandidates"]=q.dftCandidates;
                     po["postEsdSeams"]=q.seamChecks; po["postBurstOffsets"]=q.burstChecks;
                     if(q.postPhaseStd>=0) { po["postPhaseStdRad"]=q.postPhaseStd; po["postAbsPhaseP95Rad"]=q.postPhaseP95; }

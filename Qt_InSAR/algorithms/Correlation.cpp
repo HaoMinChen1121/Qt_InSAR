@@ -342,27 +342,38 @@ double nccCorrelate(const QVector<std::complex<float>>& masterWin,
 // Local inverse DFT peak of conj(master) * slave. Linearize only inside
 // the central pixel selected independently by ZNCC.
 bool refineTopsDft(const std::complex<float>* a,const std::complex<float>* b,
-                   int n,double& dx,double& dy) {
+                   int n,double& dx,double& dy,const char** reason) {
+    auto reject=[&](const char* why){ if(reason) *reason=why; return false; };
 #if HAS_FFTW
-    if(n<32 || std::abs(dx)>0.5 || std::abs(dy)>0.5) return false;
+    if(n<32 || std::abs(dx)>0.5 || std::abs(dy)>0.5) return reject("boundary");
     using F=std::complex<float>;
     const int size=n*n;
     auto release=[](F* p){ fftwf_free(p); };
     std::unique_ptr<F,decltype(release)> u(static_cast<F*>(fftwf_malloc(size*sizeof(F))),release);
     std::unique_ptr<F,decltype(release)> v(static_cast<F*>(fftwf_malloc(size*sizeof(F))),release);
-    if(!u || !v) return false;
+    if(!u || !v) return reject("allocation");
+    QVector<char> mask(size);
+    int valid=0;
+    for(int i=0;i<size;++i) {
+        const float ma=std::abs(a[i]),mb=std::abs(b[i]);
+        mask[i]=(ma>0 && mb>0 && std::isfinite(ma) && std::isfinite(mb));
+        valid+=mask[i];
+    }
+    // Suppress sparse holes in both demeaned patches. Reject missing swaths.
+    if(valid<0.98*size) return reject("coverage");
     for(int side=0;side<2;++side) {
         F* z=side?v.get():u.get();
         double sum=0;
         for(int i=0;i<size;++i) {
+            if(!mask[i]) { z[i]=0; continue; }
             const float amp=std::abs(side?b[i]:a[i]);
-            if(!(amp>0 && std::isfinite(amp))) return false;
+
             sum+=amp;
             z[i]=amp;
         }
-        for(int i=0;i<size;++i) z[i]-=float(sum/size);
+        for(int i=0;i<size;++i) if(mask[i]) z[i]-=float(sum/valid);
         applyHammingWindow(z,n,n);
-        if(!fft2D(z,n,n,false)) return false;
+        if(!fft2D(z,n,n,false)) return reject("fft");
     }
     QVector<double> freq(n);
     for(int i=0;i<n;++i) freq[i]=2*M_PI*(i<=n/2?i:i-n)/n;
@@ -378,14 +389,15 @@ bool refineTopsDft(const std::complex<float>* a,const std::complex<float>* b,
             hxx+=p*p*z.real(); hxy+=p*q*z.real(); hyy+=q*q*z.real();
         }
         const double det=hxx*hyy-hxy*hxy;
-        if(!(hxx>0 && det>1e-8*hxx*hxx)) return false;
+        if(!(hxx>0 && det>1e-8*hxx*hxx)) return reject("curvature");
         const double sx=(gx*hyy-gy*hxy)/det,sy=(gy*hxx-gx*hxy)/det;
         x+=sx; y+=sy;
-        if(!(std::abs(x-dx)<0.05 && std::abs(y-dy)<0.05 && std::abs(x)<=0.5 && std::abs(y)<=0.5)) return false;
+        if(!(std::abs(x-dx)<0.05 && std::abs(y-dy)<0.05 && std::abs(x)<=0.5 && std::abs(y)<=0.5)) return reject("disagreement");
         if(std::hypot(sx,sy)<1e-5) { dx=x;dy=y;return true; }
     }
+    return reject("convergence");
 #else
     Q_UNUSED(a); Q_UNUSED(b); Q_UNUSED(n); Q_UNUSED(dx); Q_UNUSED(dy);
+    return reject("unavailable");
 #endif
-    return false;
 }

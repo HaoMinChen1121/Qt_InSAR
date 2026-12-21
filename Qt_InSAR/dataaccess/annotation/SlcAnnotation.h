@@ -27,6 +27,7 @@ struct ProductIdentity {
 
 // ── 轨道/基线 ──
 struct OrbitVector {
+    int subMsUs=0;
     QDateTime utcTime;             // 绝对UTC时间
     double    relativeTime = 0.0;  // 相对第一轨秒数 (插值用)
     double    posX = 0.0, posY = 0.0, posZ = 0.0;
@@ -36,6 +37,7 @@ struct OrbitVector {
 
 // ── TOPS Burst 对齐/ESD ──
 struct BurstData {
+    int subMsUs=-1; // microseconds beyond the QDateTime millisecond
     QDateTime azimuthTime;
     double    azimuthAnxTime = 0.0; // 相对升交点方位时间 (秒)
     QDateTime sensingTime;

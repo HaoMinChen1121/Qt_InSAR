@@ -19,8 +19,7 @@ struct BaselineResult {
 // masterTime: 主影像采集开始时间 (绝对UTC, 用于时间基线)
 // slaveTime: 辅影像采集开始时间 (绝对UTC, 用于时间基线)
 // nearRange / farRange: 近/远距 (用于LOS方向估算)
-// 位置插值: 两轨道各自插值到自身场景中点 (同一沿轨相位) —
-// 主辅相隔 12 天, 辅轨道跨度不覆盖主景中点绝对时刻, 不能用同一绝对时间插值
+// Signed perpendicular axis is velocity cross LOS at the common target.
 BaselineResult computeBaseline(
     const QList<OrbitStateVector>& masterOrbit,
     const QList<OrbitStateVector>& slaveOrbit,

@@ -3,7 +3,7 @@
 
 
 #include <complex>
-bool refineTopsDft(const std::complex<float>*,const std::complex<float>*,int,double&,double&);
+bool refineTopsDft(const std::complex<float>*,const std::complex<float>*,int,double&,double&,const char** reason=nullptr);
 #include <QVector>
 #include "domain/registration/CorrelationMethod.h"
 
