@@ -45,6 +45,7 @@ struct BurstOffset {
     int    burstIndex = -1;
     double rangeOff   = 0.0;
     double aziOff     = 0.0;
+    bool hasAnx       = false;
 };
 
 // ── 逐Burst配准结果 ──
@@ -77,6 +78,9 @@ struct SlcDataBundle {
 
 // ── 质量报告 ──
 struct QualityReport {
+    QJsonObject azimuthGeometry, esdLoop, offsetTrends;
+    QString phaseStatus;
+    bool trendWarning=false;
     QJsonObject dftRejected;
     bool seamWarning=false;
     int dftAccepted=0,dftCandidates=0,phaseSeams=0;

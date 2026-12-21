@@ -478,6 +478,13 @@ void RegistrationServiceImpl::execute() {
                         po["refinementRangePx"] = q.refinementRange;
                         po["refinementAzimuthPx"] = q.refinementAzimuth;
                     }
+                    po["azimuthGeometry"]=q.azimuthGeometry;
+                    po["esdLoop"]=q.esdLoop;
+                    po["phaseStatus"]=q.phaseStatus;
+                    po["verifiedSeams"]=q.phaseSeams;
+                    po["seamWarning"]=q.seamWarning;
+                    po["offsetTrends"]=q.offsetTrends;
+                    po["trendWarning"]=q.trendWarning;
                     po["esdBins"] = q.esdBins;
                     po["esdSupport"] = q.esdSupport;
                     po["esdSupportingSeams"] = q.esdSeams;
@@ -528,6 +535,7 @@ void RegistrationServiceImpl::execute() {
                 }
                 QJsonObject root;
                 root["productType"] = QStringLiteral("RegistrationQuality");
+                root["registrationVersion"]=QStringLiteral("5.4");
                 root["created"] = QDateTime::currentDateTime().toString(Qt::ISODate);
                 root["pairs"] = pairsArr;
                 QFile f(qsarDir + "/registration_quality.json");

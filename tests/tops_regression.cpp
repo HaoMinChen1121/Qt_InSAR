@@ -6,6 +6,26 @@
 
 int main() {
     using namespace tops;
+    // Replay V5.3 IW1 geometry diagnostics and test invalid/outlying bursts.
+    auto common=commonIntercept({-0.118015,-0.114908,-0.106144,-0.111071,-0.117307,
+                                -0.108602,-0.0998592,-0.106404,-0.112027});
+    assert(common.accepted && common.support==9 && std::abs(common.shift+0.111071)<1e-9);
+    common=commonIntercept({0.2,0.201,0.199,0.2,0.201,2.1,-4,8,NAN});
+    assert(common.accepted && common.support==5 && std::abs(common.shift-0.2)<1e-9);
+    assert(!commonIntercept({1,1.1,2,2.1,8}).accepted);
+    assert(!commonIntercept({NAN,8,NAN}).accepted);
+    auto drift=robustTrend({{1,0.01},{2,0.02},{4,-0.7},{6,0.06},{9,0.09}});
+    assert(drift.valid && std::abs(drift.slope-0.01)<1e-9 && drift.span==8);
+    assert(std::abs(drift.at(4)-0.04)<1e-9 && !robustTrend({{0,1},{1,2}}).valid);
+    for (int width:{511,512,21512,24561,25425}) {
+        const int bins=std::min(width/64,16);
+        for (int j=0;j<bins;++j) {
+            auto f=seamWindow(width,bins,j,SeamZone::Final);
+            auto e=seamWindow(width,bins,j,SeamZone::Estimate);
+            auto v=seamWindow(width,bins,j,SeamZone::Trial);
+            assert(f.x+f.width<=e.x && e.x+e.width<=v.x && v.x+v.width<=(j+1)*width/bins);
+        }
+    }
     State master={{7078137,0,0},{0,7500,0}};
     Vec point{};
     assert(ground(master,850000,0,point));

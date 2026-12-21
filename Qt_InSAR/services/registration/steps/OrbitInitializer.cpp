@@ -121,7 +121,7 @@ bool OrbitInitializer::execute(PipelineContext& ctx) {
     int colMid = ctx.data.masterWidth / 2;
 
     if (ctx.isTopsar) {
-        ctx.initialOffsets.resize(N);
+        ctx.initialOffsets.fill(BurstOffset{},N);
         const auto& mAnx = ctx.masterBand->burstAzimuthAnxTimes;
         const auto& sAnx = ctx.slaveBand->burstAzimuthAnxTimes;
         const auto& mBurstTimes = ctx.masterBand->burstAzimuthTimes;
@@ -130,24 +130,17 @@ bool OrbitInitializer::execute(PipelineContext& ctx) {
             : p.masterPrf;
         for (int b = 0; b < N; ++b) {
             double rangeOff = 0, aziOff = 0;
-            int j = ctx.burstPairs[b].slaveBurstIdx;   // 辅 burst 索引 (burstPairs 匹配结果)
-            // 方位偏移 = 主辅 burst ANX 时间差 × PRF (逐 burst 常数 — 真值!)
-            // 2026-08-16 第十九轮定案: ANX 差值与绝对 burst 时间差值逐 burst
-            // 完全一致 (差值 = 12 天 − 0.5645s 恒定, <0.001px 散布) → ANX 值
-            // 携带的逐 burst ±1px 整数变化 (实测 1.3532/0.3532/2.3532 三档)
-            // 是两个雷达 burst 网格的真实相位差, 不是噪声。真正的 bug 是
-            // 下游 PolynomialFitter 把逐 burst 常数拟合成平滑多项式 →
-            // 重采样方位错位 ~1px (post-coreg 0.23-1.10px, TOPS 要求
-            // <0.01px)。修复在 EsdCorrector: burstResults 逐 burst aziPoly
-            // = [initAzi_b, 0, 0] (见该文件)。零多普勒轨道法 (δt·prf ≈
-            // −274px) 只含沿轨偏移、缺 burst 起始对齐项 (+276px), 两者
-            // 相消才得 +1.35px — 不可单独使用。
-            if (prf > 0 && mAnx.size() > b && sAnx.size() > j) {
-                if (ctx.burstPairs.size() == N
-                    && ctx.burstPairs[b].isValid
-                    && ctx.burstPairs[b].slaveBurstIdx >= 0
-                    && ctx.burstPairs[b].slaveBurstIdx < sAnx.size())
-                    j = ctx.burstPairs[b].slaveBurstIdx;
+            if (b>=ctx.burstPairs.size() || !ctx.burstPairs[b].isValid ||
+                ctx.burstPairs[b].slaveBurstIdx<0) {
+                ctx.errorMessage=QStringLiteral("Missing TOPS burst match %1").arg(b+1);
+                return false;
+            }
+            const int j=ctx.burstPairs[b].slaveBurstIdx;
+            // ANX fixes relative burst origins. Step 4 estimates one common
+            // projection bias while retaining each burst's own timing.
+            if (prf>0 && b<mAnx.size() && j<sAnx.size() &&
+                std::isfinite(mAnx[b]) && std::isfinite(sAnx[j])) {
+                ctx.initialOffsets[b].hasAnx=true;
                 aziOff = (mAnx[b] - sAnx[j]) * prf;
             } else {
                 int centerRow = b * L + L / 2;
