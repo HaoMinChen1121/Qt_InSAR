@@ -25,6 +25,86 @@ inline double median(std::vector<Observation> v) {
     return 0;
 }
 
+// Unweighted location for equal votes, including even sample counts.
+inline double midpointMedian(std::vector<double> v) {
+    if (v.empty()) return 0;
+    std::sort(v.begin(),v.end());
+    return 0.5*(v[(v.size()-1)/2]+v[v.size()/2]);
+}
+
+struct Sample { double x,y; };
+struct Trend {
+    bool valid=false;
+    double slope=0, intercept=0, mad=0, span=0;
+    double at(double x) const { return intercept+slope*x; }
+};
+
+// Theil-Sen fit at the measured coordinates, retaining gaps in coverage.
+inline Trend robustTrend(const std::vector<Sample>& points) {
+    Trend fit;
+    if (points.size()<3) return fit;
+    std::vector<double> slopes,origins,residuals;
+    double lo=points.front().x,hi=lo;
+    for (size_t i=0;i<points.size();++i) {
+        const auto& p=points[i];
+        if (!std::isfinite(p.x) || !std::isfinite(p.y)) return {};
+        lo=std::min(lo,p.x); hi=std::max(hi,p.x);
+        for (size_t j=0;j<i;++j) {
+            const auto& q=points[j];
+            if (p.x!=q.x) slopes.push_back((p.y-q.y)/(p.x-q.x));
+        }
+    }
+    if (slopes.empty()) return fit;
+    fit.slope=midpointMedian(slopes);
+    for (auto p:points) origins.push_back(p.y-fit.slope*p.x);
+    fit.intercept=midpointMedian(origins);
+    for (auto p:points) residuals.push_back(std::abs(p.y-fit.at(p.x)));
+    fit.mad=midpointMedian(residuals);
+    fit.span=hi-lo;
+    fit.valid=true;
+    return fit;
+}
+
+struct CommonIntercept {
+    double shift=0, mad=0;
+    int valid=0, support=0;
+    bool accepted=false;
+};
+
+// Each burst contributes one projection minus its own timing origin.
+// Never fit away the integer differences between ANX start lines.
+inline CommonIntercept commonIntercept(const std::vector<double>& changes) {
+    CommonIntercept r;
+    std::vector<double> good, distances, inliers;
+    for (double d:changes)
+        if (std::isfinite(d) && std::abs(d)<5) good.push_back(d);
+    r.valid=int(good.size());
+    const double centre=midpointMedian(good);
+    for (double d:good) distances.push_back(std::abs(d-centre));
+    r.mad=midpointMedian(distances);
+    const double limit=std::clamp(4.5*r.mad,0.03,0.25);
+    for (double d:good) if (std::abs(d-centre)<=limit) inliers.push_back(d);
+    r.support=int(inliers.size());
+    r.accepted=r.support*2>int(changes.size()) && r.support>=std::min(3,int(changes.size()));
+    if (r.accepted) r.shift=midpointMedian(inliers);
+    return r;
+}
+
+enum class SeamZone { Final, Estimate, Trial };
+struct SeamWindow { int x,width; };
+// Partition master-grid coordinates identically in Step 8 and Step 10.
+inline SeamWindow seamWindow(int width,int bins,int index,SeamZone zone) {
+    const int lo=index*width/bins, hi=(index+1)*width/bins;
+    const int span=hi-lo, quarter=span/4;
+    if (zone==SeamZone::Final) return {lo,std::min(256,quarter)};
+    if (zone==SeamZone::Trial) {
+        const int size=std::min(128,quarter);
+        return {hi-(quarter+size)/2,size};
+    }
+    const int size=std::min(512,span/2);
+    return {lo+(span-size)/2,size};
+}
+
 // Top of the earlier burst is rounded to an integer read row. Evaluate
 // its complex interferogram at the residual lag to align ground times.
 template<class Samples>

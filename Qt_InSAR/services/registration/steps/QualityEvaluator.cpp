@@ -59,8 +59,9 @@ void verifySeams(PipelineContext& ctx,QualityReport& report,GdalSlcReader& maste
     const int L=ctx.data.linesPerBurst, N=ctx.data.burstCount;
     const int width=qMin(ctx.data.masterWidth,ctx.data.slaveWidth);
     const int bins=qMin(16,width/64);
-    if (!ctx.esdApplied || !bins) return;
+    if (N<2 || bins<1 || L<=0) return;
     const double hz=ctx.data.masterAzimuthFrequency>0 ? ctx.data.masterAzimuthFrequency : ctx.params->masterPrf;
+    if (!(hz>0 && std::isfinite(hz))) return;
     const auto& band=*ctx.masterBand;
     const auto& anx=band.burstAzimuthAnxTimes;
     const auto& times=band.burstAzimuthTimes;
@@ -72,9 +73,10 @@ void verifySeams(PipelineContext& ctx,QualityReport& report,GdalSlcReader& maste
         const double fraction=cycle*hz-std::round(cycle*hz);
         const int overlap=tops::overlap(L,cycle,hz);
         CircularStats seam;
-        const int h=qMax(0,overlap-8), w=qMin(256,width/bins/4);
+        const int h=qMax(0,overlap-8);
         for(int j=0;j<bins && h>=8;++j) {
-            const int x=j*width/bins;
+            const auto win=tops::seamWindow(width,bins,j,tops::SeamZone::Final);
+            const int x=win.x,w=win.width;
             auto read=[&](int y) {
                 QVector<std::complex<float>> m(w*h);
                 if(cache) {
@@ -95,12 +97,13 @@ void verifySeams(PipelineContext& ctx,QualityReport& report,GdalSlcReader& maste
                 if(!(std::norm(u)>0 && std::norm(v)>0)) continue;
                 sum+=u*std::conj(v); aa+=std::norm(u); dd+=std::norm(v); ++count;
             }
-            if(count<128 || !(std::abs(sum)>=0.3*std::sqrt(aa*dd))) continue;
-            seam.add(std::arg(sum)); all.add(std::arg(sum));
+            if(count<128 || !std::isfinite(aa*dd) || !(std::abs(sum)>=0.3*std::sqrt(aa*dd))) continue;
+            seam.add(std::arg(sum));
         }
         QJsonObject row{{"seam",b},{"validBins",int(seam.phases.size())},{"bins",bins}};
         if(seam.phases.size()>=2) {
             ++report.phaseSeams;
+            for (double phase:seam.phases) all.add(phase);
             row["meanRad"]=std::arg(seam.sum);
             row["circularStdRad"]=seam.deviation();
             row["absP95Rad"]=absP95(seam.phases);
@@ -127,8 +130,60 @@ void verifySeams(PipelineContext& ctx,QualityReport& report,GdalSlcReader& maste
         report.postPhaseStd=all.deviation();
         report.postPhaseP95=absP95(all.phases);
     }
-    qDebug()<<"[PostESD] verified seams"<<report.phaseSeams<<"/"<<N-1
+    qDebug()<<"[PostESD] applied"<<ctx.esdApplied<<"verified seams"<<report.phaseSeams<<"/"<<N-1
             <<"circular std / abs P95 (rad)"<<report.postPhaseStd<<report.postPhaseP95;
+}
+
+struct OffsetSample { int col,row; double x,y,dr,da; };
+
+// Compare only points on the same transect. Missing windows must not turn
+// an along-track drift into an apparent cross-track slope, or vice versa.
+QJsonObject localTrend(const std::vector<OffsetSample>& pts,bool along,bool az,bool& warning) {
+    std::vector<double> slopes,changes;
+    for (int line=0;line<5;++line) {
+        std::vector<tops::Sample> samples;
+        for (auto p:pts) if ((along ? p.col : p.row)==line)
+            samples.push_back({along ? p.y : p.x,az ? p.da : p.dr});
+        auto fit=tops::robustTrend(samples);
+        if (!fit.valid || fit.span<0.45) continue;
+        slopes.push_back(fit.slope);
+        changes.push_back(fit.slope*fit.span);
+    }
+    QJsonObject out{{"lines",int(slopes.size())}};
+    if (slopes.size()<3) return out;
+    const double change=tops::midpointMedian(changes);
+    int agree=0;
+    for (double d:changes) if (change*d>0) ++agree;
+    const bool flag=std::abs(change)>0.02 && 4*agree>=3*int(changes.size());
+    out["pxPerNormalizedAxis"]=tops::midpointMedian(slopes);
+    out["sampledChangePx"]=change;
+    out["agree"]=agree;
+    out["warning"]=flag;
+    warning=warning || flag;
+    return out;
+}
+
+QJsonObject acrossBursts(const std::vector<tops::Sample>& pts,int total,bool& warning) {
+    QJsonObject out{{"bursts",int(pts.size())}};
+    auto fit=tops::robustTrend(pts);
+    if (!fit.valid || pts.size()<4 || fit.span*2<total-1) return out;
+    const double limit=std::max(0.02,4.5*fit.mad);
+    QJsonArray unusual;
+    for (auto p:pts) {
+        const double residual=p.y-fit.at(p.x);
+        if (std::abs(residual)>limit)
+            unusual.append(QJsonObject{{"burst",int(p.x)},{"departurePx",residual}});
+    }
+    const double change=fit.span*fit.slope;
+    const bool flag=std::abs(change)>limit || !unusual.isEmpty();
+    out["pxPerBurst"]=fit.slope;
+    out["sampledChangePx"]=change;
+    out["residualMadPx"]=fit.mad;
+    out["limitPx"]=limit;
+    out["departures"]=unusual;
+    out["warning"]=flag;
+    warning=warning || flag;
+    return out;
 }
 
 void postCoregCheck(PipelineContext& ctx, QualityReport& r)
@@ -144,6 +199,7 @@ void postCoregCheck(PipelineContext& ctx, QualityReport& r)
                    << mPath << "/" << ctx.outputPath;
         return;
     }
+    r.resamplingDone=true;
     if (ctx.isTopsar) {
         // Held-out locations, distinct from the fitting grid. Compare the actual
         // resampled output against master amplitudes using signed ZNCC lags.
@@ -153,14 +209,19 @@ void postCoregCheck(PipelineContext& ctx, QualityReport& r)
         const int n=qMin(192,qMin(L/2,W/6));
         if (n<32) return;
         std::vector<tops::Observation> along,across,blocks;
+        std::vector<tops::Sample> burstR,burstA;
+        QJsonArray flagged;
         double sum=0;
         for (int b=0;b<ctx.data.burstCount;++b) {
             const int rows=L>=5*n ? 5 : 1;
             int verified=0;
             std::vector<double> dr,da;
+            std::vector<OffsetSample> points;
+            QJsonArray windows;
             for(int j=0;j<rows;++j) for (int i=1;i<=5;++i) {
                 const int y=b*L+(rows==1 ? int(0.42*L) : (j+1)*L/6)-n/2;
-                const int x=W*i/6-n/2;
+                // Move the centre column away from the refinement patch for full-size SLC.
+                const int x=(i==3 && W>=12*n ? int(0.46*W) : W*i/6)-n/2;
                 QVector<std::complex<float>> a(n*n);
                 if (cache) {
                     if (!ctx.masterSdr->readWindow(x,y,n,n,a.data())) continue;
@@ -176,6 +237,9 @@ void postCoregCheck(PipelineContext& ctx, QualityReport& r)
                 r.postCoregWindowAziRes.append(peak.azimuth);
                 r.postCoregWindowPeak.append(peak.weight);
                 dr.push_back(peak.shift); da.push_back(peak.azimuth);
+                points.push_back({i-1,j,double(x+n/2)/W,double(y+n/2-b*L)/L,peak.shift,peak.azimuth});
+                windows.append(QJsonObject{{"x",x+n/2},{"localY",y+n/2-b*L},
+                    {"rangePx",peak.shift},{"azimuthPx",peak.azimuth},{"zncc",peak.weight}});
                 sum+=peak.weight;
                 ++verified;
             }
@@ -198,14 +262,36 @@ void postCoregCheck(PipelineContext& ctx, QualityReport& r)
                 };
                 row["rangePx"]=summary(dr);
                 row["azimuthPx"]=summary(da);
+                burstR.push_back({double(b+1),tops::midpointMedian(dr)});
+                burstA.push_back({double(b+1),tops::midpointMedian(da)});
+                bool flag=false;
+                QJsonObject trends;
+                trends["rangeAcross"]=localTrend(points,false,false,flag);
+                trends["rangeAlong"]=localTrend(points,true,false,flag);
+                trends["azimuthAcross"]=localTrend(points,false,true,flag);
+                trends["azimuthAlong"]=localTrend(points,true,true,flag);
+                row["trends"]=trends;
+                if (flag) flagged.append(b+1);
                 ++r.verifiedBursts;
                 row["rangeAbsP95Px"]=absP95(dr);
                 row["azimuthAbsP95Px"]=absP95(da);
             }
-            r.burstChecks.append(row);
             qDebug()<<"[PostOffset]"<<row;
+            row["samples"]=windows;
+            if (b<ctx.burstResults.size()) {
+                const auto& br=ctx.burstResults[b];
+                const auto& q=br.aziPoly.coeffs;
+                row["finalAzimuthPolyPx"]=QJsonArray{q[0],q[1],q[2]};
+                row["esdShiftPx"]=br.esdShift;
+            }
+            r.burstChecks.append(row);
             qDebug() << "[Step10] burst" << b+1 << "verified windows" << verified << "/" << rows*5;
         }
+        r.trendWarning=!flagged.isEmpty();
+        r.offsetTrends["localWarnings"]=flagged;
+        r.offsetTrends["range"]=acrossBursts(burstR,ctx.data.burstCount,r.trendWarning);
+        r.offsetTrends["azimuth"]=acrossBursts(burstA,ctx.data.burstCount,r.trendWarning);
+        qDebug()<<"[Trend]"<<r.offsetTrends<<"warning"<<r.trendWarning;
         r.coherenceBlocks=int(blocks.size());
         if (!blocks.empty()) {
             r.localCoherenceMedian=tops::median(blocks);
@@ -303,7 +389,14 @@ void postCoregCheck(PipelineContext& ctx, QualityReport& r)
 } // namespace
 
 bool QualityEvaluator::execute(PipelineContext& ctx) {
-    QualityReport& r = ctx.qualityReport;
+    // Keep only upstream measurements when repeating QA on the same output.
+    const auto& input=ctx.qualityReport;
+    QualityReport r;
+    r.azimuthGeometry=input.azimuthGeometry; r.esdLoop=input.esdLoop;
+    r.dftRejected=input.dftRejected; r.dftAccepted=input.dftAccepted; r.dftCandidates=input.dftCandidates;
+    r.refinementPass=input.refinementPass; r.amplitudeConverged=input.amplitudeConverged;
+    r.refinementRange=input.refinementRange; r.refinementAzimuth=input.refinementAzimuth;
+    r.esdBins=input.esdBins; r.esdSupport=input.esdSupport; r.esdSeams=input.esdSeams;
     r.totalPoints = ctx.offsetPoints.size();
 
     int w = ctx.data.masterWidth, h = ctx.data.masterHeight;
@@ -421,7 +514,7 @@ bool QualityEvaluator::execute(PipelineContext& ctx) {
 
     // ── 完成标志 + 配准后互相关验证 ──
     r.esdDone = ctx.esdApplied;
-    r.resamplingDone = QFileInfo::exists(ctx.outputPath);
+    r.resamplingDone = false;
     postCoregCheck(ctx, r);
 
     // ── 质量等级 ──
@@ -431,17 +524,19 @@ bool QualityEvaluator::execute(PipelineContext& ctx) {
     if (ctx.isTopsar) {
         const bool weak=r.postCoregWindows<qMax(3,2*N) || r.verifiedBursts*2<=N;
         const bool large=std::abs(r.postCoregResidualAzimuth)>0.1 || std::abs(r.postCoregResidualRange)>0.1;
+        r.seamWarning=r.seamWarning || r.postPhaseStd>=0.5 || r.postPhaseP95>=0.6;
+        r.phaseStatus=N<2 ? "NO_OVERLAP" :
+            r.seamWarning ? "CHECK_SEAM_PHASE" :
+            r.phaseSeams*2<=N-1 || r.postPhaseStd<0 ? "PHASE_UNVERIFIED" :
+            r.phaseSeams==N-1 ? "SAMPLED_SEAMS_OK" : "PARTIAL_SEAM_COVERAGE";
         level=weak ? "UNVERIFIED" : large ? "CHECK_OFFSETS" :
               ctx.strategy && ctx.strategy->useFine && !r.amplitudeConverged ? "NOT_CONVERGED" :
-              ctx.esdApplied ? "AMPLITUDE_OK_CHECK_PHASE" : "AMPLITUDE_ONLY";
-
+              r.seamWarning ? "CHECK_SEAM_PHASE" :
+              r.trendWarning ? "CHECK_LOCAL_GEOMETRY" :
+              ctx.esdApplied ? r.phaseStatus : QStringLiteral("AMPLITUDE_ONLY");
+        qDebug()<<"[Step10] ESD applied"<<ctx.esdApplied<<"status"<<level
+                <<"phase"<<r.phaseStatus<<"verified"<<r.phaseSeams<<"/"<<qMax(0,N-1);
     }
-    if(level=="AMPLITUDE_OK_CHECK_PHASE") {
-        if(r.phaseSeams*2<=N-1 || r.postPhaseStd<0) level="PHASE_UNVERIFIED";
-        else if(r.seamWarning || r.postPhaseStd>=0.5 || r.postPhaseP95>=0.6) level="CHECK_SEAM_PHASE";
-        else level=r.phaseSeams==N-1 ? "SAMPLED_SEAMS_OK" : "PARTIAL_SEAM_COVERAGE";
-    }
-    if(ctx.isTopsar) qDebug()<<"[Step10] ESD applied"<<ctx.esdApplied<<"status"<<level;
     r.validationStatus=level;
     qDebug() << QStringLiteral("[Step10] Quality: polyRMSE=%1 (%2) offsetRMSE=%3 ESDmax=%4 pts=%5/%6"
                                " meanR=%7 stdA=%8 slopeA_r=%9 postCoregR=%10/A=%11")
@@ -452,5 +547,6 @@ bool QualityEvaluator::execute(PipelineContext& ctx) {
         .arg(r.aziResidualRangeSlope, 0, 'f', 4)
         .arg(r.postCoregResidualRange, 0, 'f', 3)
         .arg(r.postCoregResidualAzimuth, 0, 'f', 3);
+    ctx.qualityReport=std::move(r);
     return true;
 }

@@ -1,4 +1,5 @@
 #include "CoarseCorrelator.h"
+#include <limits>
 #include "../PipelineContext.h"
 #include "algorithms/Correlation.h"
 #include "dataaccess/impl/GdalSlcReader.h"
@@ -254,7 +255,7 @@ bool heightAt(const PipelineContext& ctx, tops::Vec p, double& h) {
 }
 
 // Project a complete control grid or keep the original geometry for that burst.
-bool projectGrid(PipelineContext& ctx, int b, int first, int count, int cols) {
+bool projectGrid(PipelineContext& ctx, int b, int first, int count, int cols, double& change) {
     const auto& m=*ctx.masterBand;
     const auto& s=*ctx.slaveBand;
     const int j=ctx.burstPairs[b].slaveBurstIdx;
@@ -293,7 +294,7 @@ bool projectGrid(PipelineContext& ctx, int b, int first, int count, int cols) {
         },ts,rs)) return false;
         range[k]=(rs-s.nearRange)/s.rangeSpacing-pt.col;
         az[k]=ts*s.azimuthFrequency-line;
-        if (!std::isfinite(range[k]) || std::abs(range[k])>200 || std::abs(az[k])>L) return false;
+        if (!std::isfinite(range[k]) || std::abs(range[k])>200 || !std::isfinite(az[k]) || std::abs(az[k])>L) return false;
     }
     const int W=ctx.data.masterWidth, H=ctx.data.masterHeight;
     const auto& left=ctx.offsetPoints[first];
@@ -304,19 +305,15 @@ bool projectGrid(PipelineContext& ctx, int b, int first, int count, int cols) {
     const double dy=(az[count-cols]-az[0])*H/(bottom.row-left.row);
     AzimuthPolynomial model;
     model.coeffs[0]=ctx.initialOffsets[b].aziOff-0.5*dx-dy*(b+0.5)*L/H;
-    if(precise) {
-        // Robust intercept using all projected points in this burst.
+    if(precise && ctx.initialOffsets[b].hasAnx) {
+        // Measure only. Commit the consensus after all bursts are projected.
         std::vector<double> intercepts;
         for(int k=0;k<count;++k) {
             const auto& p=ctx.offsetPoints[first+k];
             intercepts.push_back(az[k]-dy*p.row/H-dx*p.col/W);
         }
-        std::sort(intercepts.begin(),intercepts.end());
-        double intercept=intercepts[count/2];
-        double change=intercept-model.coeffs[0];
+        change=tops::midpointMedian(intercepts)-model.coeffs[0];
         qDebug()<<"[Timing] burst"<<b+1<<"projected minus ANX (px)"<<change;
-        if(std::abs(change)<5) model.coeffs[0]=intercept;
-        else qWarning()<<"[Timing] retaining ANX, projection outside search radius";
     }
     model.coeffs[1]=dy;
     model.coeffs[2]=dx;
@@ -348,14 +345,17 @@ bool CoarseCorrelator::execute(PipelineContext& ctx) {
     if (ctx.isTopsar) {
         // Seed a 2-D grid. Only the fine stage measures range residuals.
         ctx.offsetPoints.clear();
-        if (N <= 0 || L <= 0 || ctx.initialOffsets.size() < N) {
+        if (N <= 0 || L <= 0 || w<=0 || h<=0 || ctx.burstPairs.size()<N || ctx.initialOffsets.size() < N) {
             ctx.errorMessage = "Missing TOPS burst geometry";
             return false;
         }
         const auto grid = tops::grid(nPerBurst);
         const int cols=grid.cols, rows=grid.rows;
         const int count = rows * cols;
-        ctx.geometryAzimuth.resize(N);
+        ctx.geometryAzimuth.fill(AzimuthPolynomial{},N);
+        std::vector<double> changes(N,std::numeric_limits<double>::quiet_NaN());
+        QJsonArray details;
+        bool allAnx=true;
         for (int b = 0; b < N; ++b) {
             for (int k = 0; k < count; ++k) {
                 OffsetPoint pt;
@@ -366,9 +366,32 @@ bool CoarseCorrelator::execute(PipelineContext& ctx) {
                 ctx.offsetPoints.append(pt);
             }
             ctx.geometryAzimuth[b].coeffs[0]=ctx.initialOffsets[b].aziOff;
-            if (!projectGrid(ctx,b,b*count,count,cols))
-                qWarning() << "[TOPS] geometry fallback for burst" << b;
+            const bool projected=projectGrid(ctx,b,b*count,count,cols,changes[b]);
+            const auto& seed=ctx.initialOffsets[b];
+            allAnx=allAnx && seed.hasAnx;
+            const auto& model=ctx.geometryAzimuth[b];
+            QJsonObject row{{"burst",b+1},{"projected",projected},{"hasAnx",seed.hasAnx},
+                {"seedPx",seed.aziOff},{"slopeAlong",model.coeffs[1]},{"slopeAcross",model.coeffs[2]}};
+            if (std::isfinite(changes[b])) row["projectedMinusAnxPx"]=changes[b];
+            details.append(row);
+            if (!projected) qWarning()<<"[TOPS] geometry fallback for burst"<<b+1;
         }
+        const auto common=tops::commonIntercept(changes);
+        const bool apply=allAnx && common.accepted;
+        const double delta=apply ? common.shift : 0;
+        for (int b=0;b<N;++b) {
+            ctx.geometryAzimuth[b].coeffs[0]+=delta;
+            for (int k=0;k<count;++k) ctx.offsetPoints[b*count+k].aziOff+=delta;
+            auto row=details.at(b).toObject();
+            row["interceptPx"]=ctx.geometryAzimuth[b].coeffs[0];
+            if (std::isfinite(changes[b])) row["unappliedPx"]=changes[b]-delta;
+            details[b]=row;
+        }
+        const QString mode=apply ? "ANX_COMMON" : allAnx ? "ANX_ONLY" : "INITIAL_GRID";
+        ctx.qualityReport.azimuthGeometry={{"mode",mode},{"commonPx",delta},
+            {"madPx",common.mad},{"support",common.support},{"valid",common.valid},{"bursts",details}};
+        qDebug()<<"[AzGeometry]"<<mode<<"common / MAD (px)"<<delta<<common.mad
+                <<"support"<<common.support<<"/"<<N;
         return true;
     }
 
