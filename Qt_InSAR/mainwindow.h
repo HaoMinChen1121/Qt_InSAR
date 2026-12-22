@@ -25,6 +25,7 @@ class LayerPanel;
 class ProcessingMonitorPanel;
 class OverviewWidget;
 class SarMetadataPanel;
+class TerrainMetadataPanel;
 class QDockWidget;
 
 class ApplicationController;
@@ -40,6 +41,9 @@ public:
     MapCanvasWidget* mapCanvasWidget() const { return mMapCanvasWidget; }
     ProcessingMonitorPanel* processingMonitorPanel() const { return mMonitorPanel; }
     OverviewWidget* overviewWidget() const { return mOverviewWidget; }
+    TerrainMetadataPanel* terrainPanel() const {return mTerrainPanel;}
+    void setActiveTerrain(const QString& path);
+    void showTerrainTab(bool terrain);
     SarMetadataPanel* sarMetadataPanel() const { return mSarMetadataPanel; }
 
     void setAppController(ApplicationController* ctrl) { mAppController = ctrl; }
@@ -95,6 +99,10 @@ private:
     ProcessingMonitorPanel* mMonitorPanel = nullptr;
     QDockWidget* mOverviewDock = nullptr;
     OverviewWidget* mOverviewWidget = nullptr;
+    QDockWidget* mTerrainDock=nullptr;
+    QLabel* mTerrainLabel=nullptr;
+    QString mTerrainPath;
+    TerrainMetadataPanel* mTerrainPanel=nullptr;
     QDockWidget* mSarMetadataDock = nullptr;
     SarMetadataPanel* mSarMetadataPanel = nullptr;
 

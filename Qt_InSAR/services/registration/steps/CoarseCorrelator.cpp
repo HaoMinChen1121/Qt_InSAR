@@ -369,6 +369,10 @@ bool CoarseCorrelator::execute(PipelineContext& ctx) {
             details.append(row);
             if (!projected) qWarning()<<"[TOPS] geometry fallback for burst"<<b+1;
         }
+        if(ctx.terrain && ctx.terrain->failed()){
+            ctx.errorMessage=QStringLiteral("地形或垂直改正格网读取失败");
+            return false;
+        }
         if(ctx.terrain && !ctx.demHits){
             ctx.errorMessage=QStringLiteral("DEM 控制点零命中，请检查覆盖、坐标系、NoData 和轨道投影");
             return false;

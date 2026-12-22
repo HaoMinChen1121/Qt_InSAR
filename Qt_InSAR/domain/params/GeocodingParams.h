@@ -5,6 +5,7 @@
 
 struct GeocodingParams
 {
+    QString radarPhase;
     // 地理编码
     QString   method = "RangeDoppler";      // "RangeDoppler" / "Polynomial"
     int       polynomialOrder = 3;           // 多项式阶数

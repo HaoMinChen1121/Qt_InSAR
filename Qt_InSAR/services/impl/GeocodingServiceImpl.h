@@ -2,6 +2,7 @@
 #define GEOCODINGSERVICEIMPL_H
 
 #include "services/IGeocodingService.h"
+#include <atomic>
 
 class GeocodingServiceImpl : public IGeocodingService
 {
@@ -16,7 +17,7 @@ public:
 
 private:
     GeocodingParams mParams;
-    bool mRunning = false;
+    std::atomic_bool mRunning{false},cancelled{false};
 };
 
 #endif // GEOCODINGSERVICEIMPL_H

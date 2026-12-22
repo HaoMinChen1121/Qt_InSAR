@@ -1,4 +1,5 @@
 #pragma once
+#include "algorithms/TerrainGrid.h"
 #include "services/registration/steps/TopsGeometry.h"
 #include "dataaccess/annotation/SlcAnnotation.h"
 #include "domain/QsarProduct.h"
@@ -127,8 +128,9 @@ struct Map {
     double gt[6]={};
     OGRSpatialReference crs;
     Transform toEarth,toMap;
-    std::vector<float> heights;
-    void init(const std::vector<Scene>& scenes,double step,const QString& dem) {
+    std::unique_ptr<TerrainGrid> terrain;
+    void init(const std::vector<Scene>& scenes,double step,const QString& dem,const TerrainProfile& profile={}) {
+        terrain.reset();
         OGRSpatialReference ll,ecef;
         check(ll.importFromEPSG(4326)==OGRERR_NONE && ecef.importFromEPSG(4978)==OGRERR_NONE,"Missing EPSG definitions");
         double lon=0,lat=0;int count=0;
@@ -159,31 +161,12 @@ struct Map {
             std::copy(a,a+6,gt);w=src->GetRasterXSize();h=src->GetRasterYSize();
         }
         limit();
-        auto drv=GetGDALDriverManager()->GetDriverByName("MEM");
-        check(drv && src->GetRasterCount()==1,"Single-band DEM required");
-        DS dst(drv->Create("",w,h,1,GDT_Float32,nullptr),GDALClose);
-        check(dst && dst->SetSpatialRef(&crs)==CE_None && dst->SetGeoTransform(gt)==CE_None,"DEM grid failed");
-        auto band=dst->GetRasterBand(1);
-        band->SetNoDataValue(-9999);band->Fill(-9999);
-        check(GDALReprojectImage(src.get(),nullptr,dst.get(),nullptr,GRA_Bilinear,0,0,nullptr,nullptr,nullptr)==CE_None,"DEM reprojection failed");
-        heights.resize(size_t(w)*h);
-        check(band->RasterIO(GF_Read,0,0,w,h,heights.data(),w,h,GDT_Float32,0,0)==CE_None,"DEM read failed");
+        terrain=std::make_unique<TerrainGrid>();
+        check(terrain->open(dem,profile,&crs),"Invalid DEM, vertical reference or correction grid");
     }
     void limit()const {check(w>0 && h>0 && qint64(w)*h<=85000000,"Map too large. Increase azimuth looks");}
-    static bool valid(double z){return z>=-500 && z<=9000;}
     bool sample(Vec p,double& z) const {
-        double x=p.x,y=p.y,e=p.z;
-        if(!toMap.ptr->Transform(1,&x,&y,&e)) return false;
-        double u=(x-gt[0])/gt[1]-0.5,v=(y-gt[3])/gt[5]-0.5;
-        if(!(u>=0 && v>=0 && u<w-1 && v<h-1))return false;
-        int i=int(u),j=int(v);
-        u-=i;v-=j;z=0;
-        for(int b=0;b<2;++b)for(int a=0;a<2;++a){
-            double height=heights[(j+b)*w+i+a];
-            if(!valid(height))return false;
-            z+=height*(a?u:1-u)*(b?v:1-v);
-        }
-        return true;
+        return terrain && terrain->sample(p.x,p.y,p.z,z);
     }
 };
 }

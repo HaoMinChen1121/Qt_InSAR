@@ -2,6 +2,7 @@
 #define INTERFEROGRAMPARAMS_H
 
 #include <QString>
+#include "domain/terrain/TerrainProfile.h"
 
 struct InterferogramParams
 {
@@ -24,6 +25,7 @@ struct InterferogramParams
     bool      autoLoadToCanvas        = true;      // 完成后自动加载可见图层到画布
 
     // 差分干涉
+    TerrainProfile terrainProfile;
     QString   demPath;                    // DEM文件路径
 
     // 输出

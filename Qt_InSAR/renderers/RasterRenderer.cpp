@@ -184,3 +184,35 @@ void RasterRenderer::applyCoherenceGray(QgsRasterLayer* layer)
 
     layer->setRenderer(renderer);
 }
+
+#include "domain/terrain/TerrainProfile.h"
+
+// Render source elevations (in metres), never apply the processing geoid here.
+void RasterRenderer::applyTerrain(QgsRasterLayer* layer,const QString& path,const TerrainProfile& profile){
+    auto provider=layer->dataProvider();
+    if(!provider || provider->bandCount()!=1 || !(profile.metres>0))return;
+    Q_UNUSED(path);
+    layer->setCustomProperty("isTerrain",true);layer->setCustomProperty("terrainKind",profile.kind);
+    double lo=profile.low/profile.metres,hi=profile.high/profile.metres;
+    if(!profile.fixed){
+        auto stats=provider->bandStatistics(1,Qgis::RasterBandStatistic::Min|Qgis::RasterBandStatistic::Max,
+                                            QgsRectangle(),250000);
+        if(std::isfinite(stats.minimumValue) && stats.minimumValue<stats.maximumValue){
+            lo=stats.minimumValue;hi=stats.maximumValue;
+        }
+    }
+    if(!(hi>lo))return;
+    auto ramp=new QgsColorRampShader(lo,hi);
+    ramp->setColorRampType(Qgis::ShaderInterpolationMethod::Linear);
+    ramp->setClip(false);
+    QList<QgsColorRampShader::ColorRampItem> stops;
+    const QColor colors[]={QColor("#21484c"),QColor("#558861"),QColor("#b8bc77"),
+        QColor("#d0ac73"),QColor("#a57959"),QColor("#c8bfb1"),QColor("#fafafa")};
+    for(int i=0;i<7;++i){
+        double v=lo+(hi-lo)*i/6.;
+        stops.append(QgsColorRampShader::ColorRampItem(v,colors[i],QString::number(v*profile.metres,'f',1)+" m"));
+    }
+    ramp->setColorRampItemList(stops);
+    auto shader=new QgsRasterShader(lo,hi);shader->setRasterShaderFunction(ramp);
+    layer->setRenderer(new QgsSingleBandPseudoColorRenderer(provider,1,shader));
+}

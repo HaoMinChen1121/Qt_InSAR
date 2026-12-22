@@ -1,3 +1,4 @@
+#include "algorithms/RadarGeocode.h"
 #include "services/interferogram/S1Output.h"
 #include "dataaccess/annotation/SlcAnnotationReader.h"
 #include <QTemporaryDir>
@@ -70,7 +71,7 @@ int main(int argc,char** argv){
     // Synthetic UTM heights on the actual Sentinel-1 footprint.
     auto utm=create("/vsimem/utm.tif",map.w,map.h,GDT_Float32,&map);
     assert(utm->GetRasterBand(1)->Fill(2400)==CE_None);finish(utm);
-    TerrainGrid heights;assert(heights.open("/vsimem/utm.tif"));
+    TerrainProfile profile;profile.datum="ellipsoid";TerrainGrid heights;assert(heights.open("/vsimem/utm.tif",profile));
     int hits=0;
     for(auto& a:scenes)for(int row:a.y)for(int j=0;j<3;++j)for(int i=0;i<6;++i){
         State sv;Vec point{};
@@ -128,6 +129,7 @@ int main(int argc,char** argv){
         finish(ds);
     }
     InterferogramParams params;
+    params.terrainProfile=profile;
     params.demPath="/vsimem/z.tif";params.enableDifferential=true;
     Map region;region.init(scenes,80,{});
     auto dem=create(params.demPath,region.w,region.h,GDT_Float32,&region);
@@ -151,7 +153,12 @@ int main(int argc,char** argv){
     UnwrappingParams u;u.mapGrid=false;u.polarization="VV";u.outputDir=dir.path();
     auto base=dir.path()+"/radar/S1_VV_";
     u.phasePath=base+"phase.tif";u.coherencePath=base+"coh.tif";u.concentrationPath=base+"corr.tif";
-    auto unwrapped=openRaster(unwrap::run(u,[](int){}));
+    u.radarLookup=dir.path()+"/geocoded/S1_VV_radar_index.tif";
+    auto radarFile=unwrap::run(u,[](int){});
+    auto unwrapped=openRaster(radarFile);
+    auto mapped=openRaster(radarGeo::run(radarFile,[](int){}));
+    assert(mapped->GetSpatialRef() && mapped->GetSpatialRef()->IsSame(&region.crs));
+    assert(mapped->GetRasterXSize()==region.w);
     assert(!unwrapped->GetSpatialRef());
     u.concentrationPath=dir.path()+"/geocoded/S1_VV_corr.tif";
     bool rejected=false;

@@ -4,6 +4,7 @@
 #include <gdal_priv.h>
 #include <ogr_spatialref.h>
 #include <QDir>
+#include <QFileInfo>
 #include <QTemporaryDir>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -88,6 +89,7 @@ inline QString run(const UnwrappingParams& p,const Progress& progress){
         {"eligible",r.eligible},{"regions",r.regions},{"kept",r.kept},{"referenceColumn",r.reference%w},
         {"referenceRow",r.reference/w},{"referencePhaseRad",r.referencePhase},{"rewrapRmseRad",r.rewrapRmse},
         {"edges",r.edges},{"edgesOverPi",r.conflicts}};
+    info["radarLookup"]=p.radarLookup;info["output"]=QFileInfo(file).fileName();
     QSaveFile report(dir.path()+"/unwrap_quality.json");
     auto bytes=QJsonDocument(info).toJson();
     require(report.open(QIODevice::WriteOnly) && report.write(bytes)==bytes.size() && report.commit(),"Cannot save unwrap report");

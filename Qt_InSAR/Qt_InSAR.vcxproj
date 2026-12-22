@@ -204,6 +204,10 @@
     <QtMoc Include="services\IGeocodingService.h" />
     <QtMoc Include="services\registration\RegistrationServiceImpl.h" />
     <ClInclude Include="algorithms\TerrainGrid.h" />
+    <ClInclude Include="domain\terrain\TerrainProfile.h" />
+    <ClInclude Include="ui\Terrain\TerrainDialog.h" />
+    <ClInclude Include="ui\Terrain\TerrainMetadataPanel.h" />
+    <ClInclude Include="algorithms\RadarGeocode.h" />
     <ClInclude Include="algorithms\HeightSolver.h" />
     <ClInclude Include="algorithms\QualityUnwrap.h" />
     <ClInclude Include="algorithms\UnwrapRaster.h" />

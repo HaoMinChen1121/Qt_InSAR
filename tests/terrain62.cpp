@@ -18,7 +18,7 @@ int main(){
         assert(b->SetNoDataValue(-9999)==CE_None);
         assert(b->RasterIO(GF_Write,0,0,5,5,data,5,5,GDT_Float32,0,0)==CE_None);
         GDALClose(ds);
-        TerrainGrid grid;assert(grid.open("/vsimem/test.tif"));
+        TerrainProfile profile;profile.datum="ellipsoid";TerrainGrid grid;assert(grid.open("/vsimem/test.tif",profile));
         double value;
         auto sample=[&](double u,double v){
             double x=gt[0]+u*gt[1]+v*gt[2],y=gt[3]+u*gt[4]+v*gt[5],z=2000;
