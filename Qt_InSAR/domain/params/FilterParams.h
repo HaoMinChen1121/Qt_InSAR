@@ -7,13 +7,14 @@ struct FilterParams
 {
     // 输入产品 (Product 驱动: 经 ProductManager 解析, 不再传文件路径)
     QString   inputProductId;              // 干涉产品 qsar 路径
+    QString complexPath;
     QString   polarization = "VV";         // 待滤波极化
 
     // 滤波方法
     QString   method = "Goldstein";        // "Goldstein" / "Baran"
 
     // Goldstein & Werner
-    double    goldsteinAlpha = 0.5;         // 滤波强度 (0~1)
+    double    goldsteinAlpha = 0.6;         // 滤波强度 (0~1)
     int       goldsteinWindowSize = 32;     // 窗口大小
     int       goldsteinPatchSize = 64;      // 重叠分块大小
 

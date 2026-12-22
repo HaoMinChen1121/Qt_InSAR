@@ -516,6 +516,7 @@ void MainWindow::createCategoryFilterUnwrap(SARibbonCategory* page)
             QStringLiteral("输入: %1").arg(QFileInfo(path).fileName()));
         // 从产品自描述刷新极化列表 (Product 驱动, 不硬编码; 默认全部极化)
         if (mAppController) {
+            if(!mAppController->productManager()->registerProduct(path))return;
             InterferogramProduct prod =
                 mAppController->productManager()->interferogram(path);
             const auto pols = prod.polarizations();
@@ -523,7 +524,7 @@ void MainWindow::createCategoryFilterUnwrap(SARibbonCategory* page)
                 mFilterPolCombo->clear();
                 mFilterPolCombo->addItem(QStringLiteral("全部极化"));
                 mFilterPolCombo->addItems(pols);
-                mFilterPolCombo->setCurrentIndex(0);
+                mFilterPolCombo->setCurrentIndex(pols.contains("VV")?pols.indexOf("VV")+1:0);
             }
         }
     });
@@ -535,10 +536,10 @@ void MainWindow::createCategoryFilterUnwrap(SARibbonCategory* page)
     mFilterPolCombo->addItems({QStringLiteral("全部极化"), QStringLiteral("VV"), QStringLiteral("VH")});
     pnlInput->addSmallWidget(mFilterPolCombo);
 
-    // ── Panel 2: 滤波 (Baran 保留但灰掉 — Phase 5 后实现) ──
+    // ── Panel 2: 雷达网格滤波 ──
     SARibbonPanel* pnlFilt = page->addPanel(QStringLiteral("滤波"));
     mFilterMethodCombo = new QComboBox(this);
-    mFilterMethodCombo->addItems({QStringLiteral("Goldstein"), QStringLiteral("Baran")});
+    mFilterMethodCombo->addItems({QStringLiteral("Goldstein")});
     mFilterMethodCombo->setCurrentIndex(0);
     pnlFilt->addSmallWidget(mFilterMethodCombo);
     mFilterAlphaSpin = new QDoubleSpinBox(this);
@@ -551,11 +552,18 @@ void MainWindow::createCategoryFilterUnwrap(SARibbonCategory* page)
     mFilterWinSpin->setPrefix(QStringLiteral("窗口: "));
     pnlFilt->addSmallWidget(mFilterWinSpin);
 
-    // ── Panel 3: 相位解缠 (Phase 2 接入算法) ──
+    // ── Panel 3: 质量引导解缠 ──
     SARibbonPanel* pnlUnwrap = page->addPanel(QStringLiteral("相位解缠"));
     mUnwrapMethodCombo = new QComboBox(this);
-    mUnwrapMethodCombo->addItems({QStringLiteral("枝切法"), QStringLiteral("最小二乘")});
+    mUnwrapMethodCombo->addItems({QStringLiteral("地图 · 已滤波"), QStringLiteral("雷达 · Goldstein")});
     pnlUnwrap->addSmallWidget(mUnwrapMethodCombo);
+    auto syncGrid=[this](int index){
+        mFilterMethodCombo->setEnabled(index==1);
+        mFilterAlphaSpin->setEnabled(index==1);
+        mFilterWinSpin->setEnabled(index==1);
+    };
+    connect(mUnwrapMethodCombo,QOverload<int>::of(&QComboBox::currentIndexChanged),this,syncGrid);
+    syncGrid(0);
     mCohSpin = new QDoubleSpinBox(this);
     mCohSpin->setRange(0, 1); mCohSpin->setSingleStep(0.05);
     mCohSpin->setValue(mFilterUnwrapParams.unwrap.coherenceThreshold);
@@ -580,6 +588,7 @@ void MainWindow::createCategoryFilterUnwrap(SARibbonCategory* page)
     QAction* actAdvFW = createAction(QStringLiteral("高级参数"), ":/icon/icon/layout.svg", "actAdvFW");
     pnlExec->addSmallAction(actAdvFW);
     connect(actAdvFW, &QAction::triggered, this, [this]() {
+        mFilterUnwrapParams=collectFilterUnwrapParams();
         FilterUnwrappingDialog dlg(this);
         dlg.setFilterParams(mFilterUnwrapParams.filter);
         dlg.setUnwrappingParams(mFilterUnwrapParams.unwrap);
@@ -599,26 +608,18 @@ FilterUnwrapParams MainWindow::collectFilterUnwrapParams() const
         p.filter.polarization = mFilterPolCombo->currentText().contains(QStringLiteral("全部"))
             ? QString() : mFilterPolCombo->currentText();
     }
-    p.filter.method = mFilterMethodCombo->currentText().contains("Baran")
-        ? QStringLiteral("Baran") : QStringLiteral("Goldstein");
-    p.filter.goldsteinAlpha = mFilterAlphaSpin->value();
-    p.filter.baranAlpha = mFilterAlphaSpin->value();
-    p.filter.goldsteinWindowSize = mFilterWinSpin->value();
-    p.filter.baranWindowSize = mFilterWinSpin->value();
-    p.unwrap.method = mUnwrapMethodCombo->currentText().contains(QStringLiteral("最小二乘"))
-        ? QStringLiteral("LeastSquares") : QStringLiteral("BranchCut");
+    p.filter.goldsteinAlpha=mFilterAlphaSpin->value();
+    p.filter.goldsteinWindowSize=mFilterWinSpin->value();
+    p.unwrap.mapGrid=mUnwrapMethodCombo->currentIndex()==0;
     p.unwrap.coherenceThreshold = mCohSpin->value();
     return p;
 }
 
 void MainWindow::applyFilterUnwrapParamsToRibbon(const FilterUnwrapParams& p)
 {
-    mFilterMethodCombo->setCurrentText(
-        p.filter.method.contains("Baran") ? QStringLiteral("Baran") : QStringLiteral("Goldstein"));
     mFilterAlphaSpin->setValue(p.filter.goldsteinAlpha);
     mFilterWinSpin->setValue(p.filter.goldsteinWindowSize);
-    mUnwrapMethodCombo->setCurrentText(
-        p.unwrap.method.contains("LeastSquares") ? QStringLiteral("最小二乘法") : QStringLiteral("枝切法"));
+    mUnwrapMethodCombo->setCurrentIndex(p.unwrap.mapGrid?0:1);
     mCohSpin->setValue(p.unwrap.coherenceThreshold);
 }
 

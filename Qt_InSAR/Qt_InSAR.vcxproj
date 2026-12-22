@@ -203,6 +203,10 @@
     <QtMoc Include="services\IUnwrappingService.h" />
     <QtMoc Include="services\IGeocodingService.h" />
     <QtMoc Include="services\registration\RegistrationServiceImpl.h" />
+    <ClInclude Include="algorithms\TerrainGrid.h" />
+    <ClInclude Include="algorithms\HeightSolver.h" />
+    <ClInclude Include="algorithms\QualityUnwrap.h" />
+    <ClInclude Include="algorithms\UnwrapRaster.h" />
     <ClInclude Include="dataaccess\annotation\PreciseOrbit.h" />
     <ClInclude Include="services\interferogram\S1Grid.h" />
     <ClInclude Include="services\interferogram\S1Radar.h" />

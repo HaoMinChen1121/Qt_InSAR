@@ -174,6 +174,7 @@ inline QJsonObject process(std::vector<Scene> scenes,const QString& pol,const QS
     };
     raster(radar+"_ifg.tif",products.ifg.data(),GDT_CFloat32);
     raster(radar+"_coh.tif",products.coh.data(),GDT_Float32);
+    raster(radar+"_corr.tif",products.concentration.data(),GDT_Float32);
     {
         std::vector<float> phase(products.ifg.size(),-9999.f);
         for(size_t i=0;i<phase.size();++i)
@@ -203,6 +204,7 @@ inline QJsonObject process(std::vector<Scene> scenes,const QString& pol,const QS
     band(geo+"_coherence.tif","coherence",false);
 
     band(radar+"_coh.tif","coherence",false,false);
+    band(radar+"_corr.tif","phase_concentration",false,false);
     QJsonObject record{{"polarization",pol},{"swaths",swaths},{"rangeLooks",g.rx},{"azimuthLooks",g.ay},
         {"radarWidth",g.w},{"radarHeight",g.h},{"firstUtcUs",QString::number(g.epoch)},
         {"firstRangeM",g.r0},{"fullResRangeSpacingM",g.dr},{"fullResLineSec",g.dt},
@@ -210,7 +212,7 @@ inline QJsonObject process(std::vector<Scene> scenes,const QString& pol,const QS
         {"terrainGeocoding",!map.heights.empty()},{"epsg",map.epsg},{"mapWidth",map.w},{"mapHeight",map.h},
         {"geotransform",QJsonArray{map.gt[0],map.gt[1],0,map.gt[3],0,map.gt[5]}},
         {"validMapPixels",valid},{"meanRadarCoherence",products.mean},{"validRadarCells",products.valid}};
-    record["version"]="6.1";
+    record["version"]="6.2";
     record["masterOrbit"]=out.metadata.orbitMaster.source;
     record["slaveOrbit"]=out.metadata.orbitSlave.source;
     record["masterEOF"]=out.metadata.orbitMaster.orbitFile;

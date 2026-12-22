@@ -40,7 +40,7 @@ RegistrationDialog::RegistrationDialog(QWidget* parent) : QDialog(parent)
     mMasterMeta->setWordWrap(true);
     mSlaveMeta->setWordWrap(true);
     mDemPath = new QLineEdit;
-    mDemPath->setPlaceholderText(tr("可选 — 地形校正配准用 DEM (GeoTIFF)"));
+    mDemPath->setPlaceholderText(tr("可选，UTM 或经纬度 DEM，椭球高（米）"));
     QPushButton* demBrowse = new QPushButton(tr("浏览..."));
     QHBoxLayout* demLayout = new QHBoxLayout;
     demLayout->addWidget(mDemPath, 1);

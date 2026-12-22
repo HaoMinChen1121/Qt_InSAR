@@ -132,10 +132,7 @@ struct RowCoords {
 };
 
 static RowCoords computeRowCoords(int gRow, int masterRow, int mW, int mH, int sH,
-    const RangePolynomial& rP, const AzimuthPolynomial& aP, int readR,
-    const std::vector<float>* dem, int demW, int demH,
-    double demNear, double demFar, double demSpacing,
-    double demBperp, int demSign)
+    const RangePolynomial& rP, const AzimuthPolynomial& aP, int readR)
 {
     RowCoords rc;
     rc.sx.resize(mW);
@@ -157,15 +154,7 @@ static RowCoords computeRowCoords(int gRow, int masterRow, int mW, int mH, int s
     if (rc.sY0 < 0) { rc.sYH += rc.sY0; rc.sY0 = 0; }
     if (rc.sY0 + rc.sYH > sH) rc.sYH = sH - rc.sY0;
 
-    // 地形校正距离偏移已禁用 (2026-08-16 第十八轮定案):
-    // 旧公式 Δr = sign·h·|B⊥|/(R·sin²θ)/ρr 对同轨道重复对是三重错误:
-    // ① 相关器实测偏移已包含地形 (双计) ② 同高度轨道对的零多普勒距离偏移
-    // 几乎与高度无关 (数值验证: h 0→4800m 变化仅 0.04px — 基线近水平,
-    // 入射角差≈0) ③ sin²θ 分母使量级 ~5 倍偏大。保留 DEM 管路供后续
-    // 升/降轨交叉对时按正确模型重做。
-    Q_UNUSED(dem); Q_UNUSED(demW); Q_UNUSED(demH);
-    Q_UNUSED(demNear); Q_UNUSED(demFar); Q_UNUSED(demSpacing);
-    Q_UNUSED(demBperp); Q_UNUSED(demSign);
+    // DEM geometry is included upstream. Applying another shift would double-count it.
 
     for (int c = 0; c < mW; ++c) {
         double rN = (double)c / mW;
@@ -198,12 +187,6 @@ struct ResampleConfig {
     const tops::Mask *sourceMask=nullptr,*targetMask=nullptr;
     int sincW; double beta;
     QVector<QVector<float>>* sincLUT;
-    // 地形校正 (共享 DEM 只读)
-    const std::vector<float>* dem = nullptr;
-    int demW = 0, demH = 0;
-    double demNear = 0, demFar = 0, demSpacing = 0;
-    double demBperp = 0;
-    int demSign = 1;
 };
 
 static QVector<QPair<int, QVector<std::complex<float>>>> processResampleBatch(
@@ -222,10 +205,7 @@ static QVector<QPair<int, QVector<std::complex<float>>>> processResampleBatch(
             stats.target=qMax(0,bounds.hi-bounds.lo+1);
         }
         auto rc = computeRowCoords(w.gRowSrc, w.gRowOut, cfg.mW, cfg.mH, cfg.sH,
-            w.rangePoly, w.aziPoly, cfg.sincW,
-            cfg.dem, cfg.demW, cfg.demH,
-            cfg.demNear, cfg.demFar, cfg.demSpacing,
-            cfg.demBperp, cfg.demSign);  // readR = sincW
+            w.rangePoly, w.aziPoly, cfg.sincW);
 
         QVector<std::complex<float>> rowBuf(cfg.mW);
         if (rc.sYH <= 0) {
@@ -452,13 +432,6 @@ bool SincResampler::resampleTopsar(PipelineContext& ctx) {
         rcfg.mW = mW; rcfg.mH = mH;
         rcfg.sincW = sincW; rcfg.beta = beta;
         rcfg.sincLUT = &sincLUT;
-        // 地形校正配准 (ctx 共享 DEM)
-        rcfg.dem = ctx.demData;
-        rcfg.demW = ctx.demW; rcfg.demH = ctx.demH;
-        rcfg.demNear = ctx.demNearRange; rcfg.demFar = ctx.demFarRange;
-        rcfg.demSpacing = ctx.demRangeSpacing;
-        rcfg.demBperp = ctx.demBperp;
-        rcfg.demSign = ctx.demSign;
 
         // ── Sinc插值并行 (纯SoA, 零拷贝) ──
         QElapsedTimer st; st.start();

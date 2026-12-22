@@ -22,11 +22,6 @@ private:
     bool mRunning   = false;
     bool mCancelled = false;
 
-    // 地形校正配准: 全量 DEM 内存副本 (一次加载, 并行重采样线程安全只读)
-    std::vector<float> mTerrainDem;
-    int  mTerrainDemW = 0;
-    int  mTerrainDemH = 0;
-    int  mTerrainSign = -1;
 };
 
 #endif // REGISTRATIONSERVICEIMPL_H

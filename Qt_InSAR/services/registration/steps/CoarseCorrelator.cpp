@@ -1,3 +1,5 @@
+#include "algorithms/TerrainGrid.h"
+#include "algorithms/HeightSolver.h"
 #include "CoarseCorrelator.h"
 #include <limits>
 #include "../PipelineContext.h"
@@ -240,20 +242,6 @@ bool stateAt(const QList<OrbitStateVector>& vectors, const QDateTime& start,
     return false;
 }
 
-bool heightAt(const PipelineContext& ctx, tops::Vec p, double& h) {
-    if (!ctx.demData || !ctx.demGeographic) return false;
-    constexpr double deg=57.29577951308232;
-    const double lon=std::atan2(p.y,p.x)*deg;
-    const double lat=std::atan2(p.z,std::hypot(p.x,p.y)*0.99330562001)*deg;
-    const auto& g=ctx.demInverse;
-    const double x=g[0]+g[1]*lon+g[2]*lat, y=g[3]+g[4]*lon+g[5]*lat;
-    if (!(x>=0 && x<ctx.demW && y>=0 && y<ctx.demH)) return false;
-    const double z=(*ctx.demData)[size_t(y)*ctx.demW+int(x)];
-    if (!(z>=-500 && z<=9000) || z==ctx.demNoData) return false;
-    h=z;
-    return true;
-}
-
 // Project a complete control grid or keep the original geometry for that burst.
 bool projectGrid(PipelineContext& ctx, int b, int first, int count, int cols, double& change) {
     const auto& m=*ctx.masterBand;
@@ -277,17 +265,18 @@ bool projectGrid(PipelineContext& ctx, int b, int first, int count, int cols, do
         tops::State sat;
         if (!stateAt(ctx.params->masterOrbitVectors,precise?ctx.masterTiming[b].azimuthTime:m.burstAzimuthTimes[b],t+mt,sat)) return false;
         tops::Vec p;
-        if (!tops::ground(sat,distance,0,p)) return false;
-        double height=0;
-        if (heightAt(ctx,p,height)) {
-            ++demHits;
-            for (int iter=0;iter<3;++iter) {
-                if (!tops::ground(sat,distance,height,p)) return false;
-                double next=0;
-                if (!heightAt(ctx,p,next) || std::abs(next-height)<1) break;
-                height=next;
-            }
+        bool used=false;
+        if(ctx.terrain){
+            auto evaluate=[&](double z,double& h){
+                if(!tops::ground(sat,distance,z,p))return s1ifg::NoIntersection;
+                return ctx.terrain->sample(p.x,p.y,p.z,h)?s1ifg::Direct:s1ifg::OutsideDem;
+            };
+            double z=0;
+            auto state=s1ifg::solveHeight(evaluate,0,z);
+            used=state==s1ifg::Direct || state==s1ifg::Bracketed;
+            if(used)++demHits;
         }
+        if(!used && !tops::ground(sat,distance,0,p))return false;
         double ts=t, rs=0;
         if (!tops::project(p,[&](double time,tops::State& state) {
             return stateAt(ctx.params->slaveOrbitVectors,precise?ctx.slaveTiming[j].azimuthTime:s.burstAzimuthTimes[j],time+st,state);
@@ -323,6 +312,7 @@ bool projectGrid(PipelineContext& ctx, int b, int first, int count, int cols, do
         pt.aziOff=model.coeffs[0]+dy*pt.row/H+dx*pt.col/W;
     }
     ctx.geometryAzimuth[b]=model;
+    ctx.demHits+=demHits;
     qDebug() << "[TOPS] projected burst" << b << "points" << count << "DEM hits" << demHits;
     return true;
 }
@@ -366,6 +356,8 @@ bool CoarseCorrelator::execute(PipelineContext& ctx) {
                 ctx.offsetPoints.append(pt);
             }
             ctx.geometryAzimuth[b].coeffs[0]=ctx.initialOffsets[b].aziOff;
+            const int before=ctx.demHits;
+            if(ctx.terrain)ctx.demRequested+=count;
             const bool projected=projectGrid(ctx,b,b*count,count,cols,changes[b]);
             const auto& seed=ctx.initialOffsets[b];
             allAnx=allAnx && seed.hasAnx;
@@ -373,8 +365,13 @@ bool CoarseCorrelator::execute(PipelineContext& ctx) {
             QJsonObject row{{"burst",b+1},{"projected",projected},{"hasAnx",seed.hasAnx},
                 {"seedPx",seed.aziOff},{"slopeAlong",model.coeffs[1]},{"slopeAcross",model.coeffs[2]}};
             if (std::isfinite(changes[b])) row["projectedMinusAnxPx"]=changes[b];
+            if(ctx.terrain){row["demHits"]=ctx.demHits-before;row["demRequested"]=count;}
             details.append(row);
             if (!projected) qWarning()<<"[TOPS] geometry fallback for burst"<<b+1;
+        }
+        if(ctx.terrain && !ctx.demHits){
+            ctx.errorMessage=QStringLiteral("DEM 控制点零命中，请检查覆盖、坐标系、NoData 和轨道投影");
+            return false;
         }
         const auto common=tops::commonIntercept(changes);
         const bool apply=allAnx && common.accepted;

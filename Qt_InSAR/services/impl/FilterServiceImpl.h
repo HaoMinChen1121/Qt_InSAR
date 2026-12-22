@@ -2,6 +2,7 @@
 #define FILTERSERVICEIMPL_H
 
 #include "services/IFilterService.h"
+#include <atomic>
 
 class ProductManager;
 
@@ -22,7 +23,7 @@ public:
 
 private:
     FilterParams mParams;
-    bool mRunning = false;
+    std::atomic_bool mRunning{false},mCancelled{false};
     ProductManager* mProductManager = nullptr;
 };
 
