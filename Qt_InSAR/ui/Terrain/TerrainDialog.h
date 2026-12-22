@@ -7,10 +7,8 @@
 #include <QPushButton>
 #include <QComboBox>
 #include <QLineEdit>
-#include <QDoubleSpinBox>
 #include <QFileDialog>
 #include <QMessageBox>
-#include <QCheckBox>
 
 namespace terrain {
 inline QString describe(const QString& path,const Metadata& m,const TerrainProfile& p){
@@ -47,7 +45,7 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool
             p.metres=m.unit.contains("us",Qt::CaseInsensitive)?1200./3937.:.3048;
     }
     QDialog dlg(parent);
-    dlg.setWindowTitle(QStringLiteral("DEM / DSM · 高程与显示设置"));
+    dlg.setWindowTitle(QStringLiteral("DEM / DSM · 高程设置"));
     auto f=new QFormLayout(&dlg);
     auto info=new QLabel(describe(path,m,TerrainProfile{}).section('\n',1));
     info->setTextFormat(Qt::PlainText);info->setWordWrap(true);info->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -77,24 +75,13 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool
     QObject::connect(datum,QOverload<int>::of(&QComboBox::currentIndexChanged),&dlg,[&](int i){grid->clear();enable(i);});
     auto note=new QLabel(QStringLiteral("计算统一为椭球高（米）。请核对来源、单位及改正格网符号。已改正的 ASF 产品请勿重复改正。原始文件不变。"));
     note->setWordWrap(true);f->addRow(note);
-    auto fixed=new QCheckBox(QStringLiteral("固定地形色带范围（按原高程换算为米，取消则独立拉伸）"));
-    fixed->setChecked(p.fixed);f->addRow(fixed);
-    auto lo=new QDoubleSpinBox;auto hi=new QDoubleSpinBox;
-    for(auto box:{lo,hi}){
-        box->setRange(-12000,12000);box->setEnabled(p.fixed);
-        QObject::connect(fixed,&QCheckBox::toggled,box,&QWidget::setEnabled);
-    }
-    lo->setValue(p.low);hi->setValue(p.high);f->addRow(QStringLiteral("最低 / 最高"),new QLabel(QStringLiteral("各图层采用相同上下限即可统一色带")));
-    f->addRow(lo,hi);
     auto buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
     f->addRow(buttons);QObject::connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject);
     QObject::connect(buttons,&QDialogButtonBox::accepted,&dlg,[&](){
         p.kind=kind->currentText();p.datum=datum->currentData().toString();p.source=source->text().trimmed();
         p.metres=units->currentIndex()==0?1:units->currentIndex()==1?.3048:1200./3937.;
         p.grid=p.needsGrid()?grid->text().trimmed():QString();
-        p.fixed=fixed->isChecked();p.low=lo->value();p.high=hi->value();
         auto warn=[&](QString msg){QMessageBox::warning(&dlg,QStringLiteral("地形设置"),msg);};
-        if(p.fixed && p.low>=p.high)return warn(QStringLiteral("请检查色带上下限"));
         if(processing && p.datum=="unknown")return warn(QStringLiteral("请先确认高程单位和垂直基准，或取消本次计算"));
         if(p.datum!="unknown"){
             TerrainGrid test;

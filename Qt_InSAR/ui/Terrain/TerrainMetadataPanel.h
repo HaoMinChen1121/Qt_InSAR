@@ -53,7 +53,6 @@ public:
         row(QStringLiteral("输入单位"),p.metres==1?QStringLiteral("米"):p.metres==.3048?QStringLiteral("国际英尺"):QStringLiteral("美国测量英尺"));
         if(p.ready())row(QStringLiteral("转椭球高"),p.needsGrid()?p.json()["conversion"].toString():QStringLiteral("仅统一为米"));
         if(p.needsGrid())row(QStringLiteral("改正格网"),p.grid);
-        row(QStringLiteral("色带范围"),p.fixed?QString("%1 – %2 m").arg(p.low).arg(p.high):QStringLiteral("独立拉伸"));
         row(QStringLiteral("路径"),path);
         setWidget(body);
     }

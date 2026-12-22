@@ -10,8 +10,6 @@
 struct TerrainProfile {
     QString kind="DEM",datum="unknown",grid,source;
     double metres=1;
-    bool fixed=true;
-    double low=-500,high=9000;
     bool needsGrid() const { return datum=="EGM96" || datum=="EGM2008" || datum=="normal"; }
     bool ready() const {
         return (datum=="ellipsoid" || (needsGrid() && !grid.isEmpty()))
@@ -31,7 +29,6 @@ struct TerrainProfile {
         QSettings s("Qt_InSAR","Terrain");
         s.beginGroup(key(path));
         s.setValue("profile",json().toVariantMap());
-        s.setValue("fixed",fixed);s.setValue("low",low);s.setValue("high",high);
         s.sync();return s.status()==QSettings::NoError;
     }
     static bool load(const QString& path,TerrainProfile& p){
@@ -42,8 +39,7 @@ struct TerrainProfile {
         if(m.isEmpty())return false;
         p.kind=m["kind"].toString();p.datum=m["verticalDatum"].toString();
         p.metres=m["metresPerUnit"].toDouble();p.grid=m["correctionGrid"].toString();
-        p.source=m["source"].toString();p.fixed=s.value("fixed",true).toBool();
-        p.low=s.value("low",-500).toDouble();p.high=s.value("high",9000).toDouble();
+        p.source=m["source"].toString();
         return true;
     }
 };
