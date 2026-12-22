@@ -2,6 +2,8 @@
 #include "dataaccess/annotation/SlcAnnotationReader.h"
 #include <QTemporaryDir>
 #include <cassert>
+#include "algorithms/TerrainGrid.h"
+#include "algorithms/UnwrapRaster.h"
 #include "dataaccess/impl/QsarIO.h"
 #include "dataaccess/annotation/PreciseOrbit.h"
 using namespace s1ifg;
@@ -65,6 +67,23 @@ int main(int argc,char** argv){
     Map map;map.init(scenes,80,{});
     qDebug()<<g.w<<g.h<<map.epsg<<map.w<<map.h;
     assert(map.epsg==32643);
+    // Synthetic UTM heights on the actual Sentinel-1 footprint.
+    auto utm=create("/vsimem/utm.tif",map.w,map.h,GDT_Float32,&map);
+    assert(utm->GetRasterBand(1)->Fill(2400)==CE_None);finish(utm);
+    TerrainGrid heights;assert(heights.open("/vsimem/utm.tif"));
+    int hits=0;
+    for(auto& a:scenes)for(int row:a.y)for(int j=0;j<3;++j)for(int i=0;i<6;++i){
+        State sv;Vec point{};
+        assert(g.master(g.seconds(row+(j+.5)*a.xml.linesPerBurst/3),sv));
+        double range=g.range(a.x+(i+.5)*a.xml.samplesPerBurst/6),z=0;
+        auto status=solveHeight([&](double trial,double& sample){
+            if(!ground(sv,range,trial,point))return NoIntersection;
+            return heights.sample(point.x,point.y,point.z,sample)?Direct:OutsideDem;
+        },0,z);
+        if(status==Direct || status==Bracketed){assert(std::abs(z-2400)<.5);++hits;}
+    }
+    qDebug()<<"UTM synthetic DEM hits"<<hits;
+    assert(hits==486);
     for(auto& a:scenes)qDebug()<<a.sw<<a.x<<a.y.front()<<a.y.back();
     Reference ref{g,map,true,false};
     double simulated=0,relief=0,seed=0;
@@ -129,6 +148,15 @@ int main(int argc,char** argv){
         "diagnostics/S1_VV_simulated_flat_phase.tif","diagnostics/S1_VV_simulated_topo_phase.tif"})
         assert(openRaster(dir.path()+"/"+file));
     assert(out.bands.first().cohFile=="radar/S1_VV_coh.tif");
+    UnwrappingParams u;u.mapGrid=false;u.polarization="VV";u.outputDir=dir.path();
+    auto base=dir.path()+"/radar/S1_VV_";
+    u.phasePath=base+"phase.tif";u.coherencePath=base+"coh.tif";u.concentrationPath=base+"corr.tif";
+    auto unwrapped=openRaster(unwrap::run(u,[](int){}));
+    assert(!unwrapped->GetSpatialRef());
+    u.concentrationPath=dir.path()+"/geocoded/S1_VV_corr.tif";
+    bool rejected=false;
+    try{unwrap::run(u,[](int){});}catch(const std::runtime_error&){rejected=true;}
+    assert(rejected);
     auto mask=openRaster(dir.path()+"/geocoded/S1_VV_validity.tif");
     assert(mask->GetRasterBand(1)->GetRasterDataType()==GDT_Byte);
     auto d=openRaster(dir.path()+"/geocoded/S1_VV_wrapped_phase.tif");

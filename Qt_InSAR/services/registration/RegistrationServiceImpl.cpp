@@ -1,3 +1,4 @@
+#include "algorithms/TerrainGrid.h"
 #include "RegistrationServiceImpl.h"
 #include "PipelineContext.h"
 #include "dataaccess/annotation/PreciseOrbit.h"
@@ -118,42 +119,22 @@ void RegistrationServiceImpl::execute() {
     // 平地多项式配准建模 → 山区逐像素失配 → 全分辨率去相关
     resolved.baselinePerp=mParams.baselinePerp;
     resolved.baselinePar=mParams.baselinePar;
-    double inverse[6]={}, noData=-9999;
-    bool geographic=false;
-    mTerrainDem.clear();
-    mTerrainDemW = mTerrainDemH = 0;
-    {
-        QString demPath = mParams.demPath;
-        if (qEnvironmentVariableIsSet("INSAR_TERRAIN_DEM"))
-            demPath = qEnvironmentVariable("INSAR_TERRAIN_DEM");
-        mTerrainSign = mParams.terrainOffsetSign;
-        if (qEnvironmentVariableIsSet("INSAR_TERRAIN_SIGN"))
-            mTerrainSign = qEnvironmentVariableIntValue("INSAR_TERRAIN_SIGN");
-        if (!demPath.isEmpty()) {
-            GdalDemReader dem;
-            if (dem.open(demPath)) {
-                const QVector<float> elev = dem.readElevation();
-                if (!elev.isEmpty()) {
-                    OGRSpatialReference crs;
-                    geographic = crs.SetFromUserInput(dem.projection().toUtf8().constData())==OGRERR_NONE
-                        && crs.IsGeographic() && GDALInvGeoTransform(dem.geoTransform(),inverse);
-                    if (!geographic) qWarning() << "[TOPS] geographic DEM required, using ellipsoid";
-                    noData=dem.noDataValue();
-                    mTerrainDem.assign(elev.begin(), elev.end());
-                    mTerrainDemW = dem.width();
-                    mTerrainDemH = dem.height();
-                    qDebug() << "[Reg] terrain-corrected coreg: DEM" << demPath
-                             << mTerrainDemW << "x" << mTerrainDemH
-                             << "sign=" << mTerrainSign
-                             << "Bperp=" << std::abs(baseline.perpBaseline);
-                }
-                dem.close();
-            } else {
-                qWarning() << "[Reg] terrain DEM open failed:" << demPath;
-            }
+    TerrainGrid terrain;
+    QJsonArray demAudit;
+    const QString demPath=mParams.demPath.isEmpty()?qEnvironmentVariable("INSAR_TERRAIN_DEM"):mParams.demPath;
+    if(!demPath.isEmpty()){
+        bool opened=false;
+        try { opened=terrain.open(demPath); }
+        catch(const std::bad_alloc&) {
+            emit errorOccurred(QStringLiteral("配准 DEM 内存不足，请裁剪至影像覆盖范围"));
+            mRunning=false;emit finished(false,{});return;
         }
+        if(!opened){
+            emit errorOccurred(QStringLiteral("配准 DEM 读取或坐标转换初始化失败，请检查 CRS、仿射参数和栅格 %1").arg(demPath));
+            mRunning=false;emit finished(false,{});return;
+        }
+        emit progressChanged(0,QStringLiteral("配准 DEM %1，按椭球高（米）采样").arg(terrain.crs));
     }
-
     const auto& mBands = master->bands();
     const auto& sBands = slave->bands();
 
@@ -206,9 +187,7 @@ void RegistrationServiceImpl::execute() {
 
         PipelineContext ctx;
         ctx.params     = &resolved;
-        ctx.demGeographic=geographic;
-        ctx.demNoData=noData;
-        for (int k=0;k<6;++k) ctx.demInverse[k]=inverse[k];
+        ctx.terrain=demPath.isEmpty()?nullptr:&terrain;
         ctx.strategy   = &strat;
         ctx.masterBand = &pairs[i].m;
         ctx.slaveBand  = &pairs[i].s;
@@ -245,22 +224,6 @@ void RegistrationServiceImpl::execute() {
         ctx.pairIndex  = i;
         ctx.totalPairs = pairs.size();
         ctx.outputPath = outPath;
-
-        // 地形校正配准: 共享 DEM + 逐 pair 几何映射 (slave 斜距范围)
-        if (!mTerrainDem.empty()) {
-            ctx.demData = &mTerrainDem;
-            ctx.demW = mTerrainDemW;
-            ctx.demH = mTerrainDemH;
-            const double sNear = pairs[i].s.nearRange > 0 ? pairs[i].s.nearRange
-                : slave->sensorInfo().nearRange;
-            const double sSpacing = pairs[i].s.rangeSpacing > 0 ? pairs[i].s.rangeSpacing
-                : slave->sensorInfo().rangeSpacing;
-            ctx.demNearRange = sNear;
-            ctx.demFarRange = sNear + pairs[i].s.rasterSize.width() * sSpacing;
-            ctx.demRangeSpacing = sSpacing;
-            ctx.demBperp = std::abs(baseline.perpBaseline);
-            ctx.demSign = mTerrainSign;
-        }
 
         // 运行管道 (步骤链由策略构建; 阶段4: 所有策略返回相同的 11 步)
         QVector<IRegStep*> steps = buildPipelineSteps(strat);
@@ -309,6 +272,15 @@ void RegistrationServiceImpl::execute() {
             ctx.slaveSdr->close();
             delete ctx.slaveSdr;
             ctx.slaveSdr = nullptr;
+        }
+        if(ctx.terrain){
+            demAudit.append(QJsonObject{{"pair",pairName},{"requested",ctx.demRequested},{"used",ctx.demHits},
+                {"success",ok},{"error",ctx.errorMessage}});
+            if(!ok && !ctx.errorMessage.isEmpty())emit errorOccurred(pairName+" "+ctx.errorMessage);
+            if(ok && ctx.demHits<ctx.demRequested)
+                emit progressChanged(100*(i+1)/pairs.size(),QStringLiteral("%1 部分控制点沿用椭球或初始几何").arg(pairName));
+            emit progressChanged(100*(i+1)/pairs.size(),
+                QStringLiteral("%1 DEM 有效控制点 %2/%3").arg(pairName).arg(ctx.demHits).arg(ctx.demRequested));
         }
         qDeleteAll(steps);
         steps.clear();
@@ -466,7 +438,7 @@ void RegistrationServiceImpl::execute() {
             QsarStageRecord rec;
             rec.name = QStringLiteral("registration");
             rec.time = QDateTime::currentDateTime().toString(Qt::ISODate);
-            rec.softwareVersion = QsarIO::kSoftwareVersion;
+            rec.softwareVersion = "6.2";
             rec.params = QVariantMap{
                 {QStringLiteral("level"), processingLevelName(mParams.level)},
                 {QStringLiteral("coarseMethod"), lastCoarseMethod},
@@ -585,7 +557,10 @@ void RegistrationServiceImpl::execute() {
                 }
                 QJsonObject root;
                 root["productType"] = QStringLiteral("RegistrationQuality");
-                root["registrationVersion"]=QStringLiteral("5.7");
+                root["registrationVersion"]=QStringLiteral("6.2");
+                root["demPath"]=demPath;
+                root["demCRS"]=terrain.crs;
+                root["demControlPoints"]=demAudit;
                 const auto cross=tops::comparePolarizations(pairsArr);
                 root["polarizationChecks"]=cross;
                 for (auto check:cross)

@@ -2,6 +2,7 @@
 #define UNWRAPPINGSERVICEIMPL_H
 
 #include "services/IUnwrappingService.h"
+#include <atomic>
 
 class UnwrappingServiceImpl : public IUnwrappingService
 {
@@ -16,7 +17,7 @@ public:
 
 private:
     UnwrappingParams mParams;
-    bool mRunning = false;
+    std::atomic_bool mRunning{false},mCancelled{false};
 };
 
 #endif // UNWRAPPINGSERVICEIMPL_H

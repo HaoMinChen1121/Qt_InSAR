@@ -24,26 +24,10 @@ public:
     UnwrappingParams unwrappingParams() const;
 
 private:
-    // Tab 1: 滤波
-    QComboBox* mFilterMethod;
-    QDoubleSpinBox* mAlpha;
-    QSpinBox* mWindowSize;
-    QSpinBox* mPatchSize;
-    QSpinBox* mIterations;
-
-    // Tab 2: 解缠
-    QComboBox* mUnwrapMethod;
-    QDoubleSpinBox* mCohThreshold;
-    QLineEdit* mMaskPath;
-    QSpinBox* mMinRegion;
-    QSpinBox* mMaxResidues;
-    QCheckBox* mWeightedLS;
-    QSpinBox* mMaxIterations;
-    QDoubleSpinBox* mConvergeTol;
-
-    // Tab 3: 输出
-    QLineEdit* mOutputDir;
-    QLineEdit* mOutputPrefix;
+    FilterParams filter;
+    UnwrappingParams params;
+    QDoubleSpinBox *coherence,*concentration;
+    QSpinBox* minimum;
+    QLineEdit *mask,*output;
 };
-
-#endif // FILTERUNWRAPPINGDIALOG_H
+#endif

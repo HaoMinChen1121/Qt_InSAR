@@ -1,0 +1,21 @@
+#include "algorithms/UnwrapRaster.h"
+#include <iostream>
+#include <cassert>
+int main(int argc,char** argv){
+    auto tick=[](int){};
+    std::vector<float> q,w;
+    for(int i=0;i<5000;++i){
+        q.push_back(float(std::remainder(.42*(i%100)-.7*(i/100),2*acos(-1.))));
+        w.push_back(i%100==80?0:1);
+    }
+    auto r=unwrap::solve(q,w,100,50,10,tick);
+    assert(r.regions==2 && r.kept==4000 && !r.conflicts && q[99]==-9999);
+    for(int i=0;i<5000;++i)if(r.mask[i])
+        assert(std::abs(q[i]-(.42*(i%100-r.reference%100)-.7*(i/100-r.reference/100)))<1e-5);
+    if(argc<3)return 0;
+    UnwrappingParams p;
+    p.outputDir=argv[2];p.polarization="VV";
+    QString base=QString::fromLocal8Bit(argv[1])+"/S1_VV_";
+    p.phasePath=base+"wrapped_phase.tif";p.coherencePath=base+"coherence.tif";p.concentrationPath=base+"corr.tif";
+    std::cout<<unwrap::run(p,tick).toStdString()<<std::endl;
+}

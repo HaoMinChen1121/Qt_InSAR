@@ -173,15 +173,16 @@ void ApplicationController::wireConnections()
             if (success) {
                 monitor->appendLog(
                     QStringLiteral("滤波完成: %1").arg(outputPath), "#4CAF50");
-                // 链式: 解缠 (Phase 1 为占位实现, Phase 2 接质量引导算法)
+                mPendingUnwrapParams.phasePath=outputPath;
                 mUnwrappingSvc->setParams(mPendingUnwrapParams);
                 QtConcurrent::run([this]() { mUnwrappingSvc->execute(); });
             } else {
                 monitor->appendLog(
-                    QStringLiteral("滤波失败, 跳过该极化解缠"), "#E74C3C");
-                runNextFilterUnwrap();
+                    QStringLiteral("滤波失败，停止解缠"), "#E74C3C");
+                mPendingFilterPols.clear();
+                mUnwrapBusy=false;
+                monitor->onFinished(false,{});
             }
-            monitor->onFinished(success, outputPath);
         });
     connect(mUnwrappingSvc.get(), &IProcessingService::progressChanged,
         monitor, &ProcessingMonitorPanel::onProgress);
@@ -189,10 +190,13 @@ void ApplicationController::wireConnections()
         monitor, &ProcessingMonitorPanel::onError);
     connect(mUnwrappingSvc.get(), &IProcessingService::finished, this,
         [this, monitor](bool success, const QString& outputPath) {
-            if (success)
-                monitor->appendLog(QStringLiteral("解缠完成 (Phase 1 占位)"), "#4CAF50");
+            if(success){
+                monitor->appendLog(QStringLiteral("解缠完成 %1").arg(outputPath),"#4CAF50");
+                if(mPendingUnwrapParams.mapGrid && !mShuttingDown)
+                    emit mMainWindow->layerPanel()->layerAddRequested({outputPath});
+            }else mPendingFilterPols.clear();
             monitor->onFinished(success, outputPath);
-            runNextFilterUnwrap();   // 推进到下一极化
+            runNextFilterUnwrap();
         });
 
     LayerPanel* layerPanel = mMainWindow->layerPanel();
@@ -528,11 +532,12 @@ void ApplicationController::onInterferogramRunRequested(const InterferogramParam
 
 void ApplicationController::onFilterUnwrapRunRequested(const FilterUnwrapParams& params)
 {
-    if (!mProductManager.contains(params.inputProductId))
-        mProductManager.registerProduct(params.inputProductId);
-    if (!mProductManager.contains(params.inputProductId)) {
-        mMainWindow->processingMonitorPanel()->appendLog(
-            QStringLiteral("无法解析干涉产品: %1").arg(params.inputProductId), "#E53935");
+    if(mUnwrapBusy){
+        mMainWindow->processingMonitorPanel()->appendLog(QStringLiteral("解缠正在运行"),"#E53935");
+        return;
+    }
+    if(!mProductManager.registerProduct(params.inputProductId)){
+        mMainWindow->processingMonitorPanel()->onError(QStringLiteral("无法读取干涉产品"));
         return;
     }
     InterferogramProduct prod = mProductManager.interferogram(params.inputProductId);
@@ -551,6 +556,7 @@ void ApplicationController::onFilterUnwrapRunRequested(const FilterUnwrapParams&
         return;
     }
 
+    mUnwrapBusy=true;
     mPendingFilterBase = params.filter;
     mPendingFilterBase.inputProductId = params.inputProductId;
     mPendingFilterPols = pols;
@@ -560,15 +566,34 @@ void ApplicationController::onFilterUnwrapRunRequested(const FilterUnwrapParams&
 
 void ApplicationController::runNextFilterUnwrap()
 {
-    if (mPendingFilterPols.isEmpty()) {
-        mMainWindow->processingMonitorPanel()->appendLog(
-            QStringLiteral("滤波与解缠链完成 (全部极化)"), "#4CAF50");
-        return;
+    if(mPendingFilterPols.isEmpty() || mShuttingDown){mUnwrapBusy=false;return;}
+    FilterParams fp=mPendingFilterBase;
+    fp.polarization=mPendingFilterPols.takeFirst();
+    const auto product=mProductManager.interferogram(fp.inputProductId);
+    auto& p=mPendingUnwrapParams;
+    p.polarization=fp.polarization;
+    if(p.outputDir.isEmpty())p.outputDir=QFileInfo(fp.inputProductId).absolutePath()+"/unwrap";
+    p.phasePath.clear();p.coherencePath.clear();p.concentrationPath.clear();
+    for(const auto& b:product.raw().bands){
+        if(b.polarization!=p.polarization || b.ifgFile.isEmpty()!=p.mapGrid)continue;
+        if(b.layerType=="phase")p.phasePath=b.file;
+        if(b.layerType=="coherence")p.coherencePath=b.file;
+        if(b.layerType=="phase_concentration")p.concentrationPath=b.file;
     }
-    FilterParams fp = mPendingFilterBase;
-    fp.polarization = mPendingFilterPols.takeFirst();
-    mFilterSvc->setParams(fp);
-    QtConcurrent::run([this]() { mFilterSvc->execute(); });
+    if(p.coherencePath.isEmpty() || p.concentrationPath.isEmpty() ||
+       (p.mapGrid?p.phasePath.isEmpty():product.complexIfg(p.polarization).isEmpty())){
+        auto monitor=mMainWindow->processingMonitorPanel();
+        monitor->onError(QStringLiteral("缺少同网格相位、相干性或相位集中度，请用 V6.1 地图产品或 V6.2 雷达产品"));
+        mPendingFilterPols.clear();mUnwrapBusy=false;monitor->onFinished(false,{});return;
+    }
+    if(p.mapGrid){
+        mUnwrappingSvc->setParams(p);
+        QtConcurrent::run([this](){mUnwrappingSvc->execute();});
+    }else{
+        fp.complexPath=product.complexIfg(p.polarization);
+        mFilterSvc->setParams(fp);
+        QtConcurrent::run([this](){mFilterSvc->execute();});
+    }
 }
 
 void ApplicationController::onBaselineEstimateRequested()
