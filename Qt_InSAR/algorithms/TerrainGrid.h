@@ -1,66 +1,178 @@
 #pragma once
+#include "domain/terrain/TerrainProfile.h"
 #include <gdal_priv.h>
 #include <ogr_spatialref.h>
-#include <QString>
 #include <memory>
 #include <vector>
-#include <cmath>
+#include <list>
+#include <unordered_map>
+#include <algorithm>
+#include <QJsonArray>
 
-// Registration worker owns the transform. Heights are ellipsoidal metres.
-class TerrainGrid {
-    std::unique_ptr<OGRCoordinateTransformation, decltype(&OCTDestroyCoordinateTransformation)>
-        transform{nullptr, OCTDestroyCoordinateTransformation};
+// Each processing worker owns its dataset, transforms and bounded LRU.
+namespace terrain {
+struct Metadata {
+    QString xyUnit,crs,unit,vertical,verticalCode,type,pixelConvention;
     int w=0,h=0;
-    double inverse[6]{};
-    std::vector<float> data;
-public:
-    QString crs;
-    bool open(const QString& path) {
-        transform.reset();
-        GDALAllRegister();
-        std::unique_ptr<GDALDataset,decltype(&GDALClose)> ds(
-            static_cast<GDALDataset*>(GDALOpen(path.toUtf8().constData(),GA_ReadOnly)),GDALClose);
-        double gt[6];
-        if(!ds || !ds->GetRasterCount() || !ds->GetSpatialRef() ||
-           ds->GetGeoTransform(gt)!=CE_None || !GDALInvGeoTransform(gt,inverse))return false;
-        OGRSpatialReference native(*ds->GetSpatialRef()),ecef;
-        if(native.IsCompound() || !(native.IsProjected() || native.IsGeographic()) ||
-           ecef.importFromEPSG(4978)!=OGRERR_NONE)return false;
-        native.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
-        crs=QString::fromUtf8(native.GetName());
-        auto band=ds->GetRasterBand(1);
-        w=band->GetXSize();h=band->GetYSize();
-        if(w<2 || h<2 || qint64(w)*h>500000000 || GDALDataTypeIsComplex(band->GetRasterDataType()))return false;
-        data.resize(size_t(w)*h);
-        if(band->RasterIO(GF_Read,0,0,w,h,data.data(),w,h,GDT_Float32,0,0)!=CE_None)return false;
-        const double scale=band->GetScale(),offset=band->GetOffset();
-        auto mask=band->GetMaskBand();
-        std::vector<unsigned char> row(w,255);
-        for(int y=0;y<h;++y){
-            if(!(band->GetMaskFlags()&GMF_ALL_VALID) && (!mask ||
-               mask->RasterIO(GF_Read,0,y,w,1,row.data(),w,1,GDT_Byte,0,0)!=CE_None))return false;
-            for(int x=0;x<w;++x){
-                auto& z=data[y*w+x];
-                z=row[x]?float(z*scale+offset):float(NAN);
-            }
-        }
-        transform.reset(OGRCreateCoordinateTransformation(&ecef,&native));
-        return bool(transform);
+    double gt[6]{},scale=1,offset=0,noData=0;
+    bool hasNoData=false;
+    QJsonObject json() const {
+        QJsonArray geo;for(double x:gt)geo.append(x);
+        QJsonObject obj{{"xyUnit",xyUnit},{"crs",crs},{"width",w},{"height",h},{"affine",geo},{"scale",scale},
+            {"offset",offset},{"type",type},{"unit",unit},{"vertical",vertical},
+            {"verticalEPSG",verticalCode},{"pixelConvention",pixelConvention}};
+        if(hasNoData)obj["noData"]=std::isfinite(noData)?QJsonValue(noData):QJsonValue("NaN");
+        return obj;
     }
-    bool sample(double x,double y,double z,double& height) const {
-        if(!transform || !transform->Transform(1,&x,&y,&z))return false;
-        const double u=inverse[0]+inverse[1]*x+inverse[2]*y-.5;
-        const double v=inverse[3]+inverse[4]*x+inverse[5]*y-.5;
-        if(!(u>=0 && v>=0 && u<=w-1 && v<=h-1))return false;
-        const int i=qMin(int(u),w-2),j=qMin(int(v),h-2);
-        height=0;
+};
+class Raster {
+    using CT=std::unique_ptr<OGRCoordinateTransformation,decltype(&OCTDestroyCoordinateTransformation)>;
+    std::unique_ptr<GDALDataset,decltype(&GDALClose)> ds{nullptr,GDALClose};
+    CT fromEarth{nullptr,OCTDestroyCoordinateTransformation},fromMap{nullptr,OCTDestroyCoordinateTransformation};
+    OGRSpatialReference native;
+    double inv[6]{};
+    static constexpr int side=256,capacity=64;
+    struct Tile {int width;std::vector<double> z;};
+    using List=std::list<std::pair<quint64,Tile>>;
+    mutable List tiles;
+    mutable std::unordered_map<quint64,List::iterator> index;
+    mutable quint64 last=~quint64(0);
+    mutable const Tile* recent=nullptr;
+    mutable qint64 reads=0;
+    bool same=false;
+    const Tile* tile(int x,int y)const {
+        const quint64 key=(quint64(y/side)<<32)|quint64(x/side);
+        if(key==last)return recent;
+        auto it=index.find(key);
+        if(it!=index.end())tiles.splice(tiles.begin(),tiles,it->second);
+        else{
+            int x0=x-x%side,y0=y-y%side;
+            int w=std::min(side,m.w-x0),h=std::min(side,m.h-y0);
+            auto b=ds->GetRasterBand(1);
+            Tile t{w,std::vector<double>(w*h)};
+            if(b->RasterIO(GF_Read,x0,y0,w,h,t.z.data(),w,h,GDT_Float64,0,0)!=CE_None){ioError=true;return nullptr;}
+            std::vector<unsigned char> mask;
+            if(!(b->GetMaskFlags()&GMF_ALL_VALID)){
+                mask.resize(w*h);
+                auto mb=b->GetMaskBand();
+                if(!mb || mb->RasterIO(GF_Read,x0,y0,w,h,mask.data(),w,h,GDT_Byte,0,0)!=CE_None){
+                    ioError=true;return nullptr;
+                }
+            }
+            for(int i=0;i<w*h;++i){
+                double& v=t.z[i];
+                if((!mask.empty() && !mask[i]) || (m.hasNoData && v==m.noData))v=NAN;
+                else v=v*m.scale+m.offset;
+            }
+            if(tiles.size()>=capacity){index.erase(tiles.back().first);tiles.pop_back();}
+            tiles.emplace_front(key,std::move(t));index.emplace(key,tiles.begin());++reads;
+        }
+        last=key;recent=&tiles.front().second;return recent;
+    }
+public:
+    Metadata m;
+    mutable bool ioError=false;
+    qint64 loads()const{return reads;}
+    size_t resident()const{return tiles.size();}
+    bool open(const QString& path,const OGRSpatialReference* map=nullptr){
+        GDALAllRegister();
+        ds.reset(static_cast<GDALDataset*>(GDALOpen(path.toUtf8().constData(),GA_ReadOnly)));
+        if(!ds || ds->GetRasterCount()!=1 || !ds->GetSpatialRef() ||
+           ds->GetGeoTransform(m.gt)!=CE_None || !GDALInvGeoTransform(m.gt,inv))return false;
+        native=*ds->GetSpatialRef();
+        auto str=[](const char* v){return v?QString::fromUtf8(v):QString();};
+        if(native.IsCompound()){
+            m.vertical=str(native.GetAttrValue("VERT_CS"));
+            m.verticalCode=str(native.GetAuthorityCode("VERT_CS"));
+            if(native.StripVertical()!=OGRERR_NONE)return false;
+        }else if(native.GetAxesCount()==3){
+            m.vertical="3D / ellipsoidal";
+            if(native.DemoteTo2D(nullptr)!=OGRERR_NONE)return false;
+        }
+        if(!native.IsProjected() && !native.IsGeographic())return false;
+        native.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
+        const char* u=nullptr;
+        if(native.IsProjected())native.GetLinearUnits(&u);else native.GetAngularUnits(&u);
+        m.xyUnit=str(u);
+        m.crs=str(native.GetName())+" "+str(native.GetAuthorityName(nullptr))+" "+str(native.GetAuthorityCode(nullptr));
+        auto b=ds->GetRasterBand(1);
+        m.w=b->GetXSize();m.h=b->GetYSize();
+        if(m.w<2 || m.h<2 || GDALDataTypeIsComplex(b->GetRasterDataType()))return false;
+        m.type=str(GDALGetDataTypeName(b->GetRasterDataType()));
+        m.pixelConvention=str(ds->GetMetadataItem("AREA_OR_POINT"));
+        m.unit=str(b->GetUnitType());m.scale=b->GetScale();m.offset=b->GetOffset();
+        int has=0;m.noData=b->GetNoDataValue(&has);m.hasNoData=has!=0;
+        OGRSpatialReference earth;
+        if(earth.importFromEPSG(4978)!=OGRERR_NONE)return false;
+        fromEarth.reset(OGRCreateCoordinateTransformation(&earth,&native));
+        if(map){
+            OGRSpatialReference src(*map);src.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
+            same=src.IsSame(&native);
+            if(!same)fromMap.reset(OGRCreateCoordinateTransformation(&src,&native));
+            if(!same && !fromMap)return false;
+        }
+        return bool(fromEarth);
+    }
+    bool sample(bool projected,double x,double y,double z,double& value)const{
+        auto tr=projected?fromMap.get():fromEarth.get();
+        if(!(projected && same) && (!tr || !tr->Transform(1,&x,&y,&z)))return false;
+        double u=inv[0]+inv[1]*x+inv[2]*y-.5,v=inv[3]+inv[4]*x+inv[5]*y-.5;
+        if(std::abs(u-std::round(u))<1e-8)u=std::round(u);
+        if(std::abs(v-std::round(v))<1e-8)v=std::round(v);
+        if(!(u>=0 && v>=0 && u<=m.w-1 && v<=m.h-1))return false;
+        int i=std::min(int(u),m.w-2),j=std::min(int(v),m.h-2);
+        value=0;
         for(int b=0;b<2;++b)for(int a=0;a<2;++a){
             double weight=(a?u-i:1-(u-i))*(b?v-j:1-(v-j));
             if(weight==0)continue;
-            double value=data[(j+b)*w+i+a];
-            if(!(value>=-500 && value<=9000))return false;
-            height+=weight*value;
+            const auto t=tile(i+a,j+b);
+            if(!t)return false;
+            double q=t->z[((j+b)%side)*t->width+(i+a)%side];
+            if(!std::isfinite(q))return false;
+            value+=weight*q;
         }
-        return true;
+        return std::isfinite(value);
+    }
+};
+}
+
+class TerrainGrid {
+    std::unique_ptr<terrain::Raster> dem,grid;
+    TerrainProfile profile;
+    mutable qint64 valid=0,missing=0,missingGrid=0;
+    bool query(bool projected,double x,double y,double z,double& height)const{
+        double raw=0,n=0;
+        if(!dem || !dem->sample(projected,x,y,z,raw)){++missing;return false;}
+        if(grid && (!grid->sample(projected,x,y,z,n) || std::abs(n)>200)){++missingGrid;return false;}
+        height=raw*profile.metres+n;
+        if(!(height>=-500 && height<=9000)){++missing;return false;}
+        ++valid;return true;
+    }
+public:
+    QString crs;
+    bool open(const QString& path,const TerrainProfile& p,const OGRSpatialReference* map=nullptr){
+        dem.reset();grid.reset();valid=missing=missingGrid=0;profile=p;
+        if(!p.ready())return false;
+        auto input=std::make_unique<terrain::Raster>();
+        if(!input->open(path,map))return false;
+        if(p.needsGrid()){
+            if(path==p.grid || (QFileInfo(path).exists() && QFileInfo(path)==QFileInfo(p.grid)))return false;
+            grid=std::make_unique<terrain::Raster>();
+            if(!grid->open(p.grid,map))return false;
+            auto u=grid->m.unit.toLower().trimmed();
+            if(!u.isEmpty() && u!="m" && !u.startsWith("met"))return false;
+        }
+        crs=input->m.crs;dem=std::move(input);return true;
+    }
+    bool sample(double x,double y,double z,double& h)const{return query(false,x,y,z,h);}
+    bool mapHeight(double x,double y,double& h)const{return query(true,x,y,0,h);}
+    bool failed()const{return (dem && dem->ioError) || (grid && grid->ioError);}
+    QJsonObject report()const{
+        auto o=profile.json();
+        if(dem){o["input"]=dem->m.json();o["tileReads"]=double(dem->loads());o["cachedTiles"]=int(dem->resident());}
+        if(grid)o["grid"]=grid->m.json();
+        o["validQueries"]=double(valid);o["missingDEM"]=double(missing);
+        o["missingCorrection"]=double(missingGrid);o["ioError"]=failed();
+        return o;
     }
 };

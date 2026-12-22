@@ -12,7 +12,6 @@
 #include "dataaccess/SarProductFactory.h"
 #include "algorithms/BaselineEstimator.h"
 #include "dataaccess/impl/GdalSlcReader.h"
-#include "dataaccess/impl/GdalDemReader.h"
 #include "dataaccess/impl/QsarIO.h"
 #include "dataaccess/annotation/SlcAnnotation.h"
 #include "domain/QsarProduct.h"
@@ -114,9 +113,7 @@ void RegistrationServiceImpl::execute() {
             .arg(baseline.parBaseline, 0, 'f', 1);
     }
 
-    // ── 地形校正配准: DEM 全量加载 (2026-08-16 相位质量根因修复) ──
-    // 地形引起的距离偏移差 h·Δ(1/tanθ) ≈ h·0.0114 (~7 px @1500m) 未被
-    // 平地多项式配准建模 → 山区逐像素失配 → 全分辨率去相关
+    // 分块读取高程，按输入基准转换到椭球高。
     resolved.baselinePerp=mParams.baselinePerp;
     resolved.baselinePar=mParams.baselinePar;
     TerrainGrid terrain;
@@ -124,7 +121,7 @@ void RegistrationServiceImpl::execute() {
     const QString demPath=mParams.demPath.isEmpty()?qEnvironmentVariable("INSAR_TERRAIN_DEM"):mParams.demPath;
     if(!demPath.isEmpty()){
         bool opened=false;
-        try { opened=terrain.open(demPath); }
+        try { opened=terrain.open(demPath,mParams.terrainProfile); }
         catch(const std::bad_alloc&) {
             emit errorOccurred(QStringLiteral("配准 DEM 内存不足，请裁剪至影像覆盖范围"));
             mRunning=false;emit finished(false,{});return;
@@ -438,7 +435,7 @@ void RegistrationServiceImpl::execute() {
             QsarStageRecord rec;
             rec.name = QStringLiteral("registration");
             rec.time = QDateTime::currentDateTime().toString(Qt::ISODate);
-            rec.softwareVersion = "6.2";
+            rec.softwareVersion = "6.3";
             rec.params = QVariantMap{
                 {QStringLiteral("level"), processingLevelName(mParams.level)},
                 {QStringLiteral("coarseMethod"), lastCoarseMethod},
@@ -557,9 +554,10 @@ void RegistrationServiceImpl::execute() {
                 }
                 QJsonObject root;
                 root["productType"] = QStringLiteral("RegistrationQuality");
-                root["registrationVersion"]=QStringLiteral("6.2");
+                root["registrationVersion"]=QStringLiteral("6.3");
                 root["demPath"]=demPath;
                 root["demCRS"]=terrain.crs;
+                if(!demPath.isEmpty())root["terrain"]=terrain.report();
                 root["demControlPoints"]=demAudit;
                 const auto cross=tops::comparePolarizations(pairsArr);
                 root["polarizationChecks"]=cross;

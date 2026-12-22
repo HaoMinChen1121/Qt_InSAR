@@ -88,7 +88,10 @@ void LayerPanel::setupUI()
         mOpacityLabel->setText(QStringLiteral("%1%").arg(val));
         QList<QTreeWidgetItem*> sel = mTree->selectedItems();
         if (!sel.isEmpty()) {
-            QString id = sel.first()->data(0, Qt::UserRole).toString();
+            auto item=mTree->currentItem();
+        if(!item || !item->isSelected())item=sel.first();
+        if(item->childCount())item=item->child(0);
+        QString id=item->data(0,Qt::UserRole).toString();
             if (!id.isEmpty() && id != "__group__")
                 emit opacityChanged(id, val / 100.0);
         }
@@ -209,6 +212,7 @@ void LayerPanel::onItemChanged(QTreeWidgetItem* item, int column)
     if (id.isEmpty()) return;
     bool visible = (item->checkState(0) == Qt::Checked);
     emit layerVisibilityChanged(id, visible);
+    if(visible && !item->parent())mTree->setCurrentItem(item);
 }
 
 // ── 选中变化 ──
@@ -216,7 +220,10 @@ void LayerPanel::onItemSelectionChanged()
 {
     QList<QTreeWidgetItem*> sel = mTree->selectedItems();
     if (!sel.isEmpty()) {
-        QString id = sel.first()->data(0, Qt::UserRole).toString();
+        auto item=mTree->currentItem();
+        if(!item || !item->isSelected())item=sel.first();
+        if(item->childCount())item=item->child(0);
+        QString id=item->data(0,Qt::UserRole).toString();
         if (!id.isEmpty() && id != "__group__")
             emit layerSelectionChanged(id);
     }
@@ -242,9 +249,13 @@ void LayerPanel::onContextMenu(const QPoint& pos)
         actRemove->setText(QStringLiteral("移除整个产品"));
     }
 
+    QAction* elevation=nullptr;
+    if(!item->parent() && id!="__group__")
+        elevation=menu.addAction(QStringLiteral("DEM / DSM 属性与显示…"));
     QAction* selected = menu.exec(mTree->viewport()->mapToGlobal(pos));
     if (!selected) return;
 
+    if(selected==elevation){emit configureElevation(id);return;}
     if (selected == actZoom)
         onZoomToLayer();
     else if (selected == actUp)
@@ -333,4 +344,13 @@ void LayerPanel::onLayerRemoved(const QString& id)
 void LayerPanel::onLayerError(const QString& errorMsg)
 {
     Q_UNUSED(errorMsg);
+}
+
+void LayerPanel::focusTerrain(const QString& id,const QString& kind){
+    for(int i=0;i<mTree->topLevelItemCount();++i){
+        auto item=mTree->topLevelItem(i);
+        if(item->data(0,Qt::UserRole).toString()!=id)continue;
+        item->setText(2,kind);mTree->setCurrentItem(item);
+        emit layerSelectionChanged(id);return;
+    }
 }

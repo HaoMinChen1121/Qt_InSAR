@@ -1,3 +1,6 @@
+#include "ui/Terrain/TerrainMetadataPanel.h"
+#include "ui/Terrain/TerrainDialog.h"
+#include <QInputDialog>
 #include "mainwindow.h"
 #include "SARibbonBar.h"
 #include "SARibbonButtonGroupWidget.h"
@@ -81,6 +84,39 @@ void MainWindow::initUI()
     SARibbonCategory* catFilt = ribbonBar->addCategoryPage(QStringLiteral("滤波与解缠"));
     catFilt->setObjectName("catFilterUnwrap");
     createCategoryFilterUnwrap(catFilt);
+
+    auto terrainPage=ribbonBar->addCategoryPage(QStringLiteral("DEM / DSM"));
+    terrainPage->setObjectName("catTerrain");
+    auto terrainPanel=terrainPage->addPanel(QStringLiteral("高程产品"));
+    auto openTerrain=createAction(QStringLiteral("导入或设置\nDEM / DSM"),":/icon/icon/folder-stats.svg","actTerrainOpen");
+    terrainPanel->addLargeAction(openTerrain);
+    mTerrainLabel=new QLabel(QStringLiteral("未指定地形"),this);
+    mTerrainLabel->setMaximumWidth(250);terrainPanel->addSmallWidget(mTerrainLabel);
+    connect(openTerrain,&QAction::triggered,this,[this](){
+        auto path=QFileDialog::getOpenFileName(this,QStringLiteral("打开或重新配置高程产品"),{},
+            QStringLiteral("地形栅格 (*.tif *.tiff *.vrt *.hgt *.img);;所有文件 (*)"));
+        TerrainProfile p;
+        if(!terrain::configure(this,path,p,false))return;
+        setActiveTerrain(path);
+        if(mAppController)mAppController->loadTerrain(path);
+    });
+    auto useTerrain=createAction(QStringLiteral("用于配准、干涉和地理编码"),":/icon/icon/save.svg","actTerrainUse");
+    terrainPanel->addSmallAction(useTerrain);
+    connect(useTerrain,&QAction::triggered,this,[this](){
+        const auto path=mTerrainPath;TerrainProfile p;
+        if(path.isEmpty()){QMessageBox::information(this,tr("地形"),tr("请先导入地形产品"));return;}
+        if(!terrain::configure(this,path,p,true))return;
+        mRegParams.demPath=path;mIfgParams.demPath=path;
+        mMonitorPanel->appendLog(tr("已关联高程文件，干涉阶段沿用所选参考相位模式  ")+path,"#4A90D9");
+    });
+    auto projection=terrainPage->addPanel(QStringLiteral("地图显示"));
+    auto change=createAction(QStringLiteral("设置画布\nEPSG"),":/icon/icon/layout.svg","actTerrainCrs");
+    projection->addLargeAction(change);
+    connect(change,&QAction::triggered,this,[this](){
+        bool ok=false;
+        int code=QInputDialog::getInt(this,tr("项目坐标系"),tr("水平 EPSG 代码"),4326,1,999999,1,&ok);
+        if(ok && mAppController)mAppController->setProjectEpsg(code);
+    });
 
     SARibbonCategory* catGeo = ribbonBar->addCategoryPage(QStringLiteral("地理编码"));
     catGeo->setObjectName("catGeocoding");
@@ -172,7 +208,7 @@ void MainWindow::initOverviewPanel()
 
 void MainWindow::initSarMetadataPanel()
 {
-    mSarMetadataDock = new QDockWidget(QStringLiteral("SAR元数据"), this);
+    mSarMetadataDock = new QDockWidget(QStringLiteral("SAR 元数据"), this);
     mSarMetadataDock->setObjectName("SarMetadataDock");
     mSarMetadataDock->setAllowedAreas(Qt::RightDockWidgetArea | Qt::BottomDockWidgetArea);
     mSarMetadataDock->setMinimumWidth(280);
@@ -182,7 +218,27 @@ void MainWindow::initSarMetadataPanel()
     mSarMetadataDock->setWidget(mSarMetadataPanel);
 
     addDockWidget(Qt::RightDockWidgetArea, mSarMetadataDock);
-    resizeDocks({mSarMetadataDock}, {300}, Qt::Horizontal);
+    mTerrainDock=new QDockWidget(QStringLiteral("DEM / DSM 元数据"),this);
+    mTerrainDock->setObjectName("TerrainMetadataDock");
+    mTerrainDock->setMinimumWidth(280);mTerrainDock->setMaximumWidth(600);
+    mTerrainDock->setAllowedAreas(Qt::RightDockWidgetArea|Qt::BottomDockWidgetArea);
+    mTerrainPanel=new TerrainMetadataPanel(mTerrainDock);
+    mTerrainDock->setWidget(mTerrainPanel);
+    addDockWidget(Qt::RightDockWidgetArea,mTerrainDock);
+    tabifyDockWidget(mSarMetadataDock,mTerrainDock);
+    resizeDocks({mSarMetadataDock}, {320}, Qt::Horizontal);
+    mSarMetadataDock->raise();
+}
+
+void MainWindow::setActiveTerrain(const QString& path){
+    mTerrainPath=path;
+    mTerrainLabel->setText(path.isEmpty()?tr("未指定地形"):QFileInfo(path).fileName());
+    mTerrainLabel->setToolTip(path);
+}
+
+void MainWindow::showTerrainTab(bool terrain){
+    auto dock=terrain?mTerrainDock:mSarMetadataDock;
+    dock->show();dock->raise();
 }
 
 QAction* MainWindow::createAction(const QString& text, const QString& iconurl, const QString& objName)
@@ -628,37 +684,14 @@ void MainWindow::applyFilterUnwrapParamsToRibbon(const FilterUnwrapParams& p)
 // ========================================================================
 void MainWindow::createCategoryGeocoding(SARibbonCategory* page)
 {
-    SARibbonPanel* pnlMethod = page->addPanel(QStringLiteral("地理编码方法"));
-    QComboBox* geoMethodCombo = new QComboBox(this);
-    geoMethodCombo->addItems({QStringLiteral("距离多普勒"), QStringLiteral("多项式")});
-    pnlMethod->addSmallWidget(geoMethodCombo);
-    QAction* actDemGeo = createAction(QStringLiteral("DEM\n(地形)"), ":/icon/icon/save.svg", "actDemGeo");
-    pnlMethod->addLargeAction(actDemGeo);
-
-    SARibbonPanel* pnlCrs = page->addPanel(QStringLiteral("坐标系统"));
-    QSpinBox* epsgSpin = new QSpinBox(this);
-    epsgSpin->setRange(1024, 32767); epsgSpin->setValue(4326);
-    epsgSpin->setPrefix(QStringLiteral("EPSG: "));
-    pnlCrs->addSmallWidget(epsgSpin);
-    QDoubleSpinBox* resSpin = new QDoubleSpinBox(this);
-    resSpin->setDecimals(4); resSpin->setRange(0, 1000); resSpin->setValue(0);
-    resSpin->setPrefix(QStringLiteral("分辨率: "));
-    pnlCrs->addSmallWidget(resSpin);
-    QComboBox* fmtCombo = new QComboBox(this);
-    fmtCombo->addItems({QStringLiteral("GeoTIFF"), QStringLiteral("ENVI")});
-    pnlCrs->addSmallWidget(fmtCombo);
-
-    SARibbonPanel* pnlExec = page->addPanel(QStringLiteral("执行"));
-    QAction* actExecGeo = createAction(QStringLiteral("运行地理编码"),
-                                        ":/icon/icon/folder-cog.svg", "actExecGeo");
-    pnlExec->addLargeAction(actExecGeo);
-    connect(actExecGeo, &QAction::triggered, this, [this]() {
-        mMonitorPanel->appendLog(QStringLiteral("地理编码已启动..."), "#4A90D9");
-    });
-    QAction* actAdvGeo = createAction(QStringLiteral("高级参数"), ":/icon/icon/layout.svg", "actAdvGeo");
-    pnlExec->addSmallAction(actAdvGeo);
-    connect(actAdvGeo, &QAction::triggered, this, [this]() {
-        GeocodingDialog dlg(this); dlg.exec();
+    auto panel=page->addPanel(QStringLiteral("距离多普勒定位"));
+    auto run=createAction(QStringLiteral("雷达解缠相位\n地理编码"),":/icon/icon/folder-cog.svg","actExecGeo");
+    panel->addLargeAction(run);
+    panel->addSmallWidget(new QLabel(QStringLiteral("沿用 V6.3 干涉产品的轨道、地形与 UTM 网格"),this));
+    panel->addSmallWidget(new QLabel(QStringLiteral("最近邻采样，保留无效区，输出 GeoTIFF"),this));
+    connect(run,&QAction::triggered,this,[this](){
+        auto path=QFileDialog::getOpenFileName(this,tr("选择 V6.3 雷达网格解缠相位"),{},tr("解缠相位 (*_unw_phase.tif)"));
+        if(mAppController && !path.isEmpty())mAppController->geocodeRadar(path);
     });
 }
 

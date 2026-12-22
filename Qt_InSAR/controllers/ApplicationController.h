@@ -2,6 +2,7 @@
 #define APPLICATIONCONTROLLER_H
 
 #include <QObject>
+#include <QFuture>
 #include <QStringList>
 #include <QMap>
 #include <memory>
@@ -46,6 +47,9 @@ public:
     ~ApplicationController();
 
     void initialize();
+    void geocodeRadar(const QString& path);
+    void loadTerrain(const QString& path);
+    void setProjectEpsg(int epsg);
     void shutdown();
 
     // Service accessors
@@ -65,6 +69,7 @@ public:
 private:
     void createServices();
     void wireConnections();
+    void displaySar(const QString& path);
     void rebuildCanvasLayers();
     // 滤波→解缠链: 逐极化推进 (filter finished → unwrap → 下一极化)
     void runNextFilterUnwrap();
@@ -117,6 +122,9 @@ private:
     // 待完成的异步加载计数
     int mPendingLoadCount = 0;
 
+    bool mGeoBusy=false;
+    QFuture<void> mGeoFuture;
+    bool mCanvasCrsSet=false;
     bool mShuttingDown = false;
 };
 

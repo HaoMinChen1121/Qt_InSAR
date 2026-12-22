@@ -2,6 +2,7 @@
 #define REGISTRATIONPARAMS_H
 
 #include <QString>
+#include "domain/terrain/TerrainProfile.h"
 #include <QList>
 #include <optional>
 #include "domain/OrbitInfo.h"
@@ -61,6 +62,7 @@ struct RegistrationParams
     double    sincBeta = 2.5;
 
     // ── 地形校正配准 (2026-08-16 相位质量根因) ──
+    TerrainProfile terrainProfile;
     QString   demPath;               // 地形校正用 DEM (可 GeoTIFF); 空 = 不平地校正
     int       terrainOffsetSign = -1;// 地形距离偏移符号: Δr = sign·h·|B⊥|/(R·sin²θ)/ρr
                                      // 推导: B⊥>0(θs>θm) 时地形项为负; 可用环境变量

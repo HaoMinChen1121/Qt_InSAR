@@ -144,6 +144,10 @@
     <ClCompile Include="services\registration\strategy\PipelineBuilder.cpp"><Filter>Services\Registration\Strategy</Filter></ClCompile>
     <QtMoc Include="services\registration\RegistrationServiceImpl.h"><Filter>Services\Registration</Filter></QtMoc>
     <ClInclude Include="algorithms\TerrainGrid.h" />
+    <ClInclude Include="domain\terrain\TerrainProfile.h" />
+    <ClInclude Include="ui\Terrain\TerrainDialog.h" />
+    <ClInclude Include="ui\Terrain\TerrainMetadataPanel.h" />
+    <ClInclude Include="algorithms\RadarGeocode.h" />
     <ClInclude Include="algorithms\HeightSolver.h" />
     <ClInclude Include="algorithms\QualityUnwrap.h" />
     <ClInclude Include="algorithms\UnwrapRaster.h" />

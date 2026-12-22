@@ -1,0 +1,49 @@
+#pragma once
+#include <QSettings>
+#include <QFileInfo>
+#include <QJsonObject>
+#include <QDateTime>
+#include <QCryptographicHash>
+#include <cmath>
+
+// Input values are physical heights after the raster scale/offset is applied.
+struct TerrainProfile {
+    QString kind="DEM",datum="unknown",grid,source;
+    double metres=1;
+    bool fixed=true;
+    double low=-500,high=9000;
+    bool needsGrid() const { return datum=="EGM96" || datum=="EGM2008" || datum=="normal"; }
+    bool ready() const {
+        return (datum=="ellipsoid" || (needsGrid() && !grid.isEmpty()))
+            && (metres==1 || metres==0.3048 || metres==1200./3937.);
+    }
+    QJsonObject json() const {
+        return {{"kind",kind},{"verticalDatum",datum},{"metresPerUnit",metres},{"source",source},
+            {"correctionGrid",grid},{"conversion",datum=="ellipsoid"?"identity":datum=="normal"?"h=Hnormal+zeta":
+                needsGrid()?"h=H+N":"unconfirmed"}};
+    }
+    static QString key(const QString& path){
+        QFileInfo f(path);
+        auto s=f.canonicalFilePath()+"|"+QString::number(f.size())+"|"+QString::number(f.lastModified().toMSecsSinceEpoch());
+        return "terrain63/"+QString::fromLatin1(QCryptographicHash::hash(s.toUtf8(),QCryptographicHash::Sha256).toHex());
+    }
+    bool save(const QString& path) const {
+        QSettings s("Qt_InSAR","Terrain");
+        s.beginGroup(key(path));
+        s.setValue("profile",json().toVariantMap());
+        s.setValue("fixed",fixed);s.setValue("low",low);s.setValue("high",high);
+        s.sync();return s.status()==QSettings::NoError;
+    }
+    static bool load(const QString& path,TerrainProfile& p){
+        if(!QFileInfo(path).isFile())return false;
+        QSettings s("Qt_InSAR","Terrain");
+        s.beginGroup(key(path));
+        auto m=s.value("profile").toMap();
+        if(m.isEmpty())return false;
+        p.kind=m["kind"].toString();p.datum=m["verticalDatum"].toString();
+        p.metres=m["metresPerUnit"].toDouble();p.grid=m["correctionGrid"].toString();
+        p.source=m["source"].toString();p.fixed=s.value("fixed",true).toBool();
+        p.low=s.value("low",-500).toDouble();p.high=s.value("high",9000).toDouble();
+        return true;
+    }
+};

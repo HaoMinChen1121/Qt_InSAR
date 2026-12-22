@@ -52,6 +52,9 @@ inline int geocode(const Grid& g,Map& map,const Products& data,const std::vector
     const int w=map.w,h=map.h;
     auto mask=create(base+"_validity.tif",w,h,GDT_Byte,&map);
     std::vector<unsigned char> reason(w);
+    auto lookup=create(base+"_radar_index.tif",w,h,GDT_Int32,&map);
+    check(lookup->SetMetadataItem("RADAR_SHAPE",QString("%1x%2").arg(g.w).arg(g.h).toUtf8().constData())==CE_None,"Cannot write lookup dimensions");
+    std::vector<int> index(w);
     auto coh=create(base+"_coherence.tif",w,h,GDT_Float32,&map);
     auto phase=create(base+"_wrapped_phase.tif",w,h,GDT_Float32,&map);
     auto concentration=create(base+"_corr.tif",w,h,GDT_Float32,&map);
@@ -61,21 +64,25 @@ inline int geocode(const Grid& g,Map& map,const Products& data,const std::vector
         for(int k=1;k<=4;++k)rgb->GetRasterBand(k)->SetColorInterpretation(GDALColorInterp(GCI_RedBand+k-1));
     }
     std::vector<double> x(w),y(w),z(w);
+    std::vector<unsigned char> have(w);
     std::vector<float> c(w),p(w),m(w);
     std::vector<unsigned char> rgba(w*4);
     int valid=0;
     for(int j=0;j<h;++j) {
+        std::fill(index.begin(),index.end(),0);
         if(j%32==0)progress(100*j/h,"Range-Doppler");
         for(int i=0;i<w;++i){
             x[i]=map.gt[0]+(i+0.5)*map.gt[1];y[i]=map.gt[3]+(j+0.5)*map.gt[5];
-            z[i]=map.heights.empty()?0:map.heights[j*w+i];
-            if(!Map::valid(z[i]))z[i]=0;
+            z[i]=0;
+            have[i]=!map.terrain || map.terrain->mapHeight(x[i],y[i],z[i]);
+            if(!have[i])z[i]=0;
         }
+        check(!map.terrain || !map.terrain->failed(),"DEM tile read failed");
         check(map.toEarth.ptr->Transform(w,x.data(),y.data(),z.data()),"UTM to ECEF failed");
         for(int i=0;i<w;++i) {
             double t=g.seconds(g.h*g.ay*0.5),r=0;
             Pixel v;
-            if(!map.heights.empty() && !Map::valid(map.heights[j*w+i])){++stats.demMissing;reason[i]=2;}
+            if(!have[i]){++stats.demMissing;reason[i]=2;}
             else if(!g.master.locate({x[i],y[i],z[i]},t,r)){++stats.projectionFailed;reason[i]=3;}
             else {
                 const double u=((r-g.r0)/g.dr+0.5)/g.rx-0.5, row=(t/g.dt+0.5)/g.ay-0.5;
@@ -83,7 +90,8 @@ inline int geocode(const Grid& g,Map& map,const Products& data,const std::vector
                 else {
                     v=interpolate(g,data,filtered,u,row);
                     if(v.coherence<0){++stats.noSupport;reason[i]=5;}
-                    else {reason[i]=1;stats.cohSum+=v.coherence;stats.corrSum+=v.concentration;}
+                    else {index[i]=1+int(row+.5)*g.w+int(u+.5);
+                        reason[i]=1;stats.cohSum+=v.coherence;stats.corrSum+=v.concentration;}
                 }
             }
             c[i]=v.coherence;p[i]=v.phase;m[i]=v.concentration;
@@ -94,13 +102,14 @@ inline int geocode(const Grid& g,Map& map,const Products& data,const std::vector
                 rgba[i]=col.red();rgba[i+w]=col.green();rgba[i+2*w]=col.blue();rgba[i+3*w]=col.alpha();
             }
         }
+        write(lookup.get(),j,1,index.data(),GDT_Int32);
         write(mask.get(),j,1,reason.data(),GDT_Byte);
         write(coh.get(),j,1,c.data(),GDT_Float32);write(phase.get(),j,1,p.data(),GDT_Float32);
         write(concentration.get(),j,1,m.data(),GDT_Float32);
         if(color)for(int k=0;k<4;++k)write(rgb.get(),j,1,rgba.data()+k*w,GDT_Byte,k+1);
     }
     check(valid>0,"Empty geocoded output. Check DEM coverage, orbit and time");
-    finish(mask);finish(coh);finish(phase);finish(concentration);if(color)finish(rgb);
+    finish(lookup);finish(mask);finish(coh);finish(phase);finish(concentration);if(color)finish(rgb);
     return valid;
 }
 inline void saveReport(const QString& file,const QJsonObject& root) {
@@ -120,7 +129,7 @@ inline QJsonObject process(std::vector<Scene> scenes,const QString& pol,const QS
     check(!params.enableDifferential || (params.enableFlatEarth && !params.demPath.isEmpty()),
           "Differential mode requires flat-earth removal and an ellipsoidal DEM");
     check(!params.enableFlatEarth || g.slave.times.size()>=2,"Missing secondary orbit in registered QSAR");
-    Map map;map.init(scenes,20.*g.ay,params.demPath);
+    Map map;map.init(scenes,20.*g.ay,params.demPath,params.terrainProfile);
     const QString diag="diagnostics/S1_"+pol;
     check(QDir(dir).mkpath("diagnostics"),"Cannot create diagnostics");
     Reference ref{g,map,params.enableFlatEarth,params.enableDifferential};
@@ -209,15 +218,17 @@ inline QJsonObject process(std::vector<Scene> scenes,const QString& pol,const QS
         {"radarWidth",g.w},{"radarHeight",g.h},{"firstUtcUs",QString::number(g.epoch)},
         {"firstRangeM",g.r0},{"fullResRangeSpacingM",g.dr},{"fullResLineSec",g.dt},
         {"phaseReference",params.enableDifferential?"DEM":params.enableFlatEarth?"ellipsoid":"none"},
-        {"terrainGeocoding",!map.heights.empty()},{"epsg",map.epsg},{"mapWidth",map.w},{"mapHeight",map.h},
+        {"terrainGeocoding",bool(map.terrain)},{"epsg",map.epsg},{"mapWidth",map.w},{"mapHeight",map.h},
         {"geotransform",QJsonArray{map.gt[0],map.gt[1],0,map.gt[3],0,map.gt[5]}},
         {"validMapPixels",valid},{"meanRadarCoherence",products.mean},{"validRadarCells",products.valid}};
-    record["version"]="6.2";
+    record["radarLookup"]=geo+"_radar_index.tif";
+    record["version"]="6.3";
     record["masterOrbit"]=out.metadata.orbitMaster.source;
     record["slaveOrbit"]=out.metadata.orbitSlave.source;
     record["masterEOF"]=out.metadata.orbitMaster.orbitFile;
     record["slaveEOF"]=out.metadata.orbitSlave.orbitFile;
     record["demPath"]=params.demPath;
+    if(map.terrain)record["terrain"]=map.terrain->report();
     record["corrEstimator"]="sum_cross_over_sum_magnitudes_5x5";
     record["meanMapCorr"]=stats.corrSum/valid;
     record["meanMapCoherence"]=stats.cohSum/valid;

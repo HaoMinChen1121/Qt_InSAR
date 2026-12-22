@@ -1,3 +1,6 @@
+#include "ui/Terrain/TerrainMetadataPanel.h"
+#include "ui/Terrain/TerrainDialog.h"
+#include <qgscoordinatetransform.h>
 #include "ApplicationController.h"
 #include "WorkerManager.h"
 #include "mainwindow.h"
@@ -123,6 +126,12 @@ void ApplicationController::wireConnections()
             this, &ApplicationController::onFilterUnwrapRunRequested);
 
     ProcessingMonitorPanel* monitor = mMainWindow->processingMonitorPanel();
+    connect(mGeocodingSvc.get(),&IProcessingService::progressChanged,monitor,&ProcessingMonitorPanel::onProgress);
+    connect(mGeocodingSvc.get(),&IProcessingService::errorOccurred,monitor,&ProcessingMonitorPanel::onError);
+    connect(mGeocodingSvc.get(),&IProcessingService::finished,this,[this,monitor](bool ok,QString path){
+        if(ok && !mShuttingDown)emit mMainWindow->layerPanel()->layerAddRequested({path});
+        monitor->onFinished(ok,path);mGeoBusy=false;
+    });
     connect(mWorkerManager, &WorkerManager::taskProgressChanged,
         monitor, &ProcessingMonitorPanel::onProgress);
     connect(mWorkerManager, &WorkerManager::taskFinished,
@@ -248,6 +257,14 @@ void ApplicationController::wireConnections()
             // 转换失败则保持原路径交给 GDAL
             QString uri = path;
             QString providerKey;
+            TerrainProfile profile;
+            const auto stem=fi.completeBaseName().toLower();
+            const bool configured=QFileInfo(path).isFile() && TerrainProfile::load(path,profile);
+            const bool isTerrain=QFileInfo(path).isFile() && (configured
+                || stem.endsWith("_dem") || stem.endsWith("_dsm") || stem.endsWith("_dtm"));
+            if(!configured && stem.endsWith("_dsm"))profile.kind="DSM";
+            if(!configured && stem.endsWith("_dtm"))profile.kind="DTM";
+
             if (path.startsWith("/vsi", Qt::CaseInsensitive)) {
                 QString converted = toSentinel1Uri(path);
                 if (!converted.isEmpty()) {
@@ -255,7 +272,7 @@ void ApplicationController::wireConnections()
                     providerKey = QStringLiteral("sentinel1zip");
                 }
             } else {
-                QString converted = toInSarTiffUri(path);
+                QString converted = isTerrain?QString():toInSarTiffUri(path);
                 if (!converted.isEmpty()) {
                     uri = converted;
                     providerKey = QStringLiteral("insartiff");
@@ -267,6 +284,8 @@ void ApplicationController::wireConnections()
                 : new QgsRasterLayer(uri, name, providerKey);
             if (layer->isValid()) {
                 layer->setCustomProperty("insar_band_path", uri);
+                if(mPendingProductRegistry.contains(path))
+                    layer->setCustomProperty("sarSource",mPendingProductRegistry.value(path));
                 if (!groupName.isEmpty()) {
                     // SAR 产品: 加到项目+分组
                     QgsProject::instance()->addMapLayer(layer, false);
@@ -279,12 +298,15 @@ void ApplicationController::wireConnections()
                     QgsProject::instance()->addMapLayer(layer);
                 }
                 newLayers.append(layer);
-                RasterRenderer::applyAutoRenderer(layer, name);
+                if(isTerrain)RasterRenderer::applyTerrain(layer,path,profile);
+                else RasterRenderer::applyAutoRenderer(layer, name);
                 QString layerType = QStringLiteral("Raster");
                 if (name.contains("_phase")) layerType = QStringLiteral("相位");
                 else if (name.contains("_coh") || name.contains("_corr")) layerType = QStringLiteral("相干性");
+                if(isTerrain)layerType=profile.kind;
                 layerPanel->onLayerLoaded(layer->id(), name,
                     layerType, groupName);
+                if(isTerrain)layerPanel->focusTerrain(layer->id(),profile.kind);
                 qDebug() << "[InSAR] Layer loaded:" << name;
             } else {
                 layerPanel->onLayerError(QStringLiteral("无法加载: %1").arg(name));
@@ -292,13 +314,17 @@ void ApplicationController::wireConnections()
             }
         }
 
-        if (!newLayers.isEmpty()) {
-            QgsMapLayer* first = newLayers.first();
-            QgsCoordinateReferenceSystem crs = first->crs();
-            canvas->setDestinationCrs(crs);
+        bool initial=false;
+        if(!mCanvasCrsSet){
+            for(auto layer:newLayers){
+                if(!layer->crs().isValid())continue;
+                QgsProject::instance()->setCrs(layer->crs());
+                canvas->setDestinationCrs(layer->crs());
+                mCanvasCrsSet=true;initial=true;break;
+            }
         }
         rebuildCanvasLayers();
-        canvas->zoomToFullExtent();
+        if(initial || (!newLayers.isEmpty() && canvas->extent().isEmpty()))canvas->zoomToFullExtent();
         mPendingGroupName.clear();
         if (mPendingLoadCount > 0) --mPendingLoadCount;
     });
@@ -328,6 +354,8 @@ void ApplicationController::wireConnections()
         for (const QString& id : ids) {
             QgsLayerTreeLayer* node = root->findLayer(id);
             QgsLayerTreeNode* parent = node ? node->parent() : nullptr;
+            auto panel=mMainWindow->terrainPanel();
+            if(panel->layerId==id){panel->display({},{},{},{});mMainWindow->setActiveTerrain({});}
             QgsProject::instance()->removeMapLayer(id);
             layerPanel->onLayerRemoved(id);  // 同步移除 QTreeWidget 项
             if (parent && parent != root && parent->children().isEmpty()) {
@@ -344,25 +372,111 @@ void ApplicationController::wireConnections()
         });
 
     connect(layerPanel, &LayerPanel::zoomToLayerRequested, this,
-        [canvas](const QString& id) {
+        [this,canvas](const QString& id) {
         QgsMapLayer* layer = QgsProject::instance()->mapLayer(id);
-        if (layer) { canvas->setExtent(layer->extent()); canvas->refresh(); }
+        if(!layer)return;
+        auto target=canvas->mapSettings().destinationCrs();
+        if(!layer->crs().isValid() || !target.isValid()){
+            mMainWindow->processingMonitorPanel()->onError(QStringLiteral("缺少坐标系，无法缩放至图层"));return;
+        }
+        try {
+            QgsCoordinateTransform tr(layer->crs(),target,QgsProject::instance());
+            auto box=tr.transformBoundingBox(layer->extent());
+            if(!box.isEmpty() && box.isFinite()){canvas->setExtent(box);canvas->refresh();}
+        }catch(const QgsCsException&){mMainWindow->processingMonitorPanel()->onError(QStringLiteral("图层范围转换失败"));}
     });
 
+    connect(layerPanel,&LayerPanel::configureElevation,this,[this](const QString& id){
+        auto layer=QgsProject::instance()->mapLayer(id);
+        if(!layer)return;
+        auto path=layer->source();TerrainProfile p;
+        if(terrain::configure(mMainWindow,path,p,false))loadTerrain(path);
+    });
+    connect(layerPanel,&LayerPanel::layerSelectionChanged,this,[this](const QString& id){
+        auto layer=QgsProject::instance()->mapLayer(id);
+        if(!layer)return;
+        if(layer->customProperty("isTerrain").toBool()){
+            auto path=layer->source();
+            TerrainProfile profile;terrain::Raster input;
+            if(!TerrainProfile::load(path,profile))profile.kind=layer->customProperty("terrainKind","DEM").toString();
+            mMainWindow->setActiveTerrain(path);
+            if(input.open(path))mMainWindow->terrainPanel()->display(id,path,input.m,profile);
+            else mMainWindow->terrainPanel()->display({},{},{},{});
+            mMainWindow->showTerrainTab(true);
+            return;
+        }
+        displaySar(layer->customProperty("sarSource").toString());
+    });
+}
+
+void ApplicationController::displaySar(const QString& path){
+    auto it=mProductRegistry.constFind(path);
+    if(it==mProductRegistry.constEnd()){
+        mMainWindow->sarMetadataPanel()->clearMetadata();mMainWindow->showTerrainTab(false);return;
+    }
+    const auto& sensorInfo=it->sensorInfo;
+    const auto& bands=it->bands;
+    mMainWindow->showTerrainTab(false);
+    // 元数据面板
     SarMetadataPanel* metaPanel = mMainWindow->sarMetadataPanel();
-    connect(layerPanel, &LayerPanel::layerSelectionChanged, this,
-        [this, metaPanel](const QString& /*id*/) {
-            if (!metaPanel || mSelectedMasterPath.isEmpty()) return;
-            auto it = mProductRegistry.find(mSelectedMasterPath);
-            if (it == mProductRegistry.end()) return;
-            const SarSensorInfo& s = it->sensorInfo;
-            metaPanel->setMetadata(s.sensorType,
-                s.acquisitionStart.toString("yyyy-MM-dd hh:mm"),
-                sarProductTypeToString(s.productType), s.polarizations.join(","),
-                s.wavelength, s.rangeSpacing, s.azimuthSpacing,
-                s.nearRange, s.farRange, s.prf, s.centerFreq,
-                s.orbitDirection, s.relativeOrbit, s.acquisitionMode);
-        });
+    if (metaPanel) {
+        metaPanel->setMetadata(sensorInfo.sensorType,
+            sensorInfo.acquisitionStart.toString("yyyy-MM-dd hh:mm"),
+            sarProductTypeToString(sensorInfo.productType),
+            sensorInfo.polarizations.join(","), sensorInfo.wavelength,
+            sensorInfo.rangeSpacing, sensorInfo.azimuthSpacing,
+            sensorInfo.nearRange, sensorInfo.farRange, sensorInfo.prf,
+            sensorInfo.centerFreq, sensorInfo.orbitDirection,
+            sensorInfo.relativeOrbit, sensorInfo.acquisitionMode);
+        QVector<QString> swNames;
+        QVector<double> swNearR, swFarR, swRgSpac;
+        for (const auto& b : bands) {
+            if (b.nearRange <= 0) continue;
+            if (!swNames.contains(b.subSwath)) {
+                swNames.append(b.subSwath);
+                swNearR.append(b.nearRange);
+                double farR = b.nearRange + (b.samplesPerBurst - 1) * b.rangeSpacing;
+                swFarR.append(farR);
+                swRgSpac.append(b.rangeSpacing);
+            }
+        }
+        if (swNames.size() > 1)
+            metaPanel->setBandRangeInfo(swNames, swNearR, swFarR, swRgSpac);
+    }
+
+}
+
+void ApplicationController::geocodeRadar(const QString& path){
+    if(mGeoBusy || path.isEmpty())return;
+    mGeoBusy=true;GeocodingParams p;p.radarPhase=path;mGeocodingSvc->setParams(p);
+    mGeoFuture=QtConcurrent::run([this](){mGeocodingSvc->execute();});
+}
+
+void ApplicationController::loadTerrain(const QString& path){
+    TerrainProfile profile;
+    if(!TerrainProfile::load(path,profile))return;
+    mMainWindow->setActiveTerrain(path);
+    bool found=false;
+    for(auto layer:QgsProject::instance()->mapLayers()){
+        auto raster=qobject_cast<QgsRasterLayer*>(layer);
+        if(!raster || QFileInfo(raster->source())!=QFileInfo(path))continue;
+        RasterRenderer::applyTerrain(raster,path,profile);raster->triggerRepaint();found=true;
+        mMainWindow->layerPanel()->focusTerrain(layer->id(),profile.kind);
+    }
+    if(!found)emit mMainWindow->layerPanel()->layerAddRequested({path});
+
+}
+
+void ApplicationController::setProjectEpsg(int epsg){
+    auto crs=QgsCoordinateReferenceSystem::fromEpsgId(epsg);
+    auto canvas=mMainWindow->mapCanvasWidget()->mapCanvas();
+    if(!crs.isValid() || (crs.type()!=Qgis::CrsType::Geographic2d && crs.type()!=Qgis::CrsType::Projected)){
+        mMainWindow->processingMonitorPanel()->onError(QStringLiteral("无效的地图投影"));return;
+    }
+    QgsProject::instance()->setCrs(crs);canvas->setDestinationCrs(crs);
+    mCanvasCrsSet=true;
+    if(!canvas->layers().isEmpty())canvas->zoomToFullExtent();
+    canvas->refresh();
 }
 
 IRegistrationService* ApplicationController::registrationService() const
@@ -512,7 +626,11 @@ void ApplicationController::onSlaveProductSelected(const QString& productPath)
 // ──────────────────────────────────────────────────────────
 void ApplicationController::onRegistrationRunRequested(const RegistrationParams& params)
 {
-    mRegistrationSvc->setParams(params);
+    if(mRegistrationSvc->isRunning())return;
+    auto run=params;
+    if(run.demPath.isEmpty())run.demPath=qEnvironmentVariable("INSAR_TERRAIN_DEM");
+    if(!run.demPath.isEmpty() && !terrain::configure(mMainWindow,run.demPath,run.terrainProfile,true))return;
+    mRegistrationSvc->setParams(run);
     // SentinelDataReader 已绕过 GDAL VSI, 与画布 GeoTIFF 转换无 VSI 冲突
     // 直接启动配准, 无需等待 mPendingLoadCount
     QtConcurrent::run([this]() {
@@ -526,7 +644,9 @@ void ApplicationController::onInterferogramRunRequested(const InterferogramParam
         mMainWindow->processingMonitorPanel()->appendLog(QStringLiteral("干涉图正在生成，请等待当前任务完成"), "#E53935");
         return;
     }
-    mInterferogramSvc->setParams(params);
+    auto run=params;
+    if(!run.demPath.isEmpty() && !terrain::configure(mMainWindow,run.demPath,run.terrainProfile,true))return;
+    mInterferogramSvc->setParams(run);
     QtConcurrent::run([this]() { mInterferogramSvc->execute(); });
 }
 
@@ -573,6 +693,11 @@ void ApplicationController::runNextFilterUnwrap()
     auto& p=mPendingUnwrapParams;
     p.polarization=fp.polarization;
     if(p.outputDir.isEmpty())p.outputDir=QFileInfo(fp.inputProductId).absolutePath()+"/unwrap";
+    p.radarLookup.clear();
+    if(!p.mapGrid){
+        const auto file=QFileInfo(fp.inputProductId).dir().filePath("geocoded/S1_"+fp.polarization+"_radar_index.tif");
+        if(QFileInfo(file).isFile())p.radarLookup=file;
+    }
     p.phasePath.clear();p.coherencePath.clear();p.concentrationPath.clear();
     for(const auto& b:product.raw().bands){
         if(b.polarization!=p.polarization || b.ifgFile.isEmpty()!=p.mapGrid)continue;
@@ -600,10 +725,7 @@ void ApplicationController::onBaselineEstimateRequested()
 {
     RegistrationParams p = mMainWindow->collectRegParams();
     p.estimateBaseline = true;
-    mRegistrationSvc->setParams(p);
-    QtConcurrent::run([this]() {
-        mRegistrationSvc->execute();
-    });
+    onRegistrationRunRequested(p);
 }
 
 // ──────────────────────────────────────────────────────────
@@ -678,32 +800,7 @@ void ApplicationController::onSarProductOpenRequested(const QString& path)
         emit layerPanel->layerAddRequested(paths);
     }
 
-    // 元数据面板
-    SarMetadataPanel* metaPanel = mMainWindow->sarMetadataPanel();
-    if (metaPanel) {
-        metaPanel->setMetadata(sensorInfo.sensorType,
-            sensorInfo.acquisitionStart.toString("yyyy-MM-dd hh:mm"),
-            sarProductTypeToString(sensorInfo.productType),
-            sensorInfo.polarizations.join(","), sensorInfo.wavelength,
-            sensorInfo.rangeSpacing, sensorInfo.azimuthSpacing,
-            sensorInfo.nearRange, sensorInfo.farRange, sensorInfo.prf,
-            sensorInfo.centerFreq, sensorInfo.orbitDirection,
-            sensorInfo.relativeOrbit, sensorInfo.acquisitionMode);
-        QVector<QString> swNames;
-        QVector<double> swNearR, swFarR, swRgSpac;
-        for (const auto& b : bands) {
-            if (b.nearRange <= 0) continue;
-            if (!swNames.contains(b.subSwath)) {
-                swNames.append(b.subSwath);
-                swNearR.append(b.nearRange);
-                double farR = b.nearRange + (b.samplesPerBurst - 1) * b.rangeSpacing;
-                swFarR.append(farR);
-                swRgSpac.append(b.rangeSpacing);
-            }
-        }
-        if (swNames.size() > 1)
-            metaPanel->setBandRangeInfo(swNames, swNearR, swFarR, swRgSpac);
-    }
+    displaySar(path);
 
     // 监控面板
     if (monitor) {
@@ -758,6 +855,7 @@ void ApplicationController::shutdown()
 {
     if (mShuttingDown) return;
     mShuttingDown = true;
+    if(mGeoBusy){mGeocodingSvc->cancel();mGeoFuture.waitForFinished();}
 
     if (mMainWindow && mMainWindow->mapCanvasWidget()) {
         QgsMapCanvas* canvas = mMainWindow->mapCanvasWidget()->mapCanvas();

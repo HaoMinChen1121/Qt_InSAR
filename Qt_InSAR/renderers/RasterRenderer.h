@@ -4,6 +4,7 @@
 #include <QString>
 
 class QgsRasterLayer;
+struct TerrainProfile;
 
 class RasterRenderer
 {
@@ -12,6 +13,7 @@ public:
     /// _color → RGB 多波段直读, _phase → cyclic pseudo-color,
     /// _coh → [0,1] gray, else → 3σ-clip gray
     static void applyAutoRenderer(QgsRasterLayer* layer, const QString& layerName);
+    static void applyTerrain(QgsRasterLayer* layer,const QString& path,const TerrainProfile& profile);
 
 private:
     RasterRenderer() = delete;
