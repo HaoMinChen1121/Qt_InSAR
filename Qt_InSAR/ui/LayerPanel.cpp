@@ -251,7 +251,7 @@ void LayerPanel::onContextMenu(const QPoint& pos)
 
     QAction* elevation=nullptr;
     if(!item->parent() && id!="__group__")
-        elevation=menu.addAction(QStringLiteral("DEM / DSM 属性与显示…"));
+        elevation=menu.addAction(QStringLiteral("DEM / DSM 属性…"));
     QAction* selected = menu.exec(mTree->viewport()->mapToGlobal(pos));
     if (!selected) return;
 

@@ -298,7 +298,11 @@ void ApplicationController::wireConnections()
                     QgsProject::instance()->addMapLayer(layer);
                 }
                 newLayers.append(layer);
-                if(isTerrain)RasterRenderer::applyTerrain(layer,path,profile);
+                if(isTerrain){
+                    // Keep the native QGIS raster style independent of elevation metadata.
+                    layer->setCustomProperty("isTerrain",true);
+                    layer->setCustomProperty("terrainKind",profile.kind);
+                }
                 else RasterRenderer::applyAutoRenderer(layer, name);
                 QString layerType = QStringLiteral("Raster");
                 if (name.contains("_phase")) layerType = QStringLiteral("相位");
@@ -460,7 +464,9 @@ void ApplicationController::loadTerrain(const QString& path){
     for(auto layer:QgsProject::instance()->mapLayers()){
         auto raster=qobject_cast<QgsRasterLayer*>(layer);
         if(!raster || QFileInfo(raster->source())!=QFileInfo(path))continue;
-        RasterRenderer::applyTerrain(raster,path,profile);raster->triggerRepaint();found=true;
+        raster->setCustomProperty("isTerrain",true);
+        raster->setCustomProperty("terrainKind",profile.kind);
+        found=true;
         mMainWindow->layerPanel()->focusTerrain(layer->id(),profile.kind);
     }
     if(!found)emit mMainWindow->layerPanel()->layerAddRequested({path});
