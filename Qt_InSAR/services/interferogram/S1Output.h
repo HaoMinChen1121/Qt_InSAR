@@ -43,12 +43,18 @@ inline Pixel interpolate(const Grid& g,const Products& data,const std::vector<Z>
     if(weight<0.5)return {};
     return {float(c/weight),std::abs(ph)>0?float(std::arg(ph)):-9999.f,float(m/weight)};
 }
+struct MapStats {
+    int demMissing=0,projectionFailed=0,offGrid=0,noSupport=0;
+    double corrSum=0,cohSum=0;
+};
 inline int geocode(const Grid& g,Map& map,const Products& data,const std::vector<Z>& filtered,
-                   const QString& base,bool color,const Progress& progress) {
+                   const QString& base,bool color,MapStats& stats,const Progress& progress) {
     const int w=map.w,h=map.h;
-    auto coh=create(base+"_corr.tif",w,h,GDT_Float32,&map);
+    auto mask=create(base+"_validity.tif",w,h,GDT_Byte,&map);
+    std::vector<unsigned char> reason(w);
+    auto coh=create(base+"_coherence.tif",w,h,GDT_Float32,&map);
     auto phase=create(base+"_wrapped_phase.tif",w,h,GDT_Float32,&map);
-    auto concentration=create(base+"_phase_concentration.tif",w,h,GDT_Float32,&map);
+    auto concentration=create(base+"_corr.tif",w,h,GDT_Float32,&map);
     DS rgb(nullptr,GDALClose);
     if(color) {
         rgb=create(base+"_color.tif",w,h,GDT_Byte,&map,4);
@@ -69,9 +75,16 @@ inline int geocode(const Grid& g,Map& map,const Products& data,const std::vector
         for(int i=0;i<w;++i) {
             double t=g.seconds(g.h*g.ay*0.5),r=0;
             Pixel v;
-            if((map.heights.empty() || Map::valid(map.heights[j*w+i])) &&
-               g.master.locate({x[i],y[i],z[i]},t,r)) {
-                v=interpolate(g,data,filtered,((r-g.r0)/g.dr+0.5)/g.rx-0.5,(t/g.dt+0.5)/g.ay-0.5);
+            if(!map.heights.empty() && !Map::valid(map.heights[j*w+i])){++stats.demMissing;reason[i]=2;}
+            else if(!g.master.locate({x[i],y[i],z[i]},t,r)){++stats.projectionFailed;reason[i]=3;}
+            else {
+                const double u=((r-g.r0)/g.dr+0.5)/g.rx-0.5, row=(t/g.dt+0.5)/g.ay-0.5;
+                if(!(u>=0 && row>=0 && u<g.w-1 && row<g.h-1)){++stats.offGrid;reason[i]=4;}
+                else {
+                    v=interpolate(g,data,filtered,u,row);
+                    if(v.coherence<0){++stats.noSupport;reason[i]=5;}
+                    else {reason[i]=1;stats.cohSum+=v.coherence;stats.corrSum+=v.concentration;}
+                }
             }
             c[i]=v.coherence;p[i]=v.phase;m[i]=v.concentration;
             valid+=c[i]>=0;
@@ -81,12 +94,13 @@ inline int geocode(const Grid& g,Map& map,const Products& data,const std::vector
                 rgba[i]=col.red();rgba[i+w]=col.green();rgba[i+2*w]=col.blue();rgba[i+3*w]=col.alpha();
             }
         }
+        write(mask.get(),j,1,reason.data(),GDT_Byte);
         write(coh.get(),j,1,c.data(),GDT_Float32);write(phase.get(),j,1,p.data(),GDT_Float32);
         write(concentration.get(),j,1,m.data(),GDT_Float32);
         if(color)for(int k=0;k<4;++k)write(rgb.get(),j,1,rgba.data()+k*w,GDT_Byte,k+1);
     }
     check(valid>0,"Empty geocoded output. Check DEM coverage, orbit and time");
-    finish(coh);finish(phase);finish(concentration);if(color)finish(rgb);
+    finish(mask);finish(coh);finish(phase);finish(concentration);if(color)finish(rgb);
     return valid;
 }
 inline void saveReport(const QString& file,const QJsonObject& root) {
@@ -100,11 +114,31 @@ inline QJsonObject process(std::vector<Scene> scenes,const QString& pol,const QS
 #if !__has_include(<fftw3.h>)
     check(false,"S1 IW requires FFTW3f headers at build time");
 #endif
-    Grid g;g.init(scenes,params.rangeLooks,params.azimuthLooks,out.metadata.orbitSlave);
+    Grid g;g.init(scenes,params.rangeLooks,params.azimuthLooks,out.metadata.orbitSlave,out.metadata.orbitMaster);
+    qDebug()<<"[S1-IFG] orbit"<<out.metadata.orbitMaster.source<<out.metadata.orbitMaster.orbitFile<<out.metadata.orbitSlave.orbitFile;
+    if(out.metadata.orbitMaster.source!="precise")progress(0,"No POEORB in RegisteredSLC. Re-register with EOF for precise geometry.");
     check(!params.enableDifferential || (params.enableFlatEarth && !params.demPath.isEmpty()),
           "Differential mode requires flat-earth removal and an ellipsoidal DEM");
     check(!params.enableFlatEarth || g.slave.times.size()>=2,"Missing secondary orbit in registered QSAR");
     Map map;map.init(scenes,20.*g.ay,params.demPath);
+    const QString diag="diagnostics/S1_"+pol;
+    check(QDir(dir).mkpath("diagnostics"),"Cannot create diagnostics");
+    Reference ref{g,map,params.enableFlatEarth,params.enableDifferential};
+    ref.build([&](int pct,QString what){progress(pct/4,what);});
+    if(ref.enabled){
+        auto saveGrid=[&](QString suffix,void* values,GDALDataType type){
+            auto ds=create(dir+"/"+diag+suffix,ref.w,ref.h,type,nullptr);
+            write(ds.get(),0,ref.h,values,type);finish(ds);
+        };
+        auto model=[&](QString suffix,const std::vector<double>& values){
+            std::vector<float> phase(values.size());
+            for(size_t i=0;i<phase.size();++i)phase[i]=std::isfinite(values[i])?float(values[i]):-9999.f;
+            saveGrid(suffix,phase.data(),GDT_Float32);
+        };
+        model("_simulated_flat_phase.tif",ref.flat);
+        if(ref.terrain)model("_simulated_topo_phase.tif",ref.topo);
+        saveGrid("_solver_status.tif",ref.status.data(),GDT_Byte);
+    }
     QJsonArray swaths;
     Products products;
     {
@@ -113,9 +147,23 @@ inline QJsonObject process(std::vector<Scene> scenes,const QString& pol,const QS
             const auto& s=scenes[k];
             QJsonArray offsets;for(auto y:s.y)offsets.append(y);
             swaths.append(QJsonObject{{"iw",s.sw},{"firstColumn",s.x},{"burstFirstRows",offsets}});
-            accumulate(s,g,map,params.enableFlatEarth,params.enableDifferential,cells,
-                [&](int pct,QString what){progress(int((75*k+0.75*pct)/scenes.size()),what);});
+            accumulate(s,g,ref,cells,
+                [&](int pct,QString what){progress(25+int((50*k+0.50*pct)/scenes.size()),what);});
         }
+        auto stage=[&](QString name,bool flat){
+            auto ds=create(dir+"/"+diag+name,g.w,g.h,GDT_Float32,nullptr);
+            std::vector<float> row(g.w);
+            for(int y=0;y<g.h;++y){
+                for(int x=0;x<g.w;++x){
+                    const auto& cell=cells[y*g.w+x];
+                    row[x]=flat?cell.flatPhase:cell.rawPhase;
+                }
+                write(ds.get(),y,1,row.data(),GDT_Float32);
+            }
+            finish(ds);
+        };
+        stage("_raw_phase.tif",false);
+        if(ref.enabled)stage("_flat_removed_phase.tif",true);
         products.compute(g,cells);
     }
     progress(76,"Multilook");
@@ -134,7 +182,8 @@ inline QJsonObject process(std::vector<Scene> scenes,const QString& pol,const QS
     }
     auto filtered=sar::goldsteinFilter(products.ifg.data(),g.w,g.h,0.6,32,5,4096);
     check(filtered.size()==products.ifg.size(),"Goldstein filter failed");
-    const int valid=geocode(g,map,products,filtered,dir+"/"+geo,params.enableVisualization,
+    MapStats stats;
+    const int valid=geocode(g,map,products,filtered,dir+"/"+geo,params.enableVisualization,stats,
         [&](int pct,QString what){progress(80+pct/5,what);});
     auto band=[&](QString name,QString type,bool visible,bool projected=true){
         QsarBand b;b.subSwath="IW";b.polarization=pol;b.layerType=type;b.file=name;b.defaultVisible=visible;
@@ -149,9 +198,9 @@ inline QJsonObject process(std::vector<Scene> scenes,const QString& pol,const QS
     bool show=pol=="VV" || out.bands.isEmpty();
     band(radar+"_ifg.tif","complex",false,false);
     if(params.enableVisualization)band(geo+"_color.tif","phase_color",show);
-    band(geo+"_corr.tif","coherence",show);
+    band(geo+"_corr.tif","phase_concentration",show);
     band(geo+"_wrapped_phase.tif","phase",false);
-    band(geo+"_phase_concentration.tif","phase_concentration",false);
+    band(geo+"_coherence.tif","coherence",false);
 
     band(radar+"_coh.tif","coherence",false,false);
     QJsonObject record{{"polarization",pol},{"swaths",swaths},{"rangeLooks",g.rx},{"azimuthLooks",g.ay},
@@ -161,6 +210,23 @@ inline QJsonObject process(std::vector<Scene> scenes,const QString& pol,const QS
         {"terrainGeocoding",!map.heights.empty()},{"epsg",map.epsg},{"mapWidth",map.w},{"mapHeight",map.h},
         {"geotransform",QJsonArray{map.gt[0],map.gt[1],0,map.gt[3],0,map.gt[5]}},
         {"validMapPixels",valid},{"meanRadarCoherence",products.mean},{"validRadarCells",products.valid}};
+    record["version"]="6.1";
+    record["masterOrbit"]=out.metadata.orbitMaster.source;
+    record["slaveOrbit"]=out.metadata.orbitSlave.source;
+    record["masterEOF"]=out.metadata.orbitMaster.orbitFile;
+    record["slaveEOF"]=out.metadata.orbitSlave.orbitFile;
+    record["demPath"]=params.demPath;
+    record["corrEstimator"]="sum_cross_over_sum_magnitudes_5x5";
+    record["meanMapCorr"]=stats.corrSum/valid;
+    record["meanMapCoherence"]=stats.cohSum/valid;
+    record["solver"]=QJsonObject{{"dx",Reference::dx},{"dy",Reference::dy},
+        {"flatOnly",double(ref.counts[FlatOnly])},{"direct",double(ref.counts[Direct])},
+        {"bracketed",double(ref.counts[Bracketed])},{"demMissing",double(ref.counts[OutsideDem])},
+        {"noIntersection",double(ref.counts[NoIntersection])},{"noRoot",double(ref.counts[NoRoot])}};
+    record["rejections"]=QJsonObject{{"rawReferenceUnavailable",double(ref.skipped)},
+        {"rawZeroOrInvalid",double(ref.zeroSamples)},{"radarNoObservation",g.w*g.h-products.accepted},
+        {"radarWindow",products.accepted-products.valid},{"mapDemMissing",stats.demMissing},
+        {"mapProjection",stats.projectionFailed},{"mapOutsideGrid",stats.offGrid},{"mapNoSupport",stats.noSupport}};
     if(show)out.metadata.quality.meanCoherence=products.mean;
     qDebug()<<"[S1-IFG]"<<record;
     return record;

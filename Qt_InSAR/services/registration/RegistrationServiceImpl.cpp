@@ -1,5 +1,6 @@
 #include "RegistrationServiceImpl.h"
 #include "PipelineContext.h"
+#include "dataaccess/annotation/PreciseOrbit.h"
 #include "steps/TopsPairAudit.h"
 #include "strategy/StrategyFactory.h"
 #include "strategy/ProductDetector.h"
@@ -71,6 +72,26 @@ void RegistrationServiceImpl::execute() {
     RegistrationParams resolved = mParams;
     if (resolved.masterOrbitVectors.size()<2) resolved.masterOrbitVectors=master->orbitStateVectors();
     if (resolved.slaveOrbitVectors.size()<2) resolved.slaveOrbitVectors=slave->orbitStateVectors();
+    poe::Arc pm,ps;
+    try {
+        auto select=[](ISarProduct* product,const QString& path){
+            const auto ann=product->allAnnotations();
+            if(ann.isEmpty())throw std::runtime_error("Missing IW annotation");
+            const auto& id=ann.constBegin().value().identity;
+            return poe::find(path,id.missionId,id.startTime);
+        };
+        pm=select(master.data(),mProd);ps=select(slave.data(),sProd);
+        poe::require(pm.file.isEmpty()==ps.file.isEmpty(),"Incomplete POEORB pair. Supply both EOF files.");
+        if(!pm.file.isEmpty()){
+            resolved.masterOrbitVectors=pm.vectors;
+            resolved.slaveOrbitVectors=ps.vectors;
+        }
+        const QString label=pm.file.isEmpty()?QStringLiteral("POEORB 未匹配，使用原有轨道"):pm.file+" + "+ps.file;
+        qDebug()<<"[Orbit]"<<label;
+        emit progressChanged(0,label);
+    } catch(const std::exception& e){
+        mRunning=false;emit errorOccurred(QString::fromUtf8(e.what()));emit finished(false,{});return;
+    }
     sar::BaselineResult baseline;
     if (mParams.estimateBaseline) {
         baseline = sar::computeBaseline(
@@ -339,9 +360,13 @@ void RegistrationServiceImpl::execute() {
                 om.referenceTime = svs.first().utcTime.toString(Qt::ISODate);
             om.stateVectors = svs.toVector();
         };
-        fillOrbit(meta.orbitMaster, master->orbitStateVectors(), mSi.orbitDirection);
-        fillOrbit(meta.orbitSlave, slave->orbitStateVectors(),
+        fillOrbit(meta.orbitMaster, resolved.masterOrbitVectors, mSi.orbitDirection);
+        fillOrbit(meta.orbitSlave, resolved.slaveOrbitVectors,
                   slave->sensorInfo().orbitDirection);
+        if(!pm.file.isEmpty()){
+            meta.orbitMaster.source=meta.orbitSlave.source="precise";
+            meta.orbitMaster.orbitFile=pm.file;meta.orbitSlave.orbitFile=ps.file;
+        }
 
         // baseline (pair 级, 由两轨道在此计算 — 单一事实源)
         if (baseline.valid) {

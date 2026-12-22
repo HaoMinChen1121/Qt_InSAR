@@ -60,7 +60,7 @@ struct Grid {
     Track master,slave;
     double range(double x) const {return r0+dr*x;}
     double seconds(double y) const {return dt*y;}
-    void init(std::vector<Scene>& scenes,int rg,int az,const QsarOrbitMeta& secondary) {
+    void init(std::vector<Scene>& scenes,int rg,int az,const QsarOrbitMeta& secondary,const QsarOrbitMeta& primary={}) {
         check(!scenes.empty() && rg>0 && az>0,"Invalid looks or empty swath list");
         rx=rg;ay=az;
         const auto& first=scenes.front().xml;
@@ -94,12 +94,17 @@ struct Grid {
             }
         }
         check(w>0 && h>0 && qint64(w)*h<=70000000,"Radar grid too large. Increase multilook factors");
-        for(const auto& v:first.orbitList)
+        check((primary.source=="precise")== (secondary.source=="precise"),"Mixed precision orbit pair");
+        if(primary.source=="precise")check(!primary.stateVectors.empty() && !secondary.stateVectors.empty(),"Missing precise arc");
+        if(!primary.stateVectors.empty()){
+            for(const auto& v:primary.stateVectors)
+                master.add(epoch,micros(v.utcTime,v.subMsUs),{{v.x,v.y,v.z},{v.vx,v.vy,v.vz}});
+        }else for(const auto& v:first.orbitList)
             master.add(epoch,micros(v.utcTime,v.subMsUs),{{v.posX,v.posY,v.posZ},{v.velX,v.velY,v.velZ}});
-        if(!secondary.stateVectors.isEmpty() && !first.orbitList.isEmpty()) {
+        if(!secondary.stateVectors.isEmpty() && !master.times.empty()) {
             // The two time origins need only provide a nearby initial guess.
-            const qint64 base=micros(secondary.stateVectors.first().utcTime,secondary.stateVectors.first().subMsUs)
-                - qRound64(master.times.front()*1e6);
+            const auto& midpoint=secondary.stateVectors[secondary.stateVectors.size()/2];
+            const qint64 base=micros(midpoint.utcTime,midpoint.subMsUs)-qRound64(seconds(h*ay)*5e5);
             for(const auto& v:secondary.stateVectors)
                 slave.add(base,micros(v.utcTime,v.subMsUs),{{v.x,v.y,v.z},{v.vx,v.vy,v.vz}});
         }

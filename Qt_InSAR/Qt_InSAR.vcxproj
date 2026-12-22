@@ -203,6 +203,7 @@
     <QtMoc Include="services\IUnwrappingService.h" />
     <QtMoc Include="services\IGeocodingService.h" />
     <QtMoc Include="services\registration\RegistrationServiceImpl.h" />
+    <ClInclude Include="dataaccess\annotation\PreciseOrbit.h" />
     <ClInclude Include="services\interferogram\S1Grid.h" />
     <ClInclude Include="services\interferogram\S1Radar.h" />
     <ClInclude Include="services\interferogram\S1Output.h" />
