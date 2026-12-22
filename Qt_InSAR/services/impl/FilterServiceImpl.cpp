@@ -87,6 +87,12 @@ void FilterServiceImpl::execute()
         .arg(mParams.polarization).arg(mParams.goldsteinAlpha).arg(mParams.goldsteinWindowSize));
     auto filtered = sar::goldsteinFilter(ifg.data(), w, h,
         mParams.goldsteinAlpha, mParams.goldsteinWindowSize, 3, 4096);
+    if (filtered.size() != ifg.size()) {
+        mRunning = false;
+        emit errorOccurred(QStringLiteral("FFT 计划创建失败"));
+        emit finished(false, QString());
+        return;
+    }
     emit progressChanged(90, QStringLiteral("写出滤波产品..."));
 
     // ── 输出: filter/S1_XX_ifg_filtered.tif (复数) + 相位 tif ──

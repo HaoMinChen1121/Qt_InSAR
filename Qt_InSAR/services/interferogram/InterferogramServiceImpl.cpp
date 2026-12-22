@@ -9,6 +9,8 @@
 #include "steps/IWMerger.h"
 #include "steps/GeomTable.h"
 #include "steps/PhaseVisualizer.h"
+#include "S1Output.h"
+#include <QTemporaryDir>
 #include "dataaccess/impl/QsarIO.h"
 #include "dataaccess/SarProductFactory.h"
 #include "dataaccess/annotation/SlcAnnotation.h"
@@ -99,7 +101,7 @@ bool InterferogramServiceImpl::isRunning() const { return mRunning; }
 
 void InterferogramServiceImpl::execute()
 {
-    mRunning = true;
+    if (mRunning.exchange(true)) return;
     mCancelled = false;
 
     GDALAllRegister();
@@ -180,15 +182,6 @@ void InterferogramServiceImpl::execute()
 
     QString outputDir = mParams.outputDir;
     if (outputDir.isEmpty()) outputDir = QFileInfo(mParams.masterQsarPath).absolutePath();
-
-    // 准备子目录
-    QString deburstDir = outputDir + "/deburst";
-    QString flatDir = outputDir + "/flat";
-    QString diffDir = outputDir + "/diff";
-    QDir().mkpath(deburstDir);
-    QDir().mkpath(deburstDir + "/.tmp");   // 临时 burst 块 (deburst 后删除)
-    QDir().mkpath(flatDir);
-    QDir().mkpath(diffDir);
 
     QsarProduct qsar;
     qsar.productType = "Interferogram";
@@ -281,6 +274,76 @@ void InterferogramServiceImpl::execute()
         };
         qsar.history.append(rec);
     }
+
+    if (pairs.isEmpty() || masterQsar.bands.first().subSwath.startsWith("IW")) {
+        try {
+            s1ifg::check(!pairs.isEmpty(),"No matching swath and polarization");
+            s1ifg::check(masterProduct && slaveQsar.productType=="RegisteredSLC",
+                "Sentinel-1 IW requires original master SLC ZIP/SAFE and RegisteredSLC QSAR");
+            auto expected=QDateTime::fromString(slaveMeta.pair.masterTime,Qt::ISODate);
+            auto actual=QDateTime::fromString(meta.pair.masterTime,Qt::ISODate);
+            s1ifg::check(!actual.isValid() || !expected.isValid() || qAbs(actual.secsTo(expected))<=1,
+                "Wrong reference acquisition for registered secondary");
+            if(qsar.sourceMaster.isEmpty())qsar.sourceMaster=QFileInfo(mParams.masterQsarPath).completeBaseName();
+            if(qsar.sourceSlave.isEmpty())qsar.sourceSlave=QFileInfo(mParams.slaveQsarPath).completeBaseName();
+            meta.pair.masterId=qsar.sourceMaster;
+            meta.pair.slaveId=slaveMeta.pair.slaveId.isEmpty()?qsar.sourceSlave:slaveMeta.pair.slaveId;
+            const auto annotations=masterProduct->allAnnotations();
+            QMap<QString,std::vector<s1ifg::Scene>> groups;
+            for(const auto& p:pairs){
+                const QString sw=p.master.subSwath,pol=p.master.polarization,key=sw+"/"+pol;
+                s1ifg::check(annotations.contains(key),"Missing IW master annotation");
+                groups[pol].push_back({annotations.value(key),p.master.file,p.slave.file,sw});
+            }
+            auto order=groups.keys();
+            if(order.removeAll("VV"))order.prepend("VV");
+            s1ifg::check(QDir().mkpath(outputDir),"Cannot create output directory");
+            QTemporaryDir run(outputDir+"/S1_IFG_XXXXXX");
+            s1ifg::check(run.isValid() && QDir().mkpath(run.path()+"/radar") &&
+                QDir().mkpath(run.path()+"/geocoded"),"Cannot create output folders");
+            QJsonArray results;
+            for(int k=0;k<order.size();++k){
+                const auto pol=order[k];
+                results.append(s1ifg::process(groups[pol],pol,run.path(),qsar,mParams,
+                    [&](int pct,const QString& detail){
+                        s1ifg::check(!mCancelled,"Cancelled");
+                        emit progressChanged((k*100+pct)/order.size(),pol+" "+detail);
+                    }));
+            }
+            s1ifg::check(!mCancelled,"Cancelled");
+            qsar.stages<<"deburst"<<"merge"<<"geocode";
+            auto& rec=qsar.history.last();
+            rec.softwareVersion="6.0";
+            rec.params.remove("phaseAlign");rec.params.remove("dcMode");rec.params.remove("seamDebug");
+            rec.params.insert("demPath",mParams.demPath);
+            rec.params.insert("goldsteinAlpha",0.6);
+            rec.params.insert("coherenceWindow",5);
+            meta.quality.detailFile="ifg_geometry.json";
+            s1ifg::saveReport(run.path()+"/"+meta.quality.detailFile,{{"products",results}});
+            auto prefix=QFileInfo(mParams.outputPrefix).fileName();
+            if(prefix.isEmpty())prefix="interferogram";
+            auto path=run.path()+"/"+prefix+".qsar";
+            s1ifg::check(QsarIO::write(path,qsar),"Cannot save interferogram QSAR");
+            run.setAutoRemove(false);
+            mRunning=false;
+            emit progressChanged(100,QStringLiteral("IW 干涉与地理编码完成"));
+            emit finished(true,path);
+        } catch(const std::exception& e) {
+            mRunning=false;
+            emit errorOccurred(QString::fromUtf8(e.what()));
+            emit finished(false,QString());
+        }
+        return;
+    }
+
+    // 准备子目录
+    QString deburstDir = outputDir + "/deburst";
+    QString flatDir = outputDir + "/flat";
+    QString diffDir = outputDir + "/diff";
+    QDir().mkpath(deburstDir);
+    QDir().mkpath(deburstDir + "/.tmp");   // 临时 burst 块 (deburst 后删除)
+    QDir().mkpath(flatDir);
+    QDir().mkpath(diffDir);
 
     int succeeded = 0;
     for (int i = 0; i < pairs.size(); ++i) {

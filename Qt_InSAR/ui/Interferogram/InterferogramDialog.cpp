@@ -92,30 +92,30 @@ InterferogramDialog::InterferogramDialog(QWidget* parent) : QDialog(parent)
     // ===== Tab 1: 干涉图 =====
     QWidget* tab1 = new QWidget;
     QFormLayout* f1 = new QFormLayout(tab1);
-    mRangeLooks = new QSpinBox; mRangeLooks->setRange(1, 32); mRangeLooks->setValue(4);
+    mRangeLooks = new QSpinBox; mRangeLooks->setRange(1, 32); mRangeLooks->setValue(20);
     f1->addRow(tr("距离向多视比:"), mRangeLooks);
     mAzimuthLooks = new QSpinBox; mAzimuthLooks->setRange(1, 32); mAzimuthLooks->setValue(4);
     f1->addRow(tr("方位向多视比:"), mAzimuthLooks);
-    mAzRampCorr = new QCheckBox(tr("deburst 方位时间校正"));
+    mAzRampCorr = new QCheckBox(tr("[非 S1 IW] deburst 方位时间校正"));
     mAzRampCorr->setChecked(true);
     mAzRampCorr->setToolTip(tr("去除逐 burst 残余方位斜坡, 保证 burst 拼接处相位连续 (TOPSAR)"));
     f1->addWidget(mAzRampCorr);
-    mPhaseAlign = new QCheckBox(tr("IW 拼接相位一致性对齐"));
+    mPhaseAlign = new QCheckBox(tr("[非 S1 IW] IW 拼接相位一致性对齐"));
     mPhaseAlign->setChecked(true);
     mPhaseAlign->setToolTip(tr("合并产品中子条带重叠区鲁棒估计常数+线性相位差并校正, 消除边界相位台阶"));
     f1->addWidget(mPhaseAlign);
     mVisColor = new QCheckBox(tr("生成 HSV 彩色渲染 (默认展示)"));
     mVisColor->setChecked(true);
-    mVisColor->setToolTip(tr("visualization/ 下生成彩色 GeoTIFF: 色相=相位, 饱和度=相干性, 亮度=幅度"));
+    mVisColor->setToolTip(tr("S1 IW 彩色 GeoTIFF 使用相位色相和相干性亮度"));
     f1->addWidget(mVisColor);
     tabs->addTab(tab1, tr("干涉图"));
 
     // ===== Tab 2: 去平地 =====
     QWidget* tab2 = new QWidget;
     QFormLayout* f2 = new QFormLayout(tab2);
-    mEnableFlat = new QCheckBox(tr("启用去平地 (合并产品逐列几何)"));
+    mEnableFlat = new QCheckBox(tr("启用去平地"));
     mEnableFlat->setChecked(true);
-    mEnableFlat->setToolTip(tr("φ_flat = −4π/λ·B∥·sinθ(R), R/θ 由几何表逐列计算"));
+    mEnableFlat->setToolTip(tr("S1 IW 使用主辅轨道斜距差，在复数多视前补偿"));
     f2->addWidget(mEnableFlat);
     mIncAngleLabel = new QLabel(tr("入射角: (选择主产品后自动获取)"), this);
     f2->addWidget(mIncAngleLabel);
@@ -125,8 +125,9 @@ InterferogramDialog::InterferogramDialog(QWidget* parent) : QDialog(parent)
     QWidget* tab3 = new QWidget;
     QFormLayout* f3 = new QFormLayout(tab3);
     mEnableDiff = new QCheckBox(tr("启用差分 (DEM 地形相位去除)"));
-    mEnableDiff->setChecked(true);
+    mEnableDiff->setChecked(false);
     f3->addWidget(mEnableDiff);
+    f3->addRow(new QLabel(tr("S1 IW 使用带坐标系的椭球高 DEM（米）进行地理编码。\n勾选差分需同时启用去平地。无 DEM 时仅作椭球定位。")));
     mDiffDemPath = new QLineEdit;
     QPushButton* demBrowse = new QPushButton(tr("浏览..."));
     QHBoxLayout* demLayout = new QHBoxLayout;
@@ -156,7 +157,7 @@ InterferogramDialog::InterferogramDialog(QWidget* parent) : QDialog(parent)
     mAutoLoad = new QCheckBox(tr("完成后自动加载可见图层"));
     mAutoLoad->setChecked(true);
     f4->addWidget(mAutoLoad);
-    mLegacyPerIw = new QCheckBox(tr("保留逐子条带中间输出 (兼容旧流程)"));
+    mLegacyPerIw = new QCheckBox(tr("[非 S1 IW] 保留逐子条带中间输出 (兼容旧流程)"));
     mLegacyPerIw->setChecked(false);
     mLegacyPerIw->setToolTip(tr("从合并产品按列切片生成 legacy_iw/ 下的逐 IW flat/diff (边缘缺重叠列)"));
     f4->addWidget(mLegacyPerIw);

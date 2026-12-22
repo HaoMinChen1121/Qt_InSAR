@@ -29,6 +29,8 @@ void RasterRenderer::applyAutoRenderer(QgsRasterLayer* layer,
 
     if (layerName.contains(QStringLiteral("_color")))
         applyColorRgb(layer);
+    else if (layerName.contains("_corr") || layerName.contains("_phase_concentration"))
+        applyCoherenceGray(layer);
     else if (layerName.contains(QStringLiteral("_phase")))
         applyPhaseCyclic(layer);
     else if (layerName.contains(QStringLiteral("_coh")))
@@ -117,6 +119,7 @@ void RasterRenderer::applyColorRgb(QgsRasterLayer* layer)
     if (!provider) return;
     QgsMultiBandColorRenderer* renderer =
         new QgsMultiBandColorRenderer(provider, 1, 2, 3);
+    if (provider->bandCount() == 4) renderer->setAlphaBand(4);
     layer->setRenderer(renderer);
 }
 

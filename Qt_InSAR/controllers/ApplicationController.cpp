@@ -278,7 +278,7 @@ void ApplicationController::wireConnections()
                 RasterRenderer::applyAutoRenderer(layer, name);
                 QString layerType = QStringLiteral("Raster");
                 if (name.contains("_phase")) layerType = QStringLiteral("相位");
-                else if (name.contains("_coh")) layerType = QStringLiteral("相干性");
+                else if (name.contains("_coh") || name.contains("_corr")) layerType = QStringLiteral("相干性");
                 layerPanel->onLayerLoaded(layer->id(), name,
                     layerType, groupName);
                 qDebug() << "[InSAR] Layer loaded:" << name;
@@ -518,6 +518,10 @@ void ApplicationController::onRegistrationRunRequested(const RegistrationParams&
 
 void ApplicationController::onInterferogramRunRequested(const InterferogramParams& params)
 {
+    if (mInterferogramSvc->isRunning()) {
+        mMainWindow->processingMonitorPanel()->appendLog(QStringLiteral("干涉图正在生成，请等待当前任务完成"), "#E53935");
+        return;
+    }
     mInterferogramSvc->setParams(params);
     QtConcurrent::run([this]() { mInterferogramSvc->execute(); });
 }
