@@ -2,6 +2,8 @@
 #include "dataaccess/annotation/SlcAnnotationReader.h"
 #include <QTemporaryDir>
 #include <cassert>
+#include "dataaccess/impl/QsarIO.h"
+#include "dataaccess/annotation/PreciseOrbit.h"
 using namespace s1ifg;
 int main(int argc,char** argv){
     assert(argc==8);
@@ -10,6 +12,10 @@ int main(int argc,char** argv){
     s.add(1,2,1);s.add(-2,-1,1);
     assert(std::abs(s.coherence()-0.8)<1e-8);
     s.add(0,1,1);assert(s.used==2);
+    Grid testGrid;testGrid.w=testGrid.h=5;
+    Cell cell;cell.used=2;cell.cross=Z(s.cross);cell.p=s.p;cell.q=s.q;
+    Products testProducts;testProducts.compute(testGrid,std::vector<Cell>(25,cell));
+    assert(std::abs(testProducts.coh[12]-.8)<1e-6 && testProducts.concentration[12]==1);
     Sums ph;ph.add({0,1},1,{0,-1});assert(ph.cross==D(1,0));
     Grid tiny;tiny.w=tiny.h=2;
     Products prod;prod.coh={0,1,1,1};prod.concentration=prod.coh;
@@ -26,13 +32,42 @@ int main(int argc,char** argv){
         if(i==2)for(auto v:a.orbitList)
             second.stateVectors.append(OrbitStateVector{v.utcTime,0,v.posX,v.posY,v.posZ,v.velX,v.velY,v.velZ,v.subMsUs});
     }
+    double z=0;
+    auto slope=[](double h,double& v){v=4200-1.1*h;return Direct;};
+    assert(solveHeight(slope,0,z)==Bracketed && std::abs(z-2000)<0.5);
+    assert(solveHeight([](double,double&){return OutsideDem;},0,z)==OutsideDem);
+    if(qEnvironmentVariableIsSet("INSAR_POEORB_DIR")){
+        const auto& id=scenes[0].xml.identity;
+        auto pm=poe::find(".",id.missionId,id.startTime);
+        auto ps=poe::find(".",id.missionId,id.startTime.addDays(12));
+        qDebug()<<"POEORB"<<pm.file<<ps.file;
+        assert(pm.vectors.size()>=18 && ps.vectors.size()>=18 && pm.file!=ps.file);
+        bool caught=false;
+        try{poe::find(".",id.missionId,id.startTime.addDays(1));}catch(std::exception&){caught=true;}
+        assert(caught);
+        Grid precise;auto copy=scenes;QsarOrbitMeta masterArc,slaveArc;
+        masterArc.source=slaveArc.source="precise";
+        masterArc.stateVectors=pm.vectors.toVector();slaveArc.stateVectors=ps.vectors.toVector();
+        QTemporaryDir tmp;QsarProduct product;
+        masterArc.orbitFile=pm.file;slaveArc.orbitFile=ps.file;
+        product.metadata.orbitMaster=masterArc;product.metadata.orbitSlave=slaveArc;
+        assert(QsarIO::write(tmp.path()+"/reg.qsar",product));
+        auto read=QsarIO::read(tmp.path()+"/reg.qsar");
+        assert(read.metadata.orbitSlave.orbitFile==ps.file && read.metadata.orbitMaster.orbitFile==pm.file);
+        assert(read.metadata.orbitMaster.stateVectors.first().utcTime==pm.vectors.first().utcTime);
+        precise.init(copy,20,4,read.metadata.orbitSlave,read.metadata.orbitMaster);
+        State sat;assert(precise.master(12,sat));
+        double plane=0,relief=0,seed=0;Map placeholder;
+        Reference ref{precise,placeholder,true,false};
+        assert(ref.knot(sat,12,870000,plane,relief,seed)==FlatOnly && std::isfinite(plane) && relief==0);
+    }
     Grid g;g.init(scenes,20,4,second);
     Map map;map.init(scenes,80,{});
     qDebug()<<g.w<<g.h<<map.epsg<<map.w<<map.h;
     assert(map.epsg==32643);
     for(auto& a:scenes)qDebug()<<a.sw<<a.x<<a.y.front()<<a.y.back();
     Reference ref{g,map,true,false};
-    ref.prepare(1000);assert(std::isfinite(ref.value(2000,1000)));
+    double simulated=0,relief=0,seed=0;
     State sat; double t=g.seconds(1000), rs=0;
     Vec point{};
     assert(g.master(t,sat) && ground(sat,g.range(2016),0,point));
@@ -40,7 +75,8 @@ int main(int argc,char** argv){
     // Independent synthetic propagation phases at an exact reference knot.
     auto m=std::polar(1.,-2*tau*g.range(2016)/g.lambda);
     auto slave=std::polar(1.,-2*tau*rs/g.lambda);
-    assert(std::abs(std::arg(m*std::conj(slave)*std::polar(1.,ref.value(2016,1000))))<1e-6);
+    assert(ref.knot(sat,g.seconds(1000),g.range(2016),simulated,relief,seed)==FlatOnly);
+    assert(std::abs(std::arg(m*std::conj(slave)*std::polar(1.,-simulated)))<1e-6);
     auto asf=openRaster(argv[7]);double gt[6];assert(asf->GetGeoTransform(gt)==CE_None);
     int both=0,either=0;
     std::vector<float> row(asf->GetRasterXSize());
@@ -83,6 +119,18 @@ int main(int argc,char** argv){
         OrbitStateVector{v.utcTime,0,v.posX,v.posY,v.posZ,v.velX,v.velY,v.velZ,v.subMsUs});
     auto result=process(scenes,"VV",dir.path(),out,params,[](int,QString){});
     assert(result["meanRadarCoherence"].toDouble()>.99999);
+    assert(result["meanMapCorr"].toDouble()>.9999 && result["meanMapCoherence"].toDouble()>.9999);
+    auto reasons=result["rejections"].toObject();
+    int total=result["validMapPixels"].toInt();
+    for(auto key:reasons.keys())if(key.startsWith("map"))total+=reasons[key].toInt();
+    assert(total==result["mapWidth"].toInt()*result["mapHeight"].toInt());
+    for(auto file:{"geocoded/S1_VV_corr.tif","geocoded/S1_VV_coherence.tif","diagnostics/S1_VV_raw_phase.tif",
+        "diagnostics/S1_VV_flat_removed_phase.tif","diagnostics/S1_VV_solver_status.tif",
+        "diagnostics/S1_VV_simulated_flat_phase.tif","diagnostics/S1_VV_simulated_topo_phase.tif"})
+        assert(openRaster(dir.path()+"/"+file));
+    assert(out.bands.first().cohFile=="radar/S1_VV_coh.tif");
+    auto mask=openRaster(dir.path()+"/geocoded/S1_VV_validity.tif");
+    assert(mask->GetRasterBand(1)->GetRasterDataType()==GDT_Byte);
     auto d=openRaster(dir.path()+"/geocoded/S1_VV_wrapped_phase.tif");
     double lo,hi,avg,sd;
     assert(d->GetRasterBand(1)->ComputeStatistics(false,&lo,&hi,&avg,&sd,nullptr,nullptr)==CE_None);

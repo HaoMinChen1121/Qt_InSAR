@@ -50,6 +50,7 @@ struct QsarBaseline {
 
 // 轨道 (产品级, master/slave 各一份)
 struct QsarOrbitMeta {
+    QString orbitFile;
     QString source;                 // "annotation" / "precise"
     QString direction;              // "Ascending" / "Descending"
     QString referenceTime;          // ISO 首状态向量 UTC 时间

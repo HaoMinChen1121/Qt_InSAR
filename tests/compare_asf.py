@@ -43,7 +43,7 @@ print("ASF valid, mean, median", valid.sum(), np.nanmean(c,dtype=float), np.nanm
 if args.unw:
     phase_stats("ASF wrapped minus unwrapped",phase,aligned(args.unw),valid)
 if args.ours:
-    for metric in ("corr","phase_concentration"):
+    for metric in ("corr","coherence" if (args.ours/"S1_VV_coherence.tif").exists() else "phase_concentration"):
         x = aligned(args.ours / ("S1_VV_"+metric+".tif"))
         hit = np.isfinite(x)
         common = hit & valid
