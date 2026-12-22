@@ -55,6 +55,12 @@ struct GoldFilterCtx
     // 元素无法用圆括号初始化, C3074)
     std::vector<std::complex<float>> fftBuf;
 #endif
+    ~GoldFilterCtx() {
+#if HAS_FFTW
+        if(fwd)fftwf_destroy_plan(fwd);
+        if(inv)fftwf_destroy_plan(inv);
+#endif
+    }
     std::vector<float> mag;
 };
 
@@ -106,7 +112,7 @@ std::vector<std::complex<float>> goldsteinFilter(
     if (tile < patch) tile = patch;
 
     GoldFilterCtx ctx;
-    if (!ensurePlans(ctx, patch)) return out;
+    if (!ensurePlans(ctx, patch)) return {};
     std::vector<float>& mag = ctx.mag;
     mag.resize(static_cast<size_t>(patch) * patch);
 
@@ -167,10 +173,11 @@ std::vector<std::complex<float>> goldsteinFilter(
                     else if (smoothWin == 5) smoothMagnitude<5>(mag.data(), patch);
                     else smoothMagnitude<3>(mag.data(), patch);
 
+                    const float peak=*std::max_element(mag.begin(),mag.end());
                     for (int i = 0; i < patch * patch; ++i) {
                         const float m = mag[i];
                         const float g = m > 1e-12f
-                            ? std::pow(m, static_cast<float>(alpha)) / m : 0.0f;
+                            ? std::pow(m/peak, static_cast<float>(alpha)) : 0.0f;
                         ctx.fftBuf[i] *= g;
                     }
                     fftwf_execute_dft(ctx.inv,

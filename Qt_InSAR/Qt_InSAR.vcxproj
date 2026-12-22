@@ -203,6 +203,9 @@
     <QtMoc Include="services\IUnwrappingService.h" />
     <QtMoc Include="services\IGeocodingService.h" />
     <QtMoc Include="services\registration\RegistrationServiceImpl.h" />
+    <ClInclude Include="services\interferogram\S1Grid.h" />
+    <ClInclude Include="services\interferogram\S1Radar.h" />
+    <ClInclude Include="services\interferogram\S1Output.h" />
     <QtMoc Include="services\interferogram\InterferogramServiceImpl.h" />
     <ClInclude Include="services\interferogram\PipelineContext.h" />
     <ClInclude Include="services\interferogram\steps\IIfgStep.h" />

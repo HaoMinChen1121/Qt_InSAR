@@ -23,7 +23,8 @@ QJsonObject orbitToJson(const QsarOrbitMeta& o)
     QJsonArray svs;
     for (const auto& sv : o.stateVectors) {
         QJsonObject so;
-        so["t"] = sv.utcTime.toString(Qt::ISODate);
+        so["t"] = sv.utcTime.toString(Qt::ISODateWithMs);
+        so["subMsUs"] = sv.subMsUs;
         so["pos"] = QJsonArray{ sv.x, sv.y, sv.z };
         so["vel"] = QJsonArray{ sv.vx, sv.vy, sv.vz };
         svs.append(so);
@@ -44,6 +45,7 @@ QsarOrbitMeta orbitFromJson(const QJsonObject& jo)
     for (const auto& v : svs) {
         const QJsonObject so = v.toObject();
         OrbitStateVector sv;
+        sv.subMsUs = so["subMsUs"].toInt();
         sv.utcTime = QDateTime::fromString(so["t"].toString(), Qt::ISODate);
         const QJsonArray pos = so["pos"].toArray();
         const QJsonArray vel = so["vel"].toArray();

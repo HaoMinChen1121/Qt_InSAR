@@ -2,6 +2,7 @@
 #define INTERFEROGRAMSERVICEIMPL_H
 
 #include "services/IInterferogramService.h"
+#include <atomic>
 
 class InterferogramServiceImpl : public IInterferogramService
 {
@@ -16,8 +17,8 @@ public:
 
 private:
     InterferogramParams mParams;
-    bool mRunning = false;
-    bool mCancelled = false;
+    std::atomic_bool mRunning{false};
+    std::atomic_bool mCancelled{false};
 };
 
 #endif // INTERFEROGRAMSERVICEIMPL_H
