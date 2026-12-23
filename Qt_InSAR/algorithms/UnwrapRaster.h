@@ -51,16 +51,21 @@ inline QString run(const UnwrappingParams& p,const Progress& progress){
         return values;
     };
     progress(1);
+    std::vector<unsigned char> reasons;
     auto phase=read(p.phasePath),weight=read(p.coherencePath);
     {
+        reasons.resize(w*h);
         auto concentration=read(p.concentrationPath);
         std::vector<float> mask;
         if(!p.maskPath.isEmpty())mask=read(p.maskPath);
         for(int i=0;i<w*h;++i){
             float c=weight[i],k=concentration[i];
-            bool valid=std::abs(phase[i])<=3.141594 && c>=p.coherenceThreshold && c<=1 &&
-                       k>=p.concentrationThreshold && k<=1 && (mask.empty() || mask[i]>0);
-            weight[i]=valid?c*k:0.f;
+            // Mutually exclusive first rejection, also for NaN and zero weights.
+            reasons[i]=!mask.empty() && !(mask[i]>0)?1:
+                !(std::abs(phase[i])<=3.141594)?2:
+                !(c>=0 && c<=1 && k>=0 && k<=1)?3:
+                c<p.coherenceThreshold?4:k<p.concentrationThreshold?5:!(c*k>0)?6:0;
+            weight[i]=reasons[i]?0.f:c*k;
         }
     }
     auto r=solve(phase,weight,w,h,p.minRegionSize,progress);
@@ -76,6 +81,7 @@ inline QString run(const UnwrappingParams& p,const Progress& progress){
         require(bool(dst),file);
         if(p.mapGrid)require(dst->SetSpatialRef(&crs)==CE_None && dst->SetGeoTransform(gt)==CE_None,file);
         auto b=dst->GetRasterBand(1);
+        if(type==GDT_Int32)require(b->SetNoDataValue(file.endsWith("_components.tif")?0:-2147483647)==CE_None,file);
         if(type==GDT_Float32)require(b->SetNoDataValue(-9999)==CE_None && b->SetUnitType("rad")==CE_None,file);
         require(b->RasterIO(GF_Write,0,0,w,h,data,w,h,type,0,0)==CE_None,file);
         CPLErrorReset();dst.reset();require(CPLGetLastErrorType()<CE_Failure,file);
@@ -83,12 +89,34 @@ inline QString run(const UnwrappingParams& p,const Progress& progress){
     const auto file=base+"_unw_phase.tif";
     write(file,phase.data(),GDT_Float32);
     write(base+"_mask.tif",r.mask.data(),GDT_Byte);
+    write(base+"_components.tif",r.components.data(),GDT_Int32);
+    write(base+"_rewrap_error.tif",r.residual.data(),GDT_Float32);
+    write(base+"_cycles_right.tif",r.rightCycles.data(),GDT_Int32);
+    write(base+"_cycles_down.tif",r.downCycles.data(),GDT_Int32);
+    int counts[8]={},candidates=0;
+    for(int i=0;i<w*h;++i){
+        if(!reasons[i] && !r.mask[i])reasons[i]=7;
+        ++counts[reasons[i]];
+        for(int v:{r.rightCycles[i],r.downCycles[i]})
+            if(v!=-2147483647 && v!=0)++candidates;
+    }
+    write(base+"_reason.tif",reasons.data(),GDT_Byte);
+    const char* names[]={"kept","externalMask","invalidPhase","invalidQuality","lowCoherence",
+                         "lowConcentration","zeroWeight","otherComponent"};
+    QJsonObject causes;
+    for(int i=0;i<8;++i)causes[QString::number(i)+"_"+names[i]]=counts[i];
     QJsonObject info{{"algorithm","quality-guided maximum spanning tree v6.2"},{"mapGrid",p.mapGrid},
         {"phase",p.phasePath},{"coherence",p.coherencePath},{"concentration",p.concentrationPath},
         {"externalMask",p.maskPath},{"coherenceMin",p.coherenceThreshold},{"concentrationMin",p.concentrationThreshold},
         {"eligible",r.eligible},{"regions",r.regions},{"kept",r.kept},{"referenceColumn",r.reference%w},
         {"referenceRow",r.reference/w},{"referencePhaseRad",r.referencePhase},{"rewrapRmseRad",r.rewrapRmse},
         {"edges",r.edges},{"edgesOverPi",r.conflicts}};
+    info["version"]="6.4.2";
+    info["minimumRegionSize"]=p.minRegionSize;
+    info["reasonCounts"]=causes;
+    info["cycleCandidateEdges"]=candidates;
+    info["secondLargestPixels"]=r.secondLargest;
+    info["componentPolicy"]="4-neighbour, largest only";
     info["radarLookup"]=p.radarLookup;info["output"]=QFileInfo(file).fileName();
     QSaveFile report(dir.path()+"/unwrap_quality.json");
     auto bytes=QJsonDocument(info).toJson();

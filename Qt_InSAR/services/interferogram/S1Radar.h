@@ -3,6 +3,7 @@
 #include "S1Grid.h"
 #include <functional>
 #include <QDebug>
+#include <QJsonObject>
 
 namespace s1ifg {
 using Progress=std::function<void(int,const QString&)>;
@@ -10,7 +11,7 @@ struct Cell {
     Z cross{};
     float rawPhase=-9999,flatPhase=-9999;
     float p=0,q=0;
-    int used=0,margin=0;
+    int used=0,margin=0,owner=0;
 };
 struct Sums {
     D cross{},raw{},flatRemoved{};
@@ -24,6 +25,19 @@ struct Sums {
     }
     double coherence() const {return p>0 && q>0 ? std::min(1.,std::abs(cross)/std::sqrt(p*q)) : 0.;}
 };
+struct PhaseCheck {
+    int n=0;
+    double square=0,peak=0;
+    void add(double v){
+        if(!std::isfinite(v))return;
+        ++n;square+=v*v;peak=std::max(peak,std::abs(v));
+    }
+    QJsonObject json()const{
+        QJsonObject o{{"samples",n}};
+        if(n){o["rmseRad"]=std::sqrt(square/n);o["maxAbsRad"]=peak;}
+        return o;
+    }
+};
 struct Reference {
     const Grid& g;
     const Map& map;
@@ -33,6 +47,52 @@ struct Reference {
     std::vector<double> flat,topo;
     std::vector<unsigned char> status;
     qint64 counts[8]={},skipped=0,zeroSamples=0;
+    PhaseCheck planeRotation,reliefRotation;
+    // Independent zero-Doppler root search, without Track::locate or its Newton seed.
+    double rangeByBisection(Vec target)const{
+        const auto& orbit=g.slave;
+        double lo=orbit.times.front(),hi=orbit.times.back();
+        auto doppler=[&](double t){
+            State state;
+            if(!orbit(t,state))return double(NAN);
+            return (target-state.pos).dot(state.vel);
+        };
+        if(!(doppler(lo)>=0 && doppler(hi)<=0))return NAN;
+        for(int i=0;i<40;++i){
+            const double mid=(lo+hi)*.5;
+            if(doppler(mid)>0)lo=mid;else hi=mid;
+        }
+        State s;
+        if(!orbit((lo+hi)*.5,s))return NAN;
+        return (target-s.pos).norm();
+    }
+    // Re-solve at withheld full-resolution coordinates off the interpolation knots.
+    QJsonObject audit()const{
+        PhaseCheck f,h,planeCheck,heightCheck;
+        int attempted=0;
+        if(enabled)for(int y=dy/2;y<g.h*g.ay;y+=dy*16){
+            State sat;double t=g.seconds(y);
+            if(!g.master(t,sat))continue;
+            for(int x=dx/2;x<g.w*g.rx;x+=dx*16){
+                ++attempted;
+                double plane=NAN,relief=NAN,seed=0;
+                const auto code=knot(sat,t,g.range(x),plane,relief,seed);
+                Vec ground0,groundH;
+                const double range=g.range(x);
+                if(!ground(sat,range,0,ground0))continue;
+                const double r0=rangeByBisection(ground0);
+                planeCheck.add(plane-2*tau*(r0-range)/g.lambda);
+                if(terrain && (code==Direct || code==Bracketed) && ground(sat,range,seed,groundH)){
+                    const double rh=rangeByBisection(groundH);
+                    heightCheck.add(relief-2*tau*(rh-r0)/g.lambda);
+                }
+                f.add(sample(flat,x,y)-plane);
+                if(terrain && (code==Direct || code==Bracketed))h.add(sample(topo,x,y)-relief);
+            }
+        }
+        return {{"attempted",attempted},{"flatBisection",planeCheck.json()},{"topoBisection",heightCheck.json()},{"flatInterpolation",f.json()},{"topoInterpolation",h.json()},
+                {"flatRotation",planeRotation.json()},{"topoRotation",reliefRotation.json()}};
+    }
     Status knot(const State& sat,double t,double r,double& plane,double& relief,double& seed) const {
         Vec point{};
         if(!ground(sat,r,0,point))return NoIntersection;
@@ -125,6 +185,12 @@ inline void accumulate(const Scene& s,const Grid& g,Reference& ref,
                                 auto& bucket=sums[(gx+k)/g.rx];
                                 const int before=bucket.used;
                                 bucket.add(master[idx],slave[idx],rot,plane);
+                                if(ref.enabled && bucket.used>before && y%64==3 && (gx+k)%128==15){
+                                    // Before multilooking, test each applied phasor separately.
+                                    ref.planeRotation.add(std::remainder(std::arg(plane)+ref.sample(ref.flat,gx+k,y),tau));
+                                    if(ref.terrain)ref.reliefRotation.add(std::remainder(
+                                        std::arg(rot*std::conj(plane))+ref.sample(ref.topo,gx+k,y),tau));
+                                }
                                 if(before==bucket.used)++ref.zeroSamples;
                             }
                         }else ref.skipped+=n;
@@ -142,7 +208,7 @@ inline void accumulate(const Scene& s,const Grid& g,Reference& ref,
                     if(sum.used*2>=g.rx*g.ay &&
                        (sum.used>cell.used || (sum.used==cell.used && margin>cell.margin))) {
                         cell={Z(sum.cross),sum.raw==D{}?-9999.f:float(std::arg(sum.raw)),
-                              sum.flatRemoved==D{}?-9999.f:float(std::arg(sum.flatRemoved)),float(sum.p),float(sum.q),sum.used,margin};
+                              sum.flatRemoved==D{}?-9999.f:float(std::arg(sum.flatRemoved)),float(sum.p),float(sum.q),sum.used,margin,100*s.sw.right(1).toInt()+b+1};
                     }
                     sum={};
                 }

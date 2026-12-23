@@ -174,6 +174,15 @@ inline QJsonObject process(std::vector<Scene> scenes,const QString& pol,const QS
         };
         stage("_raw_phase.tif",false);
         if(ref.enabled)stage("_flat_removed_phase.tif",true);
+        {
+            auto ds=create(dir+"/"+diag+"_owner.tif",g.w,g.h,GDT_Int32,nullptr);
+            std::vector<int> ids(g.w);
+            for(int y=0;y<g.h;++y){
+                for(int x=0;x<g.w;++x)ids[x]=cells[y*g.w+x].owner;
+                write(ds.get(),y,1,ids.data(),GDT_Int32);
+            }
+            finish(ds);
+        }
         products.compute(g,cells);
     }
     progress(76,"Multilook");
@@ -223,7 +232,9 @@ inline QJsonObject process(std::vector<Scene> scenes,const QString& pol,const QS
         {"geotransform",QJsonArray{map.gt[0],map.gt[1],0,map.gt[3],0,map.gt[5]}},
         {"validMapPixels",valid},{"meanRadarCoherence",products.mean},{"validRadarCells",products.valid}};
     record["radarLookup"]=geo+"_radar_index.tif";
-    record["version"]="6.4.1";
+    record["version"]="6.4.2";
+    record["referenceChecks"]=ref.audit();
+    record["radarOwner"]=diag+"_owner.tif";
     if(out.metadata.baseline.valid){
         record["perpendicularM"]=out.metadata.baseline.perpendicular;
         record["baselineConvention"]=out.metadata.baseline.convention.isEmpty()

@@ -475,7 +475,7 @@ void RegistrationServiceImpl::execute() {
             QsarStageRecord rec;
             rec.name = QStringLiteral("registration");
             rec.time = QDateTime::currentDateTime().toString(Qt::ISODate);
-            rec.softwareVersion = "6.4.1";
+            rec.softwareVersion = "6.4.2";
             rec.params = QVariantMap{
                 {QStringLiteral("level"), processingLevelName(mParams.level)},
                 {QStringLiteral("coarseMethod"), lastCoarseMethod},
@@ -596,7 +596,7 @@ void RegistrationServiceImpl::execute() {
                 }
                 QJsonObject root;
                 root["productType"] = QStringLiteral("RegistrationQuality");
-                root["registrationVersion"]=QStringLiteral("6.4.1");
+                root["registrationVersion"]=QStringLiteral("6.4.2");
                 root["masterOrbit"]=pm.audit;
                 root["slaveOrbit"]=ps.audit;
                 root["demPath"]=demPath;
