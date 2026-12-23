@@ -316,7 +316,7 @@ void InterferogramServiceImpl::execute()
             s1ifg::check(!mCancelled,"Cancelled");
             qsar.stages<<"deburst"<<"merge"<<"geocode";
             auto& rec=qsar.history.last();
-            rec.softwareVersion="6.4.2";
+            rec.softwareVersion="6.4.3";
             rec.params.remove("phaseAlign");rec.params.remove("dcMode");rec.params.remove("seamDebug");
             rec.params.insert("demPath",mParams.demPath);
             rec.params.insert("goldsteinAlpha",0.6);

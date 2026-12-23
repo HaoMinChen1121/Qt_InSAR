@@ -26,6 +26,7 @@ class ProcessingMonitorPanel;
 class OverviewWidget;
 class SarMetadataPanel;
 class TerrainMetadataPanel;
+class QTreeWidget;
 class QDockWidget;
 
 class ApplicationController;
@@ -43,6 +44,7 @@ public:
     OverviewWidget* overviewWidget() const { return mOverviewWidget; }
     TerrainMetadataPanel* terrainPanel() const {return mTerrainPanel;}
     void setActiveTerrain(const QString& path);
+    bool showPhaseMetadata(const QString& path);
     void showTerrainTab(bool terrain);
     SarMetadataPanel* sarMetadataPanel() const { return mSarMetadataPanel; }
 
@@ -103,6 +105,8 @@ private:
     QLabel* mTerrainLabel=nullptr;
     QString mTerrainPath;
     TerrainMetadataPanel* mTerrainPanel=nullptr;
+    QDockWidget* mPhaseDock=nullptr;
+    QTreeWidget* mPhaseInfo=nullptr;
     QDockWidget* mSarMetadataDock = nullptr;
     SarMetadataPanel* mSarMetadataPanel = nullptr;
 

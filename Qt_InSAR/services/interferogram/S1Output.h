@@ -48,7 +48,7 @@ struct MapStats {
     double corrSum=0,cohSum=0;
 };
 inline int geocode(const Grid& g,Map& map,const Products& data,const std::vector<Z>& filtered,
-                   const QString& base,bool color,MapStats& stats,const Progress& progress) {
+                   const QString& base,bool color,MapStats& stats,const Progress& progress,const Reference& ref) {
     const int w=map.w,h=map.h;
     auto mask=create(base+"_validity.tif",w,h,GDT_Byte,&map);
     std::vector<unsigned char> reason(w);
@@ -58,6 +58,12 @@ inline int geocode(const Grid& g,Map& map,const Products& data,const std::vector
     auto coh=create(base+"_coherence.tif",w,h,GDT_Float32,&map);
     auto phase=create(base+"_wrapped_phase.tif",w,h,GDT_Float32,&map);
     auto concentration=create(base+"_corr.tif",w,h,GDT_Float32,&map);
+    DS prior(nullptr,GDALClose),remaining(nullptr,GDALClose);
+    std::vector<float> oldRow(w),newRow(w);
+    if(ref.terrain){
+        prior=create(base+"_topo_before_rad.tif",w,h,GDT_Float32,&map);
+        remaining=create(base+"_topo_after_rad.tif",w,h,GDT_Float32,&map);
+    }
     DS rgb(nullptr,GDALClose);
     if(color) {
         rgb=create(base+"_color.tif",w,h,GDT_Byte,&map,4);
@@ -102,6 +108,20 @@ inline int geocode(const Grid& g,Map& map,const Products& data,const std::vector
                 rgba[i]=col.red();rgba[i+w]=col.green();rgba[i+2*w]=col.blue();rgba[i+3*w]=col.alpha();
             }
         }
+        if(ref.terrain){
+            // Approximate cell-level QA at the nearest valid multilook centre.
+            for(int i=0;i<w;++i){
+                oldRow[i]=newRow[i]=-9999;
+                if(reason[i]!=1 || index[i]<=0)continue;
+                const int id=index[i]-1;
+                const int col=((id%g.w)*g.rx+g.rx/2)/Reference::dx;
+                const int row=((id/g.w)*g.ay+g.ay/2)/Reference::dy;
+                const auto k=size_t(row)*ref.w+col;
+                oldRow[i]=ref.before[k];newRow[i]=ref.after[k];
+            }
+            write(prior.get(),j,1,oldRow.data(),GDT_Float32);
+            write(remaining.get(),j,1,newRow.data(),GDT_Float32);
+        }
         write(lookup.get(),j,1,index.data(),GDT_Int32);
         write(mask.get(),j,1,reason.data(),GDT_Byte);
         write(coh.get(),j,1,c.data(),GDT_Float32);write(phase.get(),j,1,p.data(),GDT_Float32);
@@ -109,6 +129,7 @@ inline int geocode(const Grid& g,Map& map,const Products& data,const std::vector
         if(color)for(int k=0;k<4;++k)write(rgb.get(),j,1,rgba.data()+k*w,GDT_Byte,k+1);
     }
     check(valid>0,"Empty geocoded output. Check DEM coverage, orbit and time");
+    if(ref.terrain){finish(prior);finish(remaining);}
     finish(lookup);finish(mask);finish(coh);finish(phase);finish(concentration);if(color)finish(rgb);
     return valid;
 }
@@ -147,6 +168,11 @@ inline QJsonObject process(std::vector<Scene> scenes,const QString& pol,const QS
         };
         model("_simulated_flat_phase.tif",ref.flat);
         if(ref.terrain)model("_simulated_topo_phase.tif",ref.topo);
+        if(ref.terrain){
+            saveGrid("_topo_before_rad.tif",ref.before.data(),GDT_Float32);
+            saveGrid("_topo_after_rad.tif",ref.after.data(),GDT_Float32);
+            saveGrid("_topo_step.tif",ref.spacing.data(),GDT_Byte);
+        }
         saveGrid("_solver_status.tif",ref.status.data(),GDT_Byte);
     }
     QJsonArray swaths;
@@ -204,7 +230,7 @@ inline QJsonObject process(std::vector<Scene> scenes,const QString& pol,const QS
     check(filtered.size()==products.ifg.size(),"Goldstein filter failed");
     MapStats stats;
     const int valid=geocode(g,map,products,filtered,dir+"/"+geo,params.enableVisualization,stats,
-        [&](int pct,QString what){progress(80+pct/5,what);});
+        [&](int pct,QString what){progress(80+pct/5,what);},ref);
     auto band=[&](QString name,QString type,bool visible,bool projected=true){
         QsarBand b;b.subSwath="IW";b.polarization=pol;b.layerType=type;b.file=name;b.defaultVisible=visible;
         b.width=projected?map.w:g.w;b.height=projected?map.h:g.h;
@@ -232,8 +258,14 @@ inline QJsonObject process(std::vector<Scene> scenes,const QString& pol,const QS
         {"geotransform",QJsonArray{map.gt[0],map.gt[1],0,map.gt[3],0,map.gt[5]}},
         {"validMapPixels",valid},{"meanRadarCoherence",products.mean},{"validRadarCells",products.valid}};
     record["radarLookup"]=geo+"_radar_index.tif";
-    record["version"]="6.4.2";
+    record["version"]="6.4.3";
     record["referenceChecks"]=ref.audit();
+    if(ref.terrain){
+        record["adaptiveTopo"]=QJsonObject{{"before",geo+"_topo_before_rad.tif"},
+            {"after",geo+"_topo_after_rad.tif"},{"testOffset",QJsonArray{11,3}},
+            {"selectorOffset",QJsonArray{16,4}},{"limitsRad",QJsonArray{.03,.10,.30}},
+            {"mapSampling","nearest multilook centre, absolute cell test error"}};
+    }
     record["radarOwner"]=diag+"_owner.tif";
     if(out.metadata.baseline.valid){
         record["perpendicularM"]=out.metadata.baseline.perpendicular;
