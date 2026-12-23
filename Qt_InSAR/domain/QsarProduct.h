@@ -6,6 +6,7 @@
 #include <QDateTime>
 #include <QVector>
 #include <QVariantMap>
+#include <QJsonObject>
 #include "domain/OrbitInfo.h"
 
 // 单个波段描述
@@ -50,8 +51,9 @@ struct QsarBaseline {
 
 // 轨道 (产品级, master/slave 各一份)
 struct QsarOrbitMeta {
+    QJsonObject audit;
     QString orbitFile;
-    QString source;                 // "annotation" / "precise"
+    QString source;                 // "annotation" / "precise" / "restituted"
     QString direction;              // "Ascending" / "Descending"
     QString referenceTime;          // ISO 首状态向量 UTC 时间
     QVector<OrbitStateVector> stateVectors;

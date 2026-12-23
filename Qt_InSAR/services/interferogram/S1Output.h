@@ -125,7 +125,8 @@ inline QJsonObject process(std::vector<Scene> scenes,const QString& pol,const QS
 #endif
     Grid g;g.init(scenes,params.rangeLooks,params.azimuthLooks,out.metadata.orbitSlave,out.metadata.orbitMaster);
     qDebug()<<"[S1-IFG] orbit"<<out.metadata.orbitMaster.source<<out.metadata.orbitMaster.orbitFile<<out.metadata.orbitSlave.orbitFile;
-    if(out.metadata.orbitMaster.source!="precise")progress(0,"No POEORB in RegisteredSLC. Re-register with EOF for precise geometry.");
+    if(out.metadata.orbitMaster.source=="restituted")progress(0,"RESORB pair from RegisteredSLC");
+    else if(out.metadata.orbitMaster.source!="precise")progress(0,"No POEORB in RegisteredSLC. Re-register with EOF for precise geometry.");
     check(!params.enableDifferential || (params.enableFlatEarth && !params.demPath.isEmpty()),
           "Differential mode requires flat-earth removal and an ellipsoidal DEM");
     check(!params.enableFlatEarth || g.slave.times.size()>=2,"Missing secondary orbit in registered QSAR");
@@ -222,9 +223,11 @@ inline QJsonObject process(std::vector<Scene> scenes,const QString& pol,const QS
         {"geotransform",QJsonArray{map.gt[0],map.gt[1],0,map.gt[3],0,map.gt[5]}},
         {"validMapPixels",valid},{"meanRadarCoherence",products.mean},{"validRadarCells",products.valid}};
     record["radarLookup"]=geo+"_radar_index.tif";
-    record["version"]="6.3";
+    record["version"]="6.4";
     record["masterOrbit"]=out.metadata.orbitMaster.source;
     record["slaveOrbit"]=out.metadata.orbitSlave.source;
+    record["masterOrbitAudit"]=out.metadata.orbitMaster.audit;
+    record["slaveOrbitAudit"]=out.metadata.orbitSlave.audit;
     record["masterEOF"]=out.metadata.orbitMaster.orbitFile;
     record["slaveEOF"]=out.metadata.orbitSlave.orbitFile;
     record["demPath"]=params.demPath;

@@ -49,18 +49,26 @@ void SarMetadataPanel::setupUI()
     addRow(QStringLiteral("轨道方向:"), mOrbitDirection);
     addRow(QStringLiteral("轨道号:"), mOrbitNumber);
     addRow(QStringLiteral("处理级别:"), mProcessingLevel);
+    addRow(QStringLiteral("绝对轨道:"),mAbsoluteOrbit);
+    addRow(QStringLiteral("任务轨道:"),mOrbitSummary);
+    mOrbitSummary->setMinimumWidth(80);
+    mOrbitSummary->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
 
     scroll->setWidget(content);
     mainLayout->addWidget(scroll);
 }
 
+void SarMetadataPanel::showAbsoluteOrbit(int n){mAbsoluteOrbit->setText(n>0?QString::number(n):QStringLiteral("-"));}
+void SarMetadataPanel::showOrbit(const QString& summary){
+    mOrbitSummary->setText(summary.isEmpty()?tr("未获取"):summary);
+}
 void SarMetadataPanel::clearMetadata()
 {
     QLabel* fields[] = {
         mSensorType, mAcquisitionTime, mProductType, mPolarization,
         mWavelength, mRangeSpacing, mAzimuthSpacing, mNearRange,
         mFarRange, mPrf, mCenterFreq, mOrbitDirection, mOrbitNumber,
-        mProcessingLevel
+        mProcessingLevel,mAbsoluteOrbit,mOrbitSummary
     };
     for (auto* f : fields)
         f->setText(QStringLiteral("-"));
@@ -96,6 +104,7 @@ void SarMetadataPanel::setMetadata(
     mOrbitDirection->setText(orbitDirection);
     mOrbitNumber->setText(orbitNumber > 0 ? QString::number(orbitNumber) : QStringLiteral("-"));
     mProcessingLevel->setText(processingLevel);
+    showOrbit({});
 }
 
 void SarMetadataPanel::setBandRangeInfo(const QVector<QString>& swaths,

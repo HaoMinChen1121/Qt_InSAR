@@ -75,7 +75,7 @@
       <EnableEnhancedInstructionSet>AdvancedVectorExtensions2</EnableEnhancedInstructionSet>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
       <PreprocessorDefinitions>SIMD_AVX2;_USE_MATH_DEFINES;_SILENCE_STDEXT_ARR_ITERS_DEPRECATION_WARNING;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>E:\GIS_QT\include;E:\GIS_QT\apps\qgis-ltr\include;F:\SARibbon\bin_qt5.15.13_MSVC_x64\include;F:\SARibbon\bin_qt5.15.13_MSVC_x64\include\SARibbonBar;F:\SARibbon\bin_qt5.15.13_MSVC_x64\include\QWindowKit;F:\vcpkg\installed\x64-windows\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\InSAR_AuxData\include;E:\GIS_QT\include;E:\GIS_QT\apps\qgis-ltr\include;F:\SARibbon\bin_qt5.15.13_MSVC_x64\include;F:\SARibbon\bin_qt5.15.13_MSVC_x64\include\SARibbonBar;F:\SARibbon\bin_qt5.15.13_MSVC_x64\include\QWindowKit;F:\vcpkg\installed\x64-windows\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
@@ -96,7 +96,7 @@
       <EnableEnhancedInstructionSet>AdvancedVectorExtensions2</EnableEnhancedInstructionSet>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
       <PreprocessorDefinitions>SIMD_AVX2;_USE_MATH_DEFINES;_SILENCE_STDEXT_ARR_ITERS_DEPRECATION_WARNING;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>E:\GIS_QT\include;E:\GIS_QT\apps\qgis-ltr\include;F:\SARibbon\bin_qt5.15.13_MSVC_x64\include;F:\SARibbon\bin_qt5.15.13_MSVC_x64\include\SARibbonBar;F:\SARibbon\bin_qt5.15.13_MSVC_x64\include\QWindowKit;F:\vcpkg\installed\x64-windows\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\InSAR_AuxData\include;E:\GIS_QT\include;E:\GIS_QT\apps\qgis-ltr\include;F:\SARibbon\bin_qt5.15.13_MSVC_x64\include;F:\SARibbon\bin_qt5.15.13_MSVC_x64\include\SARibbonBar;F:\SARibbon\bin_qt5.15.13_MSVC_x64\include\QWindowKit;F:\vcpkg\installed\x64-windows\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
@@ -280,6 +280,7 @@
     <ClInclude Include="domain\registration\ProcessingLevel.h" />
     <ClInclude Include="domain\registration\CorrelationMethod.h" />
     <ClInclude Include="services\registration\types\RegistrationTypes.h" />
+    <ClInclude Include="services\registration\OrbitPair.h" />
     <ClInclude Include="services\registration\steps\IRegStep.h" />
     <ClInclude Include="services\registration\steps\BurstMatcher.h" />
     <ClInclude Include="services\registration\steps\CoarseCorrelator.h" />
@@ -343,6 +344,12 @@
     <ClInclude Include="domain\params\GeocodingParams.h" />
     <ClInclude Include="domain\params\UnwrappingParams.h" />
     <ClInclude Include="renderers\SarDisplayGrid.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\InSAR_AuxData\InSAR_AuxData.vcxproj">
+      <Project>{82DE3D2C-BDAA-5DEB-AFCD-D59FE72CF360}</Project>
+      <LinkLibraryDependencies>true</LinkLibraryDependencies>
+    </ProjectReference>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Condition="Exists('$(QtMsBuild)\qt.targets')">

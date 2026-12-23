@@ -95,6 +95,10 @@ private:
 
     // 产品注册表: productPath → ProductSourceInfo
     QMap<QString, ProductSourceInfo> mProductRegistry;
+    QMap<QString,QString> mOrbitSummaries;
+    QString mSarPanelPath;
+    QFuture<void> mRegistrationFuture;
+    bool mRegistrationBusy=false;
 
     // qsar 产品注册表 (Product 驱动, schema v2.0)
     ProductManager mProductManager;

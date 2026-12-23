@@ -18,6 +18,7 @@ QJsonObject orbitToJson(const QsarOrbitMeta& o)
 {
     QJsonObject jo;
     if (!o.orbitFile.isEmpty()) jo["orbitFile"]=o.orbitFile;
+    if (!o.audit.isEmpty()) jo["audit"]=o.audit;
     if (!o.source.isEmpty()) jo["source"] = o.source;
     if (!o.direction.isEmpty()) jo["direction"] = o.direction;
     if (!o.referenceTime.isEmpty()) jo["referenceTime"] = o.referenceTime;
@@ -38,6 +39,7 @@ QsarOrbitMeta orbitFromJson(const QJsonObject& jo)
 {
     QsarOrbitMeta o;
     o.orbitFile=jo["orbitFile"].toString();
+    o.audit=jo["audit"].toObject();
     o.source = jo["source"].toString();
     o.direction = jo["direction"].toString();
     o.referenceTime = jo["referenceTime"].toString();

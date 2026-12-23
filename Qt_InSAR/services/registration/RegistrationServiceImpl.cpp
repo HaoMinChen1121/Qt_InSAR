@@ -1,7 +1,7 @@
 #include "algorithms/TerrainGrid.h"
 #include "RegistrationServiceImpl.h"
 #include "PipelineContext.h"
-#include "dataaccess/annotation/PreciseOrbit.h"
+#include "OrbitPair.h"
 #include "steps/TopsPairAudit.h"
 #include "strategy/StrategyFactory.h"
 #include "strategy/ProductDetector.h"
@@ -33,13 +33,13 @@
 RegistrationServiceImpl::RegistrationServiceImpl(QObject* parent)
     : IRegistrationService(parent) {}
 
-void RegistrationServiceImpl::setParams(const RegistrationParams& p) { mParams = p; mParams.useAutomaticIwRegistration(); }
+void RegistrationServiceImpl::setParams(const RegistrationParams& p) { mCancelled=false; mParams = p; mParams.useAutomaticIwRegistration(); }
 RegistrationParams RegistrationServiceImpl::params() const { return mParams; }
 bool RegistrationServiceImpl::isRunning() const { return mRunning; }
 void RegistrationServiceImpl::cancel() { mCancelled = true; }
 
 void RegistrationServiceImpl::execute() {
-    mRunning = true; mCancelled = false;
+    mRunning = true;
     GDALAllRegister();
 
     QString mProd = mParams.masterProductPath.isEmpty() ? mParams.masterPath : mParams.masterProductPath;
@@ -70,25 +70,27 @@ void RegistrationServiceImpl::execute() {
     // 从轨道向量计算基线
     SarSensorInfo mSi = master->sensorInfo();
     RegistrationParams resolved = mParams;
-    if (resolved.masterOrbitVectors.size()<2) resolved.masterOrbitVectors=master->orbitStateVectors();
-    if (resolved.slaveOrbitVectors.size()<2) resolved.slaveOrbitVectors=slave->orbitStateVectors();
-    poe::Arc pm,ps;
+    orbitpair::Pair orbits;
+    auto& pm=orbits.master;
+    auto& ps=orbits.slave;
     try {
-        auto select=[](ISarProduct* product,const QString& path){
-            const auto ann=product->allAnnotations();
-            if(ann.isEmpty())throw std::runtime_error("Missing IW annotation");
-            const auto& id=ann.constBegin().value().identity;
-            return poe::find(path,id.missionId,id.startTime);
+        auto scene=[](ISarProduct* product,const QString& path){
+            return orbitpair::Input{orbitpair::sceneFor(product->allAnnotations()),path,product->orbitStateVectors()};
         };
-        pm=select(master.data(),mProd);ps=select(slave.data(),sProd);
-        poe::require(pm.file.isEmpty()==ps.file.isEmpty(),"Incomplete POEORB pair. Supply both EOF files.");
-        if(!pm.file.isEmpty()){
-            resolved.masterOrbitVectors=pm.vectors;
-            resolved.slaveOrbitVectors=ps.vectors;
-        }
-        const QString label=pm.file.isEmpty()?QStringLiteral("POEORB 未匹配，使用原有轨道"):pm.file+" + "+ps.file;
-        qDebug()<<"[Orbit]"<<label;
-        emit progressChanged(0,label);
+        orbits=orbitpair::resolve(scene(master.data(),mProd),scene(slave.data(),sProd),
+            auxdata::Settings::load(),mCancelled,[this](QString msg){emit progressChanged(0,msg);});
+        resolved.masterOrbitVectors=pm.vectors;
+        resolved.slaveOrbitVectors=ps.vectors;
+        auto publish=[this](const QString& path,const orbitpair::Arc& arc){
+            const auto& a=arc.audit;
+            auto label=a["type"].toString()+" · "+a["origin"].toString();
+            if(!arc.file.isEmpty())label+=QStringLiteral(" · 校验通过\n%1 至 %2\nEOF 共 %3 个向量，使用 %4 个\n%5")
+                .arg(a["validFrom"].toString(),a["validTo"].toString()).arg(a["fileStates"].toInt())
+                .arg(arc.vectors.size()).arg(arc.file);
+            else label+=QStringLiteral(" · 回退");
+            emit orbitSelected(path,label);
+        };
+        publish(mProd,pm);publish(sProd,ps);
     } catch(const std::exception& e){
         mRunning=false;emit errorOccurred(QString::fromUtf8(e.what()));emit finished(false,{});return;
     }
@@ -113,6 +115,13 @@ void RegistrationServiceImpl::execute() {
             .arg(baseline.parBaseline, 0, 'f', 1);
     }
 
+    if(baseline.valid)
+        emit progressChanged(mParams.baselineOnly?100:0,QStringLiteral("基线估算  垂直 %1 m  平行 %2 m  时间 %3 天")
+            .arg(baseline.perpBaseline,0,'f',3).arg(baseline.parBaseline,0,'f',3).arg(baseline.temporalBaseline,0,'f',3));
+    if(mParams.baselineOnly){
+        if(!baseline.valid) emit errorOccurred(QStringLiteral("轨道基线估算失败"));
+        mRunning=false;emit finished(baseline.valid,{});return;
+    }
     // 分块读取高程，按输入基准转换到椭球高。
     resolved.baselinePerp=mParams.baselinePerp;
     resolved.baselinePar=mParams.baselinePar;
@@ -171,11 +180,11 @@ void RegistrationServiceImpl::execute() {
             ? QDir::tempPath() + "/" + prefix + "_" + pairName + "_reg.tif"
             : mParams.outputDir + "/" + prefix + "_" + pairName + "_reg.tif";
 
-        const auto pm = ProductMode::TOPS_IW;
-        RegistrationStrategy strat = StrategyFactory::create(pm, ProcessingLevel::High);
+        const auto productMode = ProductMode::TOPS_IW;
+        RegistrationStrategy strat = StrategyFactory::create(productMode, ProcessingLevel::High);
         lastCoarseMethod = strat.offsetModel==OffsetModelKind::TOPS
             ? QStringLiteral("Orbit geometry") : correlationMethodName(strat.coarseCorr);
-        qDebug() << "[Reg] strategy:" << productModeName(pm)
+        qDebug() << "[Reg] strategy:" << productModeName(productMode)
                  << "level=" << processingLevelName(mParams.level)
                  << "coarse=" << lastCoarseMethod
                  << "fine=" << strat.useFine
@@ -189,8 +198,10 @@ void RegistrationServiceImpl::execute() {
         ctx.masterBand = &pairs[i].m;
         ctx.slaveBand  = &pairs[i].s;
         const auto& sb=*ctx.slaveBand;
-        const auto xml=slave->allAnnotations().value(sb.subSwath+"/"+sb.polarization);
-        const auto masterXml=master->allAnnotations().value(sb.subSwath+"/"+sb.polarization);
+        auto xml=slave->allAnnotations().value(sb.subSwath+"/"+sb.polarization);
+        auto masterXml=master->allAnnotations().value(sb.subSwath+"/"+sb.polarization);
+        orbitpair::applyArc(masterXml,orbits.master);
+        orbitpair::applyArc(xml,orbits.slave);
         ctx.masterTiming=masterXml.burstList;
         ctx.slaveTiming=xml.burstList;
         QJsonArray masterAudit,slaveAudit;
@@ -300,6 +311,9 @@ void RegistrationServiceImpl::execute() {
         QApplication::processEvents();
     }
 
+    if(mCancelled){
+        mRunning=false;emit errorOccurred(QStringLiteral("已取消，未发布配准产品"));emit finished(false,{});return;
+    }
     // QSAR 输出
     if (succeeded > 0) {
         QsarProduct qsar;
@@ -332,8 +346,10 @@ void RegistrationServiceImpl::execute() {
         fillOrbit(meta.orbitMaster, resolved.masterOrbitVectors, mSi.orbitDirection);
         fillOrbit(meta.orbitSlave, resolved.slaveOrbitVectors,
                   slave->sensorInfo().orbitDirection);
+        meta.orbitMaster.audit=pm.audit;
+        meta.orbitSlave.audit=ps.audit;
         if(!pm.file.isEmpty()){
-            meta.orbitMaster.source=meta.orbitSlave.source="precise";
+            meta.orbitMaster.source=meta.orbitSlave.source=orbits.source;
             meta.orbitMaster.orbitFile=pm.file;meta.orbitSlave.orbitFile=ps.file;
         }
 
@@ -435,7 +451,7 @@ void RegistrationServiceImpl::execute() {
             QsarStageRecord rec;
             rec.name = QStringLiteral("registration");
             rec.time = QDateTime::currentDateTime().toString(Qt::ISODate);
-            rec.softwareVersion = "6.3";
+            rec.softwareVersion = "6.4";
             rec.params = QVariantMap{
                 {QStringLiteral("level"), processingLevelName(mParams.level)},
                 {QStringLiteral("coarseMethod"), lastCoarseMethod},
@@ -554,7 +570,9 @@ void RegistrationServiceImpl::execute() {
                 }
                 QJsonObject root;
                 root["productType"] = QStringLiteral("RegistrationQuality");
-                root["registrationVersion"]=QStringLiteral("6.3");
+                root["registrationVersion"]=QStringLiteral("6.4");
+                root["masterOrbit"]=pm.audit;
+                root["slaveOrbit"]=ps.audit;
                 root["demPath"]=demPath;
                 root["demCRS"]=terrain.crs;
                 if(!demPath.isEmpty())root["terrain"]=terrain.report();
@@ -572,7 +590,9 @@ void RegistrationServiceImpl::execute() {
                     f.close();
                 }
             }
-            QsarIO::write(qsarDir + "/" + prefix + ".qsar", qsar);
+            if(!QsarIO::write(qsarDir + "/" + prefix + ".qsar", qsar)){
+                mRunning=false;emit errorOccurred(QStringLiteral("轨道与产品元数据保存失败"));emit finished(false,{});return;
+            }
             lastOut = qsarDir + "/" + prefix + ".qsar";
         }
         emit progressChanged(100, QStringLiteral("配准完成 (%1/%2对)").arg(succeeded).arg(pairs.size()));

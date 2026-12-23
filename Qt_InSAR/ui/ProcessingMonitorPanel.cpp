@@ -47,7 +47,7 @@ void ProcessingMonitorPanel::onFinished(bool success, const QString& outputPath)
 {
         if (success)
     {
-        appendLog(tr("处理完成: %1").arg(outputPath), "#27AE60");
+        appendLog(outputPath.isEmpty()?tr("处理完成"):tr("处理完成: %1").arg(outputPath), "#27AE60");
         mStatusLabel->setText(tr("完成"));
         } else
     {

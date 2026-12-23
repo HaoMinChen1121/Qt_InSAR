@@ -96,7 +96,8 @@ struct Grid {
         }
         check(w>0 && h>0 && qint64(w)*h<=70000000,"Radar grid too large. Increase multilook factors");
         check((primary.source=="precise")== (secondary.source=="precise"),"Mixed precision orbit pair");
-        if(primary.source=="precise")check(!primary.stateVectors.empty() && !secondary.stateVectors.empty(),"Missing precise arc");
+        check((primary.source=="restituted")== (secondary.source=="restituted"),"Mixed RESORB pair");
+        if(primary.source=="precise" || primary.source=="restituted")check(!primary.stateVectors.empty() && !secondary.stateVectors.empty(),"Missing precise arc");
         if(!primary.stateVectors.empty()){
             for(const auto& v:primary.stateVectors)
                 master.add(epoch,micros(v.utcTime,v.subMsUs),{{v.x,v.y,v.z},{v.vx,v.vy,v.vz}});

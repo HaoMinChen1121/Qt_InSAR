@@ -80,6 +80,7 @@
     <Link><SubSystem>Console</SubSystem></Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClInclude Include="include\auxdata\Settings.h"></ClInclude>
     <QtMoc Include="include\auxdata\Orbit.h" />
     <ClCompile Include="src\Validation.cpp" />
     <ClCompile Include="src\OrbitManager.cpp" />

@@ -4,6 +4,7 @@
     <Filter Include="Public API"><UniqueIdentifier>{4E9F7D85-0084-5202-8C7B-612AD9A87520}</UniqueIdentifier></Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="include\auxdata\Settings.h"><Filter>Public API</Filter></ClInclude>
     <QtMoc Include="include\auxdata\Orbit.h"><Filter>Public API</Filter></QtMoc>
     <ClCompile Include="src\Validation.cpp"><Filter>Orbit</Filter></ClCompile>
     <ClCompile Include="src\OrbitManager.cpp"><Filter>Orbit</Filter></ClCompile>
