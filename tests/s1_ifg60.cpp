@@ -139,6 +139,16 @@ int main(int argc,char** argv){
     for(auto v:xml.orbitList)out.metadata.orbitSlave.stateVectors.append(
         OrbitStateVector{v.utcTime,0,v.posX,v.posY,v.posZ,v.velX,v.velY,v.velZ,v.subMsUs});
     auto result=process(scenes,"VV",dir.path(),out,params,[](int,QString){});
+    const auto audit=result["referenceChecks"].toObject();
+    for(auto key:{"flatBisection","topoBisection","flatInterpolation","topoInterpolation","flatRotation","topoRotation"}){
+        assert(audit[key].toObject()["samples"].toInt()>0);
+        assert(audit[key].toObject()["maxAbsRad"].toDouble()<1e-4);
+    }
+    auto owners=openRaster(dir.path()+"/"+result["radarOwner"].toString());
+    assert(owners);
+    double ownMin=0,ownMax=0;
+    assert(owners->GetRasterBand(1)->ComputeStatistics(false,&ownMin,&ownMax,nullptr,nullptr,nullptr,nullptr)==CE_None);
+    assert(ownMin==101 && ownMax==102);
     assert(result["meanRadarCoherence"].toDouble()>.99999);
     assert(result["meanMapCorr"].toDouble()>.9999 && result["meanMapCoherence"].toDouble()>.9999);
     auto reasons=result["rejections"].toObject();

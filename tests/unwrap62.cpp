@@ -12,6 +12,11 @@ int main(int argc,char** argv){
     assert(r.regions==2 && r.kept==4000 && !r.conflicts && q[99]==-9999);
     for(int i=0;i<5000;++i)if(r.mask[i])
         assert(std::abs(q[i]-(.42*(i%100-r.reference%100)-.7*(i/100-r.reference/100)))<1e-5);
+    assert(r.secondLargest==950 && r.components[0]==1 && !r.components[80] && r.components[81]==2);
+    assert(r.rightCycles[79]==-2147483647 && r.downCycles[0]==0);
+    const double period=2*acos(-1.);
+    assert(unwrap::edgeCycles(period+.1,.1)==1 && unwrap::edgeCycles(.1-period,.1)==-1);
+    assert(unwrap::edgeCycles(.1,.1-period)==0);
     if(argc<3)return 0;
     UnwrappingParams p;
     p.outputDir=argv[2];p.polarization="VV";
