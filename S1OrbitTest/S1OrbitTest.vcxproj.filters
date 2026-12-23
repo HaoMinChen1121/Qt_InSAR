@@ -1,0 +1,11 @@
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="Application"><UniqueIdentifier>{BF409424-8D00-5D73-BB93-1B5A48F0750B}</UniqueIdentifier></Filter>
+    <Filter Include="Shared ZIP64"><UniqueIdentifier>{2896FF3C-7B4D-5EE5-9CAD-9E80AE061452}</UniqueIdentifier></Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="src\main.cpp"><Filter>Application</Filter></ClCompile>
+    <ClCompile Include="..\Qt_InSAR\dataaccess\impl\ZipStore.cpp"><Filter>Shared ZIP64</Filter></ClCompile>
+    <ClInclude Include="..\Qt_InSAR\dataaccess\impl\ZipStore.h"><Filter>Shared ZIP64</Filter></ClInclude>
+  </ItemGroup>
+</Project>
