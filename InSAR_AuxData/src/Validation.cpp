@@ -116,6 +116,9 @@ Result inspect(const QByteArray &data, const QString &file, const Request &r) {
                 return o;
             if (!o.states)
                 first = t;
+            // Export the exact checked samples. Consumers never reopen the cache during a job.
+            if (t >= r.scene.start.addSecs(-80) && t <= r.scene.stop.addSecs(90))
+                o.arc.append(Sample{t, v[0], v[1], v[2], v[3], v[4], v[5]});
             prev = t;
             ++o.states;
         } else if (k == "Mission" || k == "File_Name" || k == "File_Type" || k == "Ref_Frame" ||

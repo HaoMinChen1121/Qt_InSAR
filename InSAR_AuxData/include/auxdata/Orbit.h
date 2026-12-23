@@ -17,9 +17,16 @@ struct Request {
     QString cache;
     Mode mode = Mode::Automatic;
     bool allowRes = false;
+    bool resOnly = false;
+    QStringList localFolders;
     int margin = 60;
 };
+struct Sample {
+    QDateTime utc;
+    double x, y, z, vx, vy, vz;
+};
 struct Result {
+    QVector<Sample> arc;
     bool success = false;
     QString type, file, path, source, message, sha256;
     QDateTime begin, end;

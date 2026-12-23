@@ -1,4 +1,5 @@
 #include "auxdata/Orbit.h"
+#include "auxdata/Settings.h"
 #include "dataaccess/impl/ZipStore.h"
 #include <QApplication>
 #include <QCheckBox>
@@ -113,10 +114,7 @@ int main(int argc, char **argv) {
     auto load = [&](QString path) {
         product.setText(path);
         r.scene = loadScene(path);
-        auto dir = QFileInfo(path).absoluteDir();
-        if (dir.dirName().endsWith(".SAFE", Qt::CaseInsensitive))
-            dir.cdUp();
-        cache.setText(dir.absolutePath());
+        if(cache.text().isEmpty()) cache.setText(Settings::load().cache);
         reset();
         auto s = r.scene;
         info.setText(

@@ -226,6 +226,7 @@
     <ClCompile Include="services\registration\RegistrationServiceImpl.cpp"><Filter>services\registration</Filter></ClCompile>
     <QtMoc Include="services\registration\RegistrationServiceImpl.h"><Filter>services\registration</Filter></QtMoc>
     <ClInclude Include="services\registration\PipelineContext.h"><Filter>services\registration</Filter></ClInclude>
+    <ClInclude Include="services\registration\OrbitPair.h"><Filter>services\registration</Filter></ClInclude>
   </ItemGroup>
   <!-- services\interferogram\steps -->
   <ItemGroup>

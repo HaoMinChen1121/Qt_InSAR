@@ -21,6 +21,8 @@ public:
 
 public slots:
     void clearMetadata();
+    void showAbsoluteOrbit(int number);
+    void showOrbit(const QString& summary);
     void setMetadata(
         const QString& sensorType,
         const QString& acquisitionTime,
@@ -60,6 +62,8 @@ private:
     QLabel* mOrbitDirection;
     QLabel* mOrbitNumber;
     QLabel* mProcessingLevel;
+    QLabel* mOrbitSummary;
+    QLabel* mAbsoluteOrbit;
 };
 
 #endif // SARMETADATAPANEL_H

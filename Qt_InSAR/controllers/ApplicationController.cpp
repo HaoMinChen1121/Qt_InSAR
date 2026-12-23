@@ -139,11 +139,18 @@ void ApplicationController::wireConnections()
     connect(mWorkerManager, &WorkerManager::taskError,
         monitor, &ProcessingMonitorPanel::onError);
 
+    connect(mRegistrationSvc.get(),&IRegistrationService::orbitSelected,this,[this](QString path,QString summary){
+        if(mShuttingDown)return;
+        mOrbitSummaries[path]=summary;
+        if(mSarPanelPath==path)mMainWindow->sarMetadataPanel()->showOrbit(summary);
+    });
     connect(mRegistrationSvc.get(), &IProcessingService::progressChanged,
         monitor, &ProcessingMonitorPanel::onProgress);
     connect(mRegistrationSvc.get(), &IProcessingService::finished, this,
         [this, monitor](bool success, const QString& outputPath) {
-            if (success) {
+            mRegistrationBusy=false;
+            if(mShuttingDown)return;
+            if (success&&!outputPath.isEmpty()) {
                 monitor->appendLog(
                     QStringLiteral("影像配准完成: %1").arg(outputPath), "#4CAF50");
                 if (outputPath.endsWith(".qsar", Qt::CaseInsensitive))
@@ -414,6 +421,7 @@ void ApplicationController::wireConnections()
 }
 
 void ApplicationController::displaySar(const QString& path){
+    mSarPanelPath=path;
     auto it=mProductRegistry.constFind(path);
     if(it==mProductRegistry.constEnd()){
         mMainWindow->sarMetadataPanel()->clearMetadata();mMainWindow->showTerrainTab(false);return;
@@ -432,6 +440,8 @@ void ApplicationController::displaySar(const QString& path){
             sensorInfo.nearRange, sensorInfo.farRange, sensorInfo.prf,
             sensorInfo.centerFreq, sensorInfo.orbitDirection,
             sensorInfo.relativeOrbit, sensorInfo.acquisitionMode);
+        metaPanel->showAbsoluteOrbit(sensorInfo.absoluteOrbit);
+        metaPanel->showOrbit(mOrbitSummaries.value(path));
         QVector<QString> swNames;
         QVector<double> swNearR, swFarR, swRgSpac;
         for (const auto& b : bands) {
@@ -632,14 +642,19 @@ void ApplicationController::onSlaveProductSelected(const QString& productPath)
 // ──────────────────────────────────────────────────────────
 void ApplicationController::onRegistrationRunRequested(const RegistrationParams& params)
 {
-    if(mRegistrationSvc->isRunning())return;
+    if(mShuttingDown||mRegistrationBusy||mRegistrationSvc->isRunning())return;
     auto run=params;
     if(run.demPath.isEmpty())run.demPath=qEnvironmentVariable("INSAR_TERRAIN_DEM");
-    if(!run.demPath.isEmpty() && !terrain::configure(mMainWindow,run.demPath,run.terrainProfile,true))return;
+    if(!run.baselineOnly && !run.demPath.isEmpty() && !terrain::configure(mMainWindow,run.demPath,run.terrainProfile,true))return;
+    mRegistrationBusy=true;
+    for(const auto& path:{run.masterProductPath,run.slaveProductPath}){
+        mOrbitSummaries.remove(path);
+        if(mSarPanelPath==path)mMainWindow->sarMetadataPanel()->showOrbit({});
+    }
     mRegistrationSvc->setParams(run);
     // SentinelDataReader 已绕过 GDAL VSI, 与画布 GeoTIFF 转换无 VSI 冲突
     // 直接启动配准, 无需等待 mPendingLoadCount
-    QtConcurrent::run([this]() {
+    mRegistrationFuture=QtConcurrent::run([this]() {
         mRegistrationSvc->execute();
     });
 }
@@ -731,6 +746,7 @@ void ApplicationController::onBaselineEstimateRequested()
 {
     RegistrationParams p = mMainWindow->collectRegParams();
     p.estimateBaseline = true;
+    p.baselineOnly = true;
     onRegistrationRunRequested(p);
 }
 
@@ -861,6 +877,7 @@ void ApplicationController::shutdown()
 {
     if (mShuttingDown) return;
     mShuttingDown = true;
+    if(mRegistrationFuture.isRunning()){mRegistrationSvc->cancel();mRegistrationFuture.waitForFinished();}
     if(mGeoBusy){mGeocodingSvc->cancel();mGeoFuture.waitForFinished();}
 
     if (mMainWindow && mMainWindow->mapCanvasWidget()) {

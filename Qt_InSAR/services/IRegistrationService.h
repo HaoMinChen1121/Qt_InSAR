@@ -10,6 +10,9 @@ class IRegistrationService : public IProcessingService
 public:
     explicit IRegistrationService(QObject* parent = nullptr) : IProcessingService(parent) {}
 
+signals:
+    void orbitSelected(QString path,QString summary);
+public:
     virtual void setParams(const RegistrationParams& params) = 0;
     virtual RegistrationParams params() const = 0;
 };

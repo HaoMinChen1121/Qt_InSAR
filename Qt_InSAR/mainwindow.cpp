@@ -1,6 +1,9 @@
 #include "ui/Terrain/TerrainMetadataPanel.h"
 #include "ui/Terrain/TerrainDialog.h"
 #include <QInputDialog>
+#include "auxdata/Settings.h"
+#include "services/IRegistrationService.h"
+#include <QDialogButtonBox>
 #include "mainwindow.h"
 #include "SARibbonBar.h"
 #include "SARibbonButtonGroupWidget.h"
@@ -458,6 +461,47 @@ void MainWindow::createCategoryRegistration(SARibbonCategory* page)
         emit baselineEstimateRequested();
     });
 
+    auto orbitPanel=page->addPanel(tr("轨道"));
+    auto settings=createAction(tr("轨道设置"),":/icon/icon/layout.svg","actOrbitSettings");
+    orbitPanel->addSmallAction(settings);
+    connect(settings,&QAction::triggered,this,[this](){
+        auto options=auxdata::Settings::load();
+        QDialog dialog(this);
+        dialog.setWindowTitle(tr("Sentinel-1 轨道设置"));
+        QFormLayout layout(&dialog);
+        QLineEdit cache(options.cache);
+        cache.setMinimumWidth(420);
+        QPushButton choose(tr("选择目录"));
+        layout.addRow(&choose,&cache);
+        connect(&choose,&QPushButton::clicked,&dialog,[&](){
+            auto dir=QFileDialog::getExistingDirectory(&dialog,tr("选择 POEORB 和 RESORB 的上级目录"),cache.text());
+            if(!dir.isEmpty())cache.setText(dir);
+        });
+        QCheckBox offline(tr("仅使用本地轨道（离线）"));
+        QCheckBox res(tr("精密轨道不齐时允许主辅均使用 RESORB"));
+        QCheckBox annotation(tr("无可用轨道对时允许主辅均回退产品内置轨道"));
+        offline.setChecked(options.offline);res.setChecked(options.res);annotation.setChecked(options.annotation);
+        layout.addRow(&offline);layout.addRow(&res);layout.addRow(&annotation);
+        layout.addRow(new QLabel(tr("默认先检查缓存和影像旁的 POEORB，缺失时访问 ASF。设置在下次任务生效。")));
+        QDialogButtonBox buttons(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
+        layout.addRow(&buttons);
+        connect(&buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+        connect(&buttons,&QDialogButtonBox::accepted,&dialog,[&](){
+            auto dir=QDir::fromNativeSeparators(cache.text().trimmed());
+            if(!QDir::isAbsolutePath(dir)||(!offline.isChecked()&&!QDir().mkpath(dir))){
+                QMessageBox::warning(&dialog,tr("轨道缓存"),tr("请指定有效的绝对路径并检查写入权限。"));return;
+            }
+            auxdata::Settings{QDir::cleanPath(dir),offline.isChecked(),res.isChecked(),annotation.isChecked()}.save();
+            dialog.accept();
+        });
+        dialog.exec();
+    });
+    auto stop=createAction(tr("取消配准或基线"),":/icon/icon/redo.svg","actOrbitCancel");
+    orbitPanel->addSmallAction(stop);
+    connect(stop,&QAction::triggered,this,[this](){
+        if(mAppController&&mAppController->registrationService())
+            mAppController->registrationService()->cancel();
+    });
     mRegParams.useAutomaticIwRegistration();
 }
 

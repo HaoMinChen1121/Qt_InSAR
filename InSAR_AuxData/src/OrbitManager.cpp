@@ -1,5 +1,6 @@
 #include "auxdata/Orbit.h"
 #include <QDir>
+#include <QNetworkProxyFactory>
 #include <QSaveFile>
 #include <QSslSocket>
 #include <QTimer>
@@ -42,30 +43,35 @@ void OrbitManager::resolve(const Request &r) {
         complete(o);
         return;
     }
-    stage("POEORB");
+    stage(job.resOnly ? "RESORB" : "POEORB");
 }
 void OrbitManager::stage(QString t) {
     type = t;
     keys.clear();
     prefixes.clear();
     if (job.mode != Mode::SearchOnly) {
-        QDir dir(QDir(job.cache).filePath(type));
-        emit log("检查 " + dir.absolutePath());
-        for (auto name : dir.entryList(QDir::Files, QDir::Name | QDir::Reversed)) {
-            if (!covers(name, type, job))
-                continue;
-            QFile f(dir.filePath(name));
-            if (!f.open(QIODevice::ReadOnly) || f.size() > limit)
-                continue;
-            auto o = inspect(f.readAll(), name, job);
-            if (o.success) {
-                o.source = "本地";
-                o.path = f.fileName();
-                complete(o);
-                return;
+        QStringList dirs = job.localFolders;
+        dirs.prepend(QDir(job.cache).filePath(type));
+        dirs.removeDuplicates();
+        for (const auto &folder : dirs) {
+            QDir dir(folder);
+            emit log("检查 " + dir.absolutePath());
+            for (auto name : dir.entryList(QDir::Files, QDir::Name | QDir::Reversed)) {
+                if (!covers(name, type, job))
+                    continue;
+                QFile f(dir.filePath(name));
+                if (!f.open(QIODevice::ReadOnly) || f.size() > limit)
+                    continue;
+                auto o = inspect(f.readAll(), name, job);
+                if (o.success) {
+                    o.source = "本地";
+                    o.path = f.fileName();
+                    complete(o);
+                    return;
+                }
+                emit log(name + " " + o.message);
+                lastError = o.message;
             }
-            emit log(name + " " + o.message);
-            lastError = o.message;
         }
     }
     if (job.mode != Mode::LocalOnly) {
@@ -175,6 +181,14 @@ void OrbitManager::get(QString url, std::function<void(QByteArray)> done, int re
     QNetworkRequest req{QUrl(url)};
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::SameOriginRedirectPolicy);
     req.setRawHeader("User-Agent", "Qt-InSAR-S1OrbitTest/1.0");
+    QUrl proxy(qEnvironmentVariable("HTTPS_PROXY"));
+    if (proxy.scheme() == "http" && !proxy.host().isEmpty())
+        network.setProxy(QNetworkProxy(QNetworkProxy::HttpProxy, proxy.host(), proxy.port(8080)));
+    else if (QNetworkProxy::applicationProxy().type() == QNetworkProxy::DefaultProxy) {
+        auto proxies = QNetworkProxyFactory::systemProxyForQuery(QNetworkProxyQuery(req.url()));
+        if (!proxies.isEmpty())
+            network.setProxy(proxies.first());
+    }
     auto reply = active = network.get(req);
     reply->setReadBufferSize(limit + 1);
     connect(reply, &QNetworkReply::downloadProgress, this, &OrbitManager::progress);
@@ -200,6 +214,12 @@ void OrbitManager::get(QString url, std::function<void(QByteArray)> done, int re
             emit log(lastError);
             if (retries && (status == 0 || status >= 500)) {
                 get(url, done, retries - 1);
+                return;
+            }
+            if (status == 0 || status == 403 || status == 429 || status >= 500) {
+                Result failure;
+                failure.message = lastError;
+                complete(failure);
                 return;
             }
             done({});

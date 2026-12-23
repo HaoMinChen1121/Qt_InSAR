@@ -3,6 +3,7 @@
 
 #include "../IRegistrationService.h"
 #include <memory>
+#include <atomic>
 #include <vector>
 
 class RegistrationServiceImpl : public IRegistrationService
@@ -19,8 +20,7 @@ public:
 
 private:
     RegistrationParams mParams;
-    bool mRunning   = false;
-    bool mCancelled = false;
+    std::atomic_bool mRunning{false}, mCancelled{false};
 
 };
 

@@ -313,7 +313,7 @@ void InterferogramServiceImpl::execute()
             s1ifg::check(!mCancelled,"Cancelled");
             qsar.stages<<"deburst"<<"merge"<<"geocode";
             auto& rec=qsar.history.last();
-            rec.softwareVersion="6.3";
+            rec.softwareVersion="6.4";
             rec.params.remove("phaseAlign");rec.params.remove("dcMode");rec.params.remove("seamDebug");
             rec.params.insert("demPath",mParams.demPath);
             rec.params.insert("goldsteinAlpha",0.6);
@@ -394,7 +394,7 @@ void InterferogramServiceImpl::execute()
                     ctx.masterRangeSpacing = b.rangeSpacing;
                     if (std::abs(ctx.azimuthFmRate) < 1e-9) {
                         // 回退: kt ≈ −2·Vr²/(λ·R0)
-                        const auto& ov = masterProduct->orbitStateVectors();
+                        const auto ov = slaveMeta.orbitMaster.stateVectors.isEmpty() ? masterProduct->orbitStateVectors() : slaveMeta.orbitMaster.stateVectors.toList();
                         double v2 = 0; int nv = 0;
                         for (const auto& o : ov) {
                             v2 += o.vx * o.vx + o.vy * o.vy + o.vz * o.vz;
@@ -807,11 +807,9 @@ void InterferogramServiceImpl::execute()
             // 零多普勒定位上下文 (TopoPhaseRemover 地形去除)
             fctx.mergeTimeRef = tRef;
             fctx.mergeRow0Offset = cropTop;
-            if (masterProduct)
+            fctx.masterOrbit = slaveMeta.orbitMaster.stateVectors.toList();
+            if (fctx.masterOrbit.isEmpty() && masterProduct)
                 fctx.masterOrbit = masterProduct->orbitStateVectors();
-            // 回退: 注册产品落盘的 master 轨道 (主影像为 .qsar 时 masterProduct 为空)
-            if (fctx.masterOrbit.isEmpty())
-                fctx.masterOrbit = slaveMeta.orbitMaster.stateVectors.toList();
             // IW1 优先 (整景); 单 burst 实验 (仅 IW2) 回退到该极化任意波段
             for (int i = 0; i < pairs.size(); ++i) {
                 if (pairs[i].master.subSwath == QStringLiteral("IW1")
