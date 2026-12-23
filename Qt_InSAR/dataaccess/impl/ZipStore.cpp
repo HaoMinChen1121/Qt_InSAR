@@ -42,8 +42,9 @@ bool ensureLoaded()
     HMODULE h = GetModuleHandleW(L"zlib.dll");
     if (!h) h = GetModuleHandleW(L"zlibwapi.dll");
     if (!h) h = LoadLibraryW(L"zlib.dll");
+    if (!h) h = LoadLibraryW(L"zlib1.dll");
     if (!h) {
-        qWarning() << "[ZipStore] Cannot load zlib.dll";
+        qWarning() << "[ZipStore] Cannot load zlib.dll or zlib1.dll";
         return false;
     }
     p_InflateInit2_ = (InflateInit2_t)GetProcAddress(h, "inflateInit2_");
@@ -101,7 +102,7 @@ bool ZipStore::load(const QString& zipPath)
     qint64 fsize = f.size();
     if (fsize < 22) return false;
 
-    int searchLen = std::min(static_cast<int>(fsize), 65536 + 22);
+    int searchLen = static_cast<int>(std::min<qint64>(fsize, 65536 + 22));
     f.seek(fsize - searchLen);
     QByteArray tail = f.read(searchLen);
 
@@ -131,8 +132,8 @@ bool ZipStore::load(const QString& zipPath)
         uint64_t zip64EocdrOff;
         std::memcpy(&zip64EocdrOff, tail.constData() + eocdIdx - 12, 8);
 
-        f.seek(zip64EocdrOff);
-        char zip64Buf[56]; f.read(zip64Buf, 56);
+        char zip64Buf[56];
+        if (!f.seek(zip64EocdrOff) || f.read(zip64Buf, 56) != 56) return false;
         uint32_t z64Sig;
         std::memcpy(&z64Sig, zip64Buf, 4);
         if (z64Sig != 0x06064b50) { qWarning() << "[ZipStore] Invalid ZIP64 EOCDR signature"; return false; }
@@ -175,6 +176,7 @@ bool ZipStore::load(const QString& zipPath)
         std::memcpy(&commentLen,p + 32, 2);
         std::memcpy(&lhOff,     p + 42, 4);
 
+        if (end - p < 46 + fnLen + extraLen + commentLen) return false;
         ZipEntryInfo e;
         e.name = QString::fromUtf8(QByteArray(p + 46, fnLen));
         e.method = method;

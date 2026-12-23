@@ -28,6 +28,8 @@
     <Filter Include="UI\Filter"><UniqueIdentifier>{F2A3B4C5-D6E7-8901-FABC-012345678901}</UniqueIdentifier></Filter>
     <Filter Include="UI\Geocoding"><UniqueIdentifier>{A3B4C5D6-E7F8-9012-ABCD-123456789012}</UniqueIdentifier></Filter>
     <Filter Include="UI\Deformation"><UniqueIdentifier>{B4C5D6E7-F8A9-0123-BCDE-234567890123}</UniqueIdentifier></Filter>
+    <Filter Include="Domain\Terrain"><UniqueIdentifier>{8B114B6E-DAFD-50E2-9EFC-D0851E1E234F}</UniqueIdentifier></Filter>
+    <Filter Include="UI\Terrain"><UniqueIdentifier>{2303CD6F-B60F-5D89-9AEC-1EBDFEBF2FEB}</UniqueIdentifier></Filter>
   </ItemGroup>
   <!-- Application -->
   <ItemGroup>
@@ -143,15 +145,15 @@
     <ClCompile Include="services\registration\strategy\ProductDetector.cpp"><Filter>Services\Registration\Strategy</Filter></ClCompile>
     <ClCompile Include="services\registration\strategy\PipelineBuilder.cpp"><Filter>Services\Registration\Strategy</Filter></ClCompile>
     <QtMoc Include="services\registration\RegistrationServiceImpl.h"><Filter>Services\Registration</Filter></QtMoc>
-    <ClInclude Include="algorithms\TerrainGrid.h" />
-    <ClInclude Include="domain\terrain\TerrainProfile.h" />
-    <ClInclude Include="ui\Terrain\TerrainDialog.h" />
-    <ClInclude Include="ui\Terrain\TerrainMetadataPanel.h" />
-    <ClInclude Include="algorithms\RadarGeocode.h" />
-    <ClInclude Include="algorithms\HeightSolver.h" />
-    <ClInclude Include="algorithms\QualityUnwrap.h" />
-    <ClInclude Include="algorithms\UnwrapRaster.h" />
-    <ClInclude Include="dataaccess\annotation\PreciseOrbit.h" />
+    <ClInclude Include="algorithms\TerrainGrid.h"><Filter>Algorithms</Filter></ClInclude>
+    <ClInclude Include="domain\terrain\TerrainProfile.h"><Filter>Domain\Terrain</Filter></ClInclude>
+    <ClInclude Include="ui\Terrain\TerrainDialog.h"><Filter>UI\Terrain</Filter></ClInclude>
+    <ClInclude Include="ui\Terrain\TerrainMetadataPanel.h"><Filter>UI\Terrain</Filter></ClInclude>
+    <ClInclude Include="algorithms\RadarGeocode.h"><Filter>Algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\HeightSolver.h"><Filter>Algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\QualityUnwrap.h"><Filter>Algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\UnwrapRaster.h"><Filter>Algorithms</Filter></ClInclude>
+    <ClInclude Include="dataaccess\annotation\PreciseOrbit.h"><Filter>DataAccess\Annotation</Filter></ClInclude>
     <ClInclude Include="services\interferogram\S1Grid.h"><Filter>Services\Interferogram</Filter></ClInclude>
     <ClInclude Include="services\interferogram\S1Radar.h"><Filter>Services\Interferogram</Filter></ClInclude>
     <ClInclude Include="services\interferogram\S1Output.h"><Filter>Services\Interferogram</Filter></ClInclude>
