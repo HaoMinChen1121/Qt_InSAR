@@ -32,14 +32,19 @@ BaselineResult computeBaseline(
         return result;
 
     // 时间基线 (天) — 绝对采集时间差
-    if (masterTime.isValid() && slaveTime.isValid())
-        result.temporalBaseline = std::abs(masterTime.msecsTo(slaveTime)) / 86400000.0;
+    if (!masterTime.isValid() || !slaveTime.isValid() || !masterOrbit.first().utcTime.isValid() ||
+        !slaveOrbit.first().utcTime.isValid() || !(nearRange>0 && farRange>=nearRange)) return result;
+    result.temporalBaseline = std::abs(masterTime.msecsTo(slaveTime)) / 86400000.0;
 
     // Reference point on WGS84 at mid-range. Solve the secondary
     // zero-Doppler time for this same point before projecting the baseline.
     const double range=0.5*(nearRange+farRange);
-    const double tm=(masterOrbit.first().relativeTime+masterOrbit.last().relativeTime)*0.5;
-    double ts=(slaveOrbit.first().relativeTime+slaveOrbit.last().relativeTime)*0.5;
+    auto epoch=[](const OrbitStateVector& first,const QDateTime& time){
+        return first.relativeTime+first.utcTime.msecsTo(time)*.001-first.subMsUs*1e-6;
+    };
+    const double tm=epoch(masterOrbit.first(),masterTime);
+    const double seed=epoch(slaveOrbit.first(),slaveTime);
+    double ts=seed;
     tops::State m,s;
     tops::Vec point;
     double rs=0;
@@ -51,21 +56,16 @@ BaselineResult computeBaseline(
         return result;
     }
     const auto los=(point-m.pos)*(1/range);
-    const auto axis=m.vel.cross(los);
+    const auto axis=los.cross(m.vel);
     if(!(axis.norm()>0)) return result;
     const auto delta=s.pos-m.pos;
-    const double bLen=delta.norm();
+    result.length=delta.norm();
+    result.slaveCorrectionSeconds=ts-seed;
     result.parBaseline=delta.dot(los);
     result.perpBaseline=delta.dot(axis)*(1/axis.norm());
     if(!std::isfinite(result.perpBaseline) || !std::isfinite(result.parBaseline)) return result;
 
     result.valid = true;
-
-    qDebug() << QStringLiteral("[Baseline] B=%1m Bperp=%2m Bpar=%3m dt=%4days")
-        .arg(bLen, 0, 'f', 1)
-        .arg(result.perpBaseline, 0, 'f', 1)
-        .arg(result.parBaseline, 0, 'f', 1)
-        .arg(result.temporalBaseline, 0, 'f', 1);
 
     return result;
 }

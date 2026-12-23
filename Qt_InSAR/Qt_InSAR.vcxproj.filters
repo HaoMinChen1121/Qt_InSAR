@@ -62,6 +62,7 @@
     <ClInclude Include="algorithms\SincInterpCore.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\SincInterpolator.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\BaselineEstimator.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\BaselineDiagnostics.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\GoldsteinFilter.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\RangeSpectralFilter.h"><Filter>algorithms</Filter></ClInclude>
   </ItemGroup>

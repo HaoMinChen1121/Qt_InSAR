@@ -113,6 +113,7 @@ bool QsarIO::write(const QString& filePath, const QsarProduct& product)
     // baseline (pair 级)
     if (m.baseline.valid) {
         QJsonObject bl;
+        if(!m.baseline.convention.isEmpty()) bl["convention"]=m.baseline.convention;
         bl["perpendicular"] = m.baseline.perpendicular;
         bl["parallel"] = m.baseline.parallel;
         bl["temporal"] = m.baseline.temporal;
@@ -392,6 +393,7 @@ QsarProduct QsarIO::read(const QString& filePath)
         if (meta.contains("baseline")) {
             QJsonObject bl = meta["baseline"].toObject();
             m.baseline.valid = true;
+            m.baseline.convention=bl["convention"].toString();
             m.baseline.perpendicular = bl["perpendicular"].toDouble();
             m.baseline.parallel = bl["parallel"].toDouble();
             m.baseline.temporal = bl["temporal"].toDouble();

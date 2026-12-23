@@ -125,7 +125,9 @@ void InterferogramServiceImpl::execute()
     const ProductMetadata& slaveMeta = slaveQsar.metadata;
     if (slaveMeta.baseline.valid) {
         if (mParams.baselinePerp == 0.0)
-            mParams.baselinePerp = slaveMeta.baseline.perpendicular;
+            // Legacy scalar topographic formulas expect velocity cross LOS.
+            mParams.baselinePerp = (slaveMeta.baseline.convention == "LOS_cross_velocity" ? -1 : 1)
+                * slaveMeta.baseline.perpendicular;
         if (mParams.baselinePar == 0.0)
             mParams.baselinePar = slaveMeta.baseline.parallel;
     }
@@ -210,6 +212,7 @@ void InterferogramServiceImpl::execute()
     // baseline: 消费配准阶段结果 + 补时间基线
     if (slaveMeta.baseline.valid) {
         meta.baseline.valid = true;
+        meta.baseline.convention=slaveMeta.baseline.convention;
         meta.baseline.perpendicular = slaveMeta.baseline.perpendicular;
         meta.baseline.parallel = slaveMeta.baseline.parallel;
         meta.baseline.temporal = slaveMeta.baseline.temporal;
@@ -313,7 +316,7 @@ void InterferogramServiceImpl::execute()
             s1ifg::check(!mCancelled,"Cancelled");
             qsar.stages<<"deburst"<<"merge"<<"geocode";
             auto& rec=qsar.history.last();
-            rec.softwareVersion="6.4";
+            rec.softwareVersion="6.4.1";
             rec.params.remove("phaseAlign");rec.params.remove("dcMode");rec.params.remove("seamDebug");
             rec.params.insert("demPath",mParams.demPath);
             rec.params.insert("goldsteinAlpha",0.6);

@@ -285,6 +285,7 @@
     <ClInclude Include="services\registration\steps\BurstMatcher.h" />
     <ClInclude Include="services\registration\steps\CoarseCorrelator.h" />
     <ClInclude Include="algorithms\BaselineEstimator.h" />
+    <ClInclude Include="algorithms\BaselineDiagnostics.h" />
     <ClInclude Include="algorithms\GoldsteinFilter.h" />
     <ClInclude Include="algorithms\RangeSpectralFilter.h" />
     <ClInclude Include="services\registration\steps\DataReader.h" />
