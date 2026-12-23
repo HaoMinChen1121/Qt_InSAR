@@ -290,6 +290,7 @@ void ApplicationController::wireConnections()
                 ? new QgsRasterLayer(uri, name)
                 : new QgsRasterLayer(uri, name, providerKey);
             if (layer->isValid()) {
+                layer->setCustomProperty("phaseReportSource",path);
                 layer->setCustomProperty("insar_band_path", uri);
                 if(mPendingProductRegistry.contains(path))
                     layer->setCustomProperty("sarSource",mPendingProductRegistry.value(path));
@@ -336,6 +337,9 @@ void ApplicationController::wireConnections()
         }
         rebuildCanvasLayers();
         if(initial || (!newLayers.isEmpty() && canvas->extent().isEmpty()))canvas->zoomToFullExtent();
+        for(auto layer:newLayers){
+            if(mMainWindow->showPhaseMetadata(layer->customProperty("phaseReportSource").toString()))break;
+        }
         mPendingGroupName.clear();
         if (mPendingLoadCount > 0) --mPendingLoadCount;
     });
@@ -416,6 +420,7 @@ void ApplicationController::wireConnections()
             mMainWindow->showTerrainTab(true);
             return;
         }
+        if(mMainWindow->showPhaseMetadata(layer->customProperty("phaseReportSource").toString()))return;
         displaySar(layer->customProperty("sarSource").toString());
     });
 }

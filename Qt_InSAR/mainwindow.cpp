@@ -1,3 +1,9 @@
+#include <QTreeWidget>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QJsonDocument>
+#include <QFileInfo>
+#include <QDir>
 #include "ui/Terrain/TerrainMetadataPanel.h"
 #include "ui/Terrain/TerrainDialog.h"
 #include <QInputDialog>
@@ -229,6 +235,16 @@ void MainWindow::initSarMetadataPanel()
     mTerrainDock->setWidget(mTerrainPanel);
     addDockWidget(Qt::RightDockWidgetArea,mTerrainDock);
     tabifyDockWidget(mSarMetadataDock,mTerrainDock);
+    mPhaseDock=new QDockWidget(QStringLiteral("干涉与解缠元数据"),this);
+    mPhaseDock->setObjectName("PhaseMetadataDock");
+    mPhaseInfo=new QTreeWidget(mPhaseDock);
+    mPhaseInfo->setHeaderLabels({"属性","值"});
+    mPhaseInfo->setRootIsDecorated(false);
+    mPhaseInfo->setColumnWidth(0,142);
+    mPhaseInfo->setAlternatingRowColors(true);
+    mPhaseDock->setWidget(mPhaseInfo);
+    addDockWidget(Qt::RightDockWidgetArea,mPhaseDock);
+    tabifyDockWidget(mSarMetadataDock,mPhaseDock);
     resizeDocks({mSarMetadataDock}, {320}, Qt::Horizontal);
     mSarMetadataDock->raise();
 }
@@ -237,6 +253,56 @@ void MainWindow::setActiveTerrain(const QString& path){
     mTerrainPath=path;
     mTerrainLabel->setText(path.isEmpty()?tr("未指定地形"):QFileInfo(path).fileName());
     mTerrainLabel->setToolTip(path);
+}
+
+bool MainWindow::showPhaseMetadata(const QString& path){
+    const QFileInfo file(path);
+    if(!file.fileName().startsWith("S1_"))return false;
+    auto folder=file.dir();
+    const bool unwrap=folder.exists("unwrap_quality.json");
+    if(!unwrap && !folder.exists("ifg_geometry.json"))folder.cdUp();
+    QFile report(folder.filePath(unwrap?"unwrap_quality.json":"ifg_geometry.json"));
+    if(!report.open(QIODevice::ReadOnly))return false;
+    auto doc=QJsonDocument::fromJson(report.readAll()).object();
+    const auto pol=file.fileName().section('_',1,1);
+    if(!unwrap){
+        QJsonObject selected;
+        for(auto item:doc["products"].toArray())
+            if(item.toObject()["polarization"].toString()==pol)selected=item.toObject();
+        doc=selected;
+    }
+    if(doc.isEmpty())return false;
+    mPhaseInfo->clear();
+    auto add=[&](QString k,QJsonValue v){
+        auto value=v.isDouble()?QString::number(v.toDouble(),'g',8):v.toString();
+        if(value.isEmpty())value=QStringLiteral("未记录");
+        auto row=new QTreeWidgetItem(mPhaseInfo,{k,value});
+        row->setToolTip(1,value);
+    };
+    add("产品",unwrap?"解缠相位":"干涉图");add("极化",pol);add("版本",doc["version"]);
+    add("文件",file.fileName());
+    if(unwrap){
+        add("坐标",doc["mapGrid"].toBool()?"地图":"雷达");
+        add("相干性阈值",doc["coherenceMin"]);add("集中度阈值",doc["concentrationMin"]);
+        add("合格像元",doc["eligible"]);add("主域像元",doc["kept"]);
+        add("独立域总像元",doc["localKept"]);add("全部连通域",doc["regions"]);
+        if(doc.contains("independentRegions"))add("保留域数",doc["independentRegions"].toArray().size());
+        add("主域重缠 RMSE (rad)",doc["rewrapRmseRad"]);
+        add("主域候选边",doc["cycleCandidateEdges"]);
+        if(doc.contains("cycleClusters"))add("全部候选簇",doc["cycleClusters"].toArray().size());
+        if(doc.contains("localOutput"))add("局部相位说明","每域独立零点，禁止直接跨域比较");
+    }else{
+        add("EPSG",doc["epsg"]);add("距离向多视",doc["rangeLooks"]);add("方位向多视",doc["azimuthLooks"]);
+        add("垂直基线 (m)",doc["perpendicularM"]);add("相位参考",doc["phaseReference"]);
+        add("地图相干性均值",doc["meanMapCoherence"]);add("相位集中度均值",doc["meanMapCorr"]);
+        auto audit=doc["referenceChecks"].toObject();
+        add("加密单元",audit["refinedCells"]);
+        add("加密前 RMS (rad)",audit["adaptiveBefore"].toObject()["rmseRad"]);
+        add("加密后 RMS (rad)",audit["adaptiveAfter"].toObject()["rmseRad"]);
+        add("加密后最大值 (rad)",audit["adaptiveAfter"].toObject()["maxAbsRad"]);
+    }
+    add("质量报告",report.fileName());
+    mPhaseDock->show();mPhaseDock->raise();return true;
 }
 
 void MainWindow::showTerrainTab(bool terrain){

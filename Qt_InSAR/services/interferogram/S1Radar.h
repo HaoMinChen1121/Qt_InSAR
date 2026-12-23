@@ -48,6 +48,69 @@ struct Reference {
     std::vector<unsigned char> status;
     qint64 counts[8]={},skipped=0,zeroSamples=0;
     PhaseCheck planeRotation,reliefRotation;
+    struct Tile {
+        int step=0;
+        size_t offset=0;
+    };
+    std::vector<Tile> tiles;
+    std::vector<double> nodes;
+    std::vector<float> before,after;
+    std::vector<unsigned char> spacing;
+    PhaseCheck controlBefore,controlAfter;
+    int refined=0,dense=0,failed=0;
+    static int stepFor(double e){return e>.30?1:e>.10?4:e>.03?8:32;}
+    int segment(int x,int y)const{
+        if(tiles.empty())return dx;
+        const int step=tiles[size_t(y/dy)*w+x/dx].step;
+        return step?step:dx;
+    }
+    double patch(const Tile& tile,int x,int y)const{
+        const int sx=tile.step,sy=std::max(1,sx/4);
+        const int cols=dx/sx+1;
+        const size_t k=tile.offset+size_t(y/sy)*cols+x/sx;
+        double u=double(x%sx)/sx,v=double(y%sy)/sy;
+        auto row=[&](size_t i){return u==0?nodes[i]:nodes[i]*(1-u)+nodes[i+1]*u;};
+        return v==0?row(k):row(k)*(1-v)+row(k+cols)*v;
+    }
+    template<class Evaluate>
+    void refine(const Progress& progress,Evaluate solve){
+        tiles.resize(flat.size());spacing.assign(flat.size(),0);
+        before.assign(flat.size(),-9999);after=before;
+        for(int j=0;j<h-1;++j){
+            if(j%4==0)progress(40+60*j/(h-1),"Adaptive terrain phase");
+            for(int i=0;i<w-1;++i){
+                const size_t k=size_t(j)*w+i;
+                const int x=i*dx,y=j*dy;
+                double center=solve(x+16,y+4);
+                double e=std::abs(sample(topo,x+16,y+4)-center);
+                if(!std::isfinite(e)){++failed;continue;}
+                // Compare on a separate interior point, never used to choose the step.
+                double truth=solve(x+11,y+3);
+                double original=sample(topo,x+11,y+3);
+                int step=stepFor(e);
+                spacing[k]=dx;
+                if(step<dx){
+                    const size_t start=nodes.size();
+                    bool ok=true;
+                    const int sy=std::max(1,step/4);
+                    for(int v=0;v<=dy && ok;v+=sy)for(int u=0;u<=dx;u+=step){
+                        double z=(u==16 && v==4)?center:solve(x+u,y+v);
+                        if(!std::isfinite(z)){ok=false;break;}
+                        nodes.push_back(z);
+                    }
+                    if(ok){
+                        tiles[k]={step,start};spacing[k]=step;++refined;
+                        if(step==1)++dense;
+                    }else{nodes.resize(start);++failed;}
+                }
+                if(std::isfinite(truth+original)){
+                    before[k]=float(std::abs(original-truth));
+                    after[k]=float(std::abs(sample(topo,x+11,y+3)-truth));
+                    controlBefore.add(before[k]);controlAfter.add(after[k]);
+                }
+            }
+        }
+    }
     // Independent zero-Doppler root search, without Track::locate or its Newton seed.
     double rangeByBisection(Vec target)const{
         const auto& orbit=g.slave;
@@ -90,7 +153,9 @@ struct Reference {
                 if(terrain && (code==Direct || code==Bracketed))h.add(sample(topo,x,y)-relief);
             }
         }
-        return {{"attempted",attempted},{"flatBisection",planeCheck.json()},{"topoBisection",heightCheck.json()},{"flatInterpolation",f.json()},{"topoInterpolation",h.json()},
+        return {{"adaptiveBefore",controlBefore.json()},{"adaptiveAfter",controlAfter.json()},
+                {"refinedCells",refined},{"directCells",dense},{"failedRefinements",failed},
+                {"attempted",attempted},{"flatBisection",planeCheck.json()},{"topoBisection",heightCheck.json()},{"flatInterpolation",f.json()},{"topoInterpolation",h.json()},
                 {"flatRotation",planeRotation.json()},{"topoRotation",reliefRotation.json()}};
     }
     Status knot(const State& sat,double t,double r,double& plane,double& relief,double& seed) const {
@@ -121,7 +186,7 @@ struct Reference {
         const size_t size=size_t(w)*h;
         flat.assign(size,NAN);topo.assign(size,NAN);status.resize(size);
         for(int j=0;j<h;++j){
-            if(j%8==0)progress(j*100/h,"Orbit + DEM");
+            if(j%8==0)progress(j*(terrain?40:100)/h,"Orbit + DEM");
             double t=g.seconds(j*dy),seed=0;
             State sat;check(g.master(t,sat),"Reference knot outside master orbit");
             for(int i=0;i<w;++i){
@@ -131,10 +196,23 @@ struct Reference {
             }
         }
         check(counts[BadProjection]==0,"Secondary zero-Doppler projection failed");
+        if(terrain){
+            // All x in one row share the same master state.
+            std::vector<State> states(size_t(h-1)*dy+1);
+            for(int y=0;y<int(states.size());++y)
+                check(g.master(g.seconds(y),states[y]),"Adaptive node outside orbit");
+            refine(progress,[&](int x,int y){
+                double f=NAN,z=NAN,seed=0;
+                auto code=knot(states[y],g.seconds(y),g.range(x),f,z,seed);
+                return code==Direct || code==Bracketed?z:double(NAN);
+            });
+        }
     }
     double sample(const std::vector<double>& data,int x,int y) const {
         if(!enabled)return 0;
         const size_t i=size_t(y/dy)*w+x/dx;
+        if(&data==&topo && !tiles.empty() && tiles[i].step)
+            return patch(tiles[i],x%dx,y%dy);
         const double u=(x%dx)/double(dx),v=(y%dy)/double(dy);
         auto row=[&](size_t k){return u==0?data[k]:(1-u)*data[k]+u*data[k+1];};
         return v==0?row(i):(1-v)*row(i)+v*row(i+w);
@@ -174,7 +252,8 @@ inline void accumulate(const Scene& s,const Grid& g,Reference& ref,
                 if(lo>=0 && hi>=lo && hi<W) {
                     for(int x=lo;x<=hi;) {
                         // A unit phasor recurrence per linear segment.
-                        int gx=s.x+x,n=std::min(hi-x+1,Reference::dx-gx%Reference::dx);
+                        int gx=s.x+x,stepSize=ref.segment(gx,y);
+                        int n=std::min(hi-x+1,stepSize-gx%stepSize);
                         double p=ref.value(gx,y),q=ref.value(gx+n-1,y);
                         if(std::isfinite(p+q)) {
                             D rot=std::polar(1.,p),step=std::polar(1.,(q-p)/std::max(1,n-1));

@@ -144,6 +144,20 @@ int main(int argc,char** argv){
         assert(audit[key].toObject()["samples"].toInt()>0);
         assert(audit[key].toObject()["maxAbsRad"].toDouble()<1e-4);
     }
+    assert(audit["adaptiveAfter"].toObject()["samples"].toInt()>0);
+    {
+        Reference a{g,map,true,true};
+        a.w=5;a.h=2;a.flat.resize(10);a.topo.resize(10);
+        auto wave=[](int x,int y){
+            const double amplitude[]={.01,.06,.2,.9};
+            return (x%32==0)?0.:amplitude[x/32]*std::sin((x%32)*tau/64)*std::sin(y*tau/16);
+        };
+        a.refine([](int,QString){},wave);
+        assert(a.refined==3 && a.dense==1 && a.spacing[1]==8 && a.spacing[2]==4);
+        assert(a.controlBefore.peak>.4 && a.controlAfter.peak<.03);
+        for(int y=0;y<8;++y)for(int x=96;x<128;++x)
+            assert(a.sample(a.topo,x,y)==wave(x,y) && a.segment(x,y)==1);
+    }
     auto owners=openRaster(dir.path()+"/"+result["radarOwner"].toString());
     assert(owners);
     double ownMin=0,ownMax=0;
@@ -155,7 +169,7 @@ int main(int argc,char** argv){
     int total=result["validMapPixels"].toInt();
     for(auto key:reasons.keys())if(key.startsWith("map"))total+=reasons[key].toInt();
     assert(total==result["mapWidth"].toInt()*result["mapHeight"].toInt());
-    for(auto file:{"geocoded/S1_VV_corr.tif","geocoded/S1_VV_coherence.tif","diagnostics/S1_VV_raw_phase.tif",
+    for(auto file:{"geocoded/S1_VV_topo_after_rad.tif","geocoded/S1_VV_topo_before_rad.tif","geocoded/S1_VV_corr.tif","geocoded/S1_VV_coherence.tif","diagnostics/S1_VV_raw_phase.tif",
         "diagnostics/S1_VV_flat_removed_phase.tif","diagnostics/S1_VV_solver_status.tif",
         "diagnostics/S1_VV_simulated_flat_phase.tif","diagnostics/S1_VV_simulated_topo_phase.tif"})
         assert(openRaster(dir.path()+"/"+file));

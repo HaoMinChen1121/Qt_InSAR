@@ -17,6 +17,15 @@ int main(int argc,char** argv){
     const double period=2*acos(-1.);
     assert(unwrap::edgeCycles(period+.1,.1)==1 && unwrap::edgeCycles(.1-period,.1)==-1);
     assert(unwrap::edgeCycles(.1,.1-period)==0);
+    assert(r.independentKept==4950 && r.islands.size()==2 && r.local[80]==-9999);
+    for(auto& a:r.islands){
+        assert(r.local[a.reference]==0 && a.conflicts==0);
+        for(int i=0;i<5000;++i)if(r.components[i]==a.id)
+            assert(std::abs(r.local[i]-(.42*(i%100-a.reference%100)-.7*(i/100-a.reference/100)))<1e-5);
+    }
+    std::vector<float> tiny={.2f,.3f,0,.5f};
+    auto tr=unwrap::solve(tiny,{1,1,0,1},4,1,2,tick);
+    assert(tr.independentKept==2 && tr.local[3]==-9999);
     if(argc<3)return 0;
     UnwrappingParams p;
     p.outputDir=argv[2];p.polarization="VV";
