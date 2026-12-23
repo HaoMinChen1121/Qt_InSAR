@@ -223,7 +223,12 @@ inline QJsonObject process(std::vector<Scene> scenes,const QString& pol,const QS
         {"geotransform",QJsonArray{map.gt[0],map.gt[1],0,map.gt[3],0,map.gt[5]}},
         {"validMapPixels",valid},{"meanRadarCoherence",products.mean},{"validRadarCells",products.valid}};
     record["radarLookup"]=geo+"_radar_index.tif";
-    record["version"]="6.4";
+    record["version"]="6.4.1";
+    if(out.metadata.baseline.valid){
+        record["perpendicularM"]=out.metadata.baseline.perpendicular;
+        record["baselineConvention"]=out.metadata.baseline.convention.isEmpty()
+            ? QStringLiteral("legacy_unspecified") : out.metadata.baseline.convention;
+    }
     record["masterOrbit"]=out.metadata.orbitMaster.source;
     record["slaveOrbit"]=out.metadata.orbitSlave.source;
     record["masterOrbitAudit"]=out.metadata.orbitMaster.audit;

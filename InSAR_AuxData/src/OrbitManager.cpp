@@ -1,3 +1,4 @@
+#include <QTemporaryFile>
 #include "auxdata/Orbit.h"
 #include <QDir>
 #include <QNetworkProxyFactory>
@@ -62,10 +63,26 @@ void OrbitManager::stage(QString t) {
                 QFile f(dir.filePath(name));
                 if (!f.open(QIODevice::ReadOnly) || f.size() > limit)
                     continue;
-                auto o = inspect(f.readAll(), name, job);
+                const auto bytes = f.readAll();
+                auto o = inspect(bytes, name, job);
                 if (o.success) {
                     o.source = "本地";
                     o.path = f.fileName();
+                    // Import only the already verified bytes. A concurrent or conflicting
+                    // cache entry must never be replaced by the import.
+                    QDir cache(QDir(job.cache).filePath(type));
+                    const QString target = cache.absoluteFilePath(name);
+                    if (QFileInfo(target) != QFileInfo(f)) {
+                        QTemporaryFile tmp(cache.absoluteFilePath(".import-XXXXXX"));
+                        if (cache.mkpath(".") && tmp.open() && tmp.write(bytes) == bytes.size()
+                            && tmp.flush() && tmp.rename(target)) {
+                            tmp.setAutoRemove(false);
+                            o.path = target;
+                            emit log("已归集轨道 " + f.fileName() + " → " + target);
+                        } else {
+                            emit log("归集失败或同名文件已存在，继续使用 " + f.fileName());
+                        }
+                    }
                     complete(o);
                     return;
                 }

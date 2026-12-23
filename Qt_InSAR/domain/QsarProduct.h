@@ -69,6 +69,7 @@ struct QsarPairInfo {
 
 // 基线 (pair 级, 配准阶段由两轨道计算)
 struct QsarBaselineMeta {
+    QString convention; // empty in legacy products
     bool   valid = false;
     double perpendicular = 0.0;
     double parallel      = 0.0;

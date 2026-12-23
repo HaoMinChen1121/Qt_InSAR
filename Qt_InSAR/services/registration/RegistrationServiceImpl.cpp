@@ -10,7 +10,8 @@
 #include "dataaccess/impl/SentinelDataReader.h"
 
 #include "dataaccess/SarProductFactory.h"
-#include "algorithms/BaselineEstimator.h"
+#include "algorithms/BaselineDiagnostics.h"
+#include <QTemporaryDir>
 #include "dataaccess/impl/GdalSlcReader.h"
 #include "dataaccess/impl/QsarIO.h"
 #include "dataaccess/annotation/SlcAnnotation.h"
@@ -94,27 +95,49 @@ void RegistrationServiceImpl::execute() {
     } catch(const std::exception& e){
         mRunning=false;emit errorOccurred(QString::fromUtf8(e.what()));emit finished(false,{});return;
     }
+    baseline641::Report diagnostics;
     sar::BaselineResult baseline;
-    if (mParams.estimateBaseline) {
-        baseline = sar::computeBaseline(
-            resolved.masterOrbitVectors,
-            resolved.slaveOrbitVectors,
-            mSi.acquisitionStart,
-            slave->sensorInfo().acquisitionStart,
-            mSi.nearRange,
-            mSi.farRange);
-        if (baseline.valid) {
-            mParams.baselinePerp = baseline.perpBaseline;
-            mParams.baselinePar  = baseline.parBaseline;
+    if (mParams.estimateBaseline || mParams.baselineOnly) {
+        diagnostics = baseline641::analyze(master->allAnnotations(),slave->allAnnotations(),orbits);
+        diagnostics.json["masterProduct"]=QFileInfo(mProd).fileName();
+        diagnostics.json["slaveProduct"]=QFileInfo(sProd).fileName();
+        baseline=diagnostics.result;
+        const auto scene=diagnostics.json["scene"].toObject();
+        if(baseline.valid){
+            mParams.baselinePerp=baseline.perpBaseline;
+            mParams.baselinePar=baseline.parBaseline;
+            emit progressChanged(0,QStringLiteral("主景中心 %1  中心斜距 %2 m  垂直轴 LOS × 速度")
+                .arg(scene["timeUTC"].toString()).arg(scene["centerM"].toDouble(),0,'f',3));
+        } else {
+            emit progressChanged(0,QStringLiteral("基线参考点无效，检查有效采样范围与轨道覆盖"));
         }
+        for(const auto row:diagnostics.json["swaths"].toArray()){
+            const auto iw=row.toObject();
+            const auto label=iw["swath"].toString();
+            if(!iw["valid"].toBool()){
+                emit progressChanged(0,label+QStringLiteral(" 基线无有效解"));
+                continue;
+            }
+            emit progressChanged(0,QStringLiteral("%1  垂直 %2 m  平行 %3 m  有效 Burst %4/%5")
+                .arg(label).arg(iw["perpendicularM"].toDouble(),0,'f',4)
+                .arg(iw["parallelM"].toDouble(),0,'f',4).arg(iw["validBursts"].toInt())
+                .arg(iw["bursts"].toArray().size()));
+        }
+        if(diagnostics.json["failedDiagnostics"].toInt())
+            emit progressChanged(0,QStringLiteral("警告：部分 IW 或 Burst 诊断无效，请核查基线报告"));
     }
-    if (baseline.valid) {
-        qDebug() << QStringLiteral("[Reg] pair: master=%1 slave=%2 baselinePerp=%3m baselinePar=%4m")
-            .arg(mParams.masterDisplayName, mParams.slaveDisplayName)
-            .arg(baseline.perpBaseline, 0, 'f', 1)
-            .arg(baseline.parBaseline, 0, 'f', 1);
+    if(mParams.baselineOnly){
+        const auto root=mParams.outputDir.isEmpty()
+            ? QDir(auxdata::Settings::load().cache).filePath("reports") : mParams.outputDir;
+        QDir().mkpath(root);
+        QTemporaryDir dir(QDir(root).filePath("baseline_XXXXXX"));
+        if(!dir.isValid() || !diagnostics.save(dir.path())){
+            emit errorOccurred(QStringLiteral("无法写入基线报告 ")+root);
+            mRunning=false;emit finished(false,{});return;
+        }
+        dir.setAutoRemove(false);
+        emit progressChanged(0,QStringLiteral("基线报告 ")+dir.filePath("baseline_quality.json"));
     }
-
     if(baseline.valid)
         emit progressChanged(mParams.baselineOnly?100:0,QStringLiteral("基线估算  垂直 %1 m  平行 %2 m  时间 %3 天")
             .arg(baseline.perpBaseline,0,'f',3).arg(baseline.parBaseline,0,'f',3).arg(baseline.temporalBaseline,0,'f',3));
@@ -356,6 +379,7 @@ void RegistrationServiceImpl::execute() {
         // baseline (pair 级, 由两轨道在此计算 — 单一事实源)
         if (baseline.valid) {
             meta.baseline.valid = true;
+            meta.baseline.convention = "LOS_cross_velocity";
             meta.baseline.perpendicular = baseline.perpBaseline;
             meta.baseline.parallel = baseline.parBaseline;
             meta.baseline.temporal = baseline.temporalBaseline;
@@ -451,7 +475,7 @@ void RegistrationServiceImpl::execute() {
             QsarStageRecord rec;
             rec.name = QStringLiteral("registration");
             rec.time = QDateTime::currentDateTime().toString(Qt::ISODate);
-            rec.softwareVersion = "6.4";
+            rec.softwareVersion = "6.4.1";
             rec.params = QVariantMap{
                 {QStringLiteral("level"), processingLevelName(mParams.level)},
                 {QStringLiteral("coarseMethod"), lastCoarseMethod},
@@ -491,6 +515,8 @@ void RegistrationServiceImpl::execute() {
             qsarDir = QFileInfo(op).absolutePath();
         }
         if (!qsarDir.isEmpty()) {
+            if(!diagnostics.json.isEmpty() && !diagnostics.save(qsarDir))
+                emit progressChanged(99,QStringLiteral("警告：无法写入基线报告 ")+qsarDir);
             // 详细质量报告 (逐 pair 残差/ESD 相位, qsar 只存摘要)
             if (!pairQuality.isEmpty()) {
                 QJsonArray pairsArr;
@@ -570,7 +596,7 @@ void RegistrationServiceImpl::execute() {
                 }
                 QJsonObject root;
                 root["productType"] = QStringLiteral("RegistrationQuality");
-                root["registrationVersion"]=QStringLiteral("6.4");
+                root["registrationVersion"]=QStringLiteral("6.4.1");
                 root["masterOrbit"]=pm.audit;
                 root["slaveOrbit"]=ps.audit;
                 root["demPath"]=demPath;

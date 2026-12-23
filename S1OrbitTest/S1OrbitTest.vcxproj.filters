@@ -1,11 +1,13 @@
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
-    <Filter Include="Application"><UniqueIdentifier>{BF409424-8D00-5D73-BB93-1B5A48F0750B}</UniqueIdentifier></Filter>
-    <Filter Include="Shared ZIP64"><UniqueIdentifier>{2896FF3C-7B4D-5EE5-9CAD-9E80AE061452}</UniqueIdentifier></Filter>
+    <Filter Include="src"><UniqueIdentifier>{BF409424-8D00-5D73-BB93-1B5A48F0750B}</UniqueIdentifier></Filter>
+    <Filter Include="..\Qt_InSAR"><UniqueIdentifier>{3F8A1C25-6D4B-5E97-A2C1-7B9D0E4F6A83}</UniqueIdentifier></Filter>
+    <Filter Include="..\Qt_InSAR\dataaccess"><UniqueIdentifier>{9B4D2E67-1C5A-4F83-8E7D-2A6C0B9E5F14}</UniqueIdentifier></Filter>
+    <Filter Include="..\Qt_InSAR\dataaccess\impl"><UniqueIdentifier>{2896FF3C-7B4D-5EE5-9CAD-9E80AE061452}</UniqueIdentifier></Filter>
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="src\main.cpp"><Filter>Application</Filter></ClCompile>
-    <ClCompile Include="..\Qt_InSAR\dataaccess\impl\ZipStore.cpp"><Filter>Shared ZIP64</Filter></ClCompile>
-    <ClInclude Include="..\Qt_InSAR\dataaccess\impl\ZipStore.h"><Filter>Shared ZIP64</Filter></ClInclude>
+    <ClCompile Include="src\main.cpp"><Filter>src</Filter></ClCompile>
+    <ClCompile Include="..\Qt_InSAR\dataaccess\impl\ZipStore.cpp"><Filter>..\Qt_InSAR\dataaccess\impl</Filter></ClCompile>
+    <ClInclude Include="..\Qt_InSAR\dataaccess\impl\ZipStore.h"><Filter>..\Qt_InSAR\dataaccess\impl</Filter></ClInclude>
   </ItemGroup>
 </Project>

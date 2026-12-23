@@ -1,12 +1,13 @@
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
-    <Filter Include="Orbit"><UniqueIdentifier>{E933DF23-585B-5A9C-89BB-3A6E6FF26073}</UniqueIdentifier></Filter>
-    <Filter Include="Public API"><UniqueIdentifier>{4E9F7D85-0084-5202-8C7B-612AD9A87520}</UniqueIdentifier></Filter>
+    <Filter Include="include"><UniqueIdentifier>{7C2E4B41-9A3D-5F86-B1E0-4D2A8C6F3B17}</UniqueIdentifier></Filter>
+    <Filter Include="include\auxdata"><UniqueIdentifier>{4E9F7D85-0084-5202-8C7B-612AD9A87520}</UniqueIdentifier></Filter>
+    <Filter Include="src"><UniqueIdentifier>{E933DF23-585B-5A9C-89BB-3A6E6FF26073}</UniqueIdentifier></Filter>
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="include\auxdata\Settings.h"><Filter>Public API</Filter></ClInclude>
-    <QtMoc Include="include\auxdata\Orbit.h"><Filter>Public API</Filter></QtMoc>
-    <ClCompile Include="src\Validation.cpp"><Filter>Orbit</Filter></ClCompile>
-    <ClCompile Include="src\OrbitManager.cpp"><Filter>Orbit</Filter></ClCompile>
+    <QtMoc Include="include\auxdata\Orbit.h"><Filter>include\auxdata</Filter></QtMoc>
+    <ClInclude Include="include\auxdata\Settings.h"><Filter>include\auxdata</Filter></ClInclude>
+    <ClCompile Include="src\Validation.cpp"><Filter>src</Filter></ClCompile>
+    <ClCompile Include="src\OrbitManager.cpp"><Filter>src</Filter></ClCompile>
   </ItemGroup>
 </Project>
