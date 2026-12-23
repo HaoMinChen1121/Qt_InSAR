@@ -109,6 +109,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <QtRcc Include="Qt_InSAR.qrc" />
+    <None Include="Qt_InSAR.ui" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="mainwindow.cpp" />
     <ClCompile Include="ApplicationWidget.cpp" />
@@ -319,6 +320,29 @@
     <ClInclude Include="renderers\TileCache.h" />
     <ClInclude Include="renderers\Sentinel1RasterProvider.h" />
     <ClInclude Include="renderers\InSarTiffRasterProvider.h" />
+    <ClInclude Include="dataaccess\IDemReader.h" />
+    <ClInclude Include="dataaccess\IInterferogramReader.h" />
+    <ClInclude Include="dataaccess\IInterferogramWriter.h" />
+    <ClInclude Include="dataaccess\IOrbitDataReader.h" />
+    <ClInclude Include="dataaccess\ISlcReader.h" />
+    <ClInclude Include="dataaccess\ISlcWriter.h" />
+    <ClInclude Include="dataaccess\impl\GdalDemReader.h" />
+    <ClInclude Include="dataaccess\impl\GdalInterferogramReader.h" />
+    <ClInclude Include="dataaccess\impl\GdalInterferogramWriter.h" />
+    <ClInclude Include="dataaccess\impl\GdalSlcReader.h" />
+    <ClInclude Include="dataaccess\impl\GdalSlcWriter.h" />
+    <ClInclude Include="dataaccess\impl\OrbitDataReader.h" />
+    <ClInclude Include="domain\BaselineInfo.h" />
+    <ClInclude Include="domain\CoherenceMap.h" />
+    <ClInclude Include="domain\DeformationMap.h" />
+    <ClInclude Include="domain\Interferogram.h" />
+    <ClInclude Include="domain\InterferometricPair.h" />
+    <ClInclude Include="domain\SlcImage.h" />
+    <ClInclude Include="domain\UnwrappedPhase.h" />
+    <ClInclude Include="domain\params\FilterParams.h" />
+    <ClInclude Include="domain\params\GeocodingParams.h" />
+    <ClInclude Include="domain\params\UnwrappingParams.h" />
+    <ClInclude Include="renderers\SarDisplayGrid.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Condition="Exists('$(QtMsBuild)\qt.targets')">

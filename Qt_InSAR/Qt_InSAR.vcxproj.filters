@@ -1,296 +1,346 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
-    <Filter Include="Application"><UniqueIdentifier>{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}</UniqueIdentifier></Filter>
-    <Filter Include="Domain"><UniqueIdentifier>{B2C3D4E5-F6A7-8901-BCDE-F12345678901}</UniqueIdentifier></Filter>
-    <Filter Include="Domain\Params"><UniqueIdentifier>{C3D4E5F6-A7B8-9012-CDEF-123456789012}</UniqueIdentifier></Filter>
-    <Filter Include="Domain\Registration"><UniqueIdentifier>{D4E5F6A7-B8C9-0123-DEF1-234567890123}</UniqueIdentifier></Filter>
-    <Filter Include="Domain\Product"><UniqueIdentifier>{D4E5F6A7-B8C9-0123-DEF1-234567890124}</UniqueIdentifier></Filter>
-    <Filter Include="Algorithms"><UniqueIdentifier>{A0B1C2D3-E4F5-6789-ABCD-EF0123456789}</UniqueIdentifier></Filter>
-    <Filter Include="DataAccess"><UniqueIdentifier>{D4E5F6A7-B8C9-0123-DEFA-234567890123}</UniqueIdentifier></Filter>
-    <Filter Include="DataAccess\Impl"><UniqueIdentifier>{E5F6A7B8-C9D0-1234-EFAB-345678901234}</UniqueIdentifier></Filter>
-    <Filter Include="DataAccess\Annotation"><UniqueIdentifier>{D1E2F3A4-B5C6-7890-ABCD-EF0123456789}</UniqueIdentifier></Filter>
-    <Filter Include="Preprocess"><UniqueIdentifier>{A1B2C3D4-E5F6-7890-ABCD-123456789ABC}</UniqueIdentifier></Filter>
-    <Filter Include="Services"><UniqueIdentifier>{F6A7B8C9-D0E1-2345-FABC-456789012345}</UniqueIdentifier></Filter>
-    <Filter Include="Services\Impl"><UniqueIdentifier>{A7B8C9D0-E1F2-3456-ABCD-567890123456}</UniqueIdentifier></Filter>
-    <Filter Include="Services\Registration"><UniqueIdentifier>{F1A2B3C4-D5E6-7890-ABCD-123456789ABC}</UniqueIdentifier></Filter>
-    <Filter Include="Services\Registration\Steps"><UniqueIdentifier>{A2B3C4D5-E6F7-8901-BCDE-23456789ABCD}</UniqueIdentifier></Filter>
-    <Filter Include="Services\Registration\Types"><UniqueIdentifier>{B3C4D5E6-F7A8-9012-CDEF-3456789ABCDE}</UniqueIdentifier></Filter>
-    <Filter Include="Services\Registration\Strategy"><UniqueIdentifier>{C4D5E6F7-A8B9-0123-DEF0-456789ABCDEF}</UniqueIdentifier></Filter>
-    <Filter Include="Services\Interferogram"><UniqueIdentifier>{C1D2E3F4-A5B6-7890-CDEF-4567890ABCDE}</UniqueIdentifier></Filter>
-    <Filter Include="Services\Interferogram\Steps"><UniqueIdentifier>{D2E3F4A5-B6C7-8901-DEFA-5678901ABCDE}</UniqueIdentifier></Filter>
-    <Filter Include="Controllers"><UniqueIdentifier>{B8C9D0E1-F2A3-4567-BCDE-678901234567}</UniqueIdentifier></Filter>
-    <Filter Include="Renderers"><UniqueIdentifier>{A1B2C3D4-E5F6-7890-ABCD-9876543210FE}</UniqueIdentifier></Filter>
-    <Filter Include="UI"><UniqueIdentifier>{C9D0E1F2-A3B4-5678-CDEF-789012345678}</UniqueIdentifier></Filter>
-    <Filter Include="UI\Registration"><UniqueIdentifier>{D0E1F2A3-B4C5-6789-DEFA-890123456789}</UniqueIdentifier></Filter>
-    <Filter Include="UI\Interferogram"><UniqueIdentifier>{E1F2A3B4-C5D6-7890-EFAB-901234567890}</UniqueIdentifier></Filter>
-    <Filter Include="UI\BurstExtract"><UniqueIdentifier>{A1B2C3D4-E5F6-7890-ABCD-EF012345678B}</UniqueIdentifier></Filter>
-    <Filter Include="UI\Filter"><UniqueIdentifier>{F2A3B4C5-D6E7-8901-FABC-012345678901}</UniqueIdentifier></Filter>
-    <Filter Include="UI\Geocoding"><UniqueIdentifier>{A3B4C5D6-E7F8-9012-ABCD-123456789012}</UniqueIdentifier></Filter>
-    <Filter Include="UI\Deformation"><UniqueIdentifier>{B4C5D6E7-F8A9-0123-BCDE-234567890123}</UniqueIdentifier></Filter>
-    <Filter Include="Domain\Terrain"><UniqueIdentifier>{8B114B6E-DAFD-50E2-9EFC-D0851E1E234F}</UniqueIdentifier></Filter>
-    <Filter Include="UI\Terrain"><UniqueIdentifier>{2303CD6F-B60F-5D89-9AEC-1EBDFEBF2FEB}</UniqueIdentifier></Filter>
+    <Filter Include="algorithms"><UniqueIdentifier>{A0B1C2D3-E4F5-6789-ABCD-EF0123456789}</UniqueIdentifier></Filter>
+    <Filter Include="controllers"><UniqueIdentifier>{B8C9D0E1-F2A3-4567-BCDE-678901234567}</UniqueIdentifier></Filter>
+    <Filter Include="dataaccess"><UniqueIdentifier>{D4E5F6A7-B8C9-0123-DEFA-234567890123}</UniqueIdentifier></Filter>
+    <Filter Include="dataaccess\annotation"><UniqueIdentifier>{D1E2F3A4-B5C6-7890-ABCD-EF0123456789}</UniqueIdentifier></Filter>
+    <Filter Include="dataaccess\impl"><UniqueIdentifier>{E5F6A7B8-C9D0-1234-EFAB-345678901234}</UniqueIdentifier></Filter>
+    <Filter Include="domain"><UniqueIdentifier>{B2C3D4E5-F6A7-8901-BCDE-F12345678901}</UniqueIdentifier></Filter>
+    <Filter Include="domain\params"><UniqueIdentifier>{C3D4E5F6-A7B8-9012-CDEF-123456789012}</UniqueIdentifier></Filter>
+    <Filter Include="domain\product"><UniqueIdentifier>{D4E5F6A7-B8C9-0123-DEF1-234567890124}</UniqueIdentifier></Filter>
+    <Filter Include="domain\registration"><UniqueIdentifier>{D4E5F6A7-B8C9-0123-DEF1-234567890123}</UniqueIdentifier></Filter>
+    <Filter Include="domain\terrain"><UniqueIdentifier>{8B114B6E-DAFD-50E2-9EFC-D0851E1E234F}</UniqueIdentifier></Filter>
+    <Filter Include="preprocess"><UniqueIdentifier>{A1B2C3D4-E5F6-7890-ABCD-123456789ABC}</UniqueIdentifier></Filter>
+    <Filter Include="renderers"><UniqueIdentifier>{A1B2C3D4-E5F6-7890-ABCD-9876543210FE}</UniqueIdentifier></Filter>
+    <Filter Include="services"><UniqueIdentifier>{F6A7B8C9-D0E1-2345-FABC-456789012345}</UniqueIdentifier></Filter>
+    <Filter Include="services\impl"><UniqueIdentifier>{A7B8C9D0-E1F2-3456-ABCD-567890123456}</UniqueIdentifier></Filter>
+    <Filter Include="services\interferogram"><UniqueIdentifier>{C1D2E3F4-A5B6-7890-CDEF-4567890ABCDE}</UniqueIdentifier></Filter>
+    <Filter Include="services\registration"><UniqueIdentifier>{F1A2B3C4-D5E6-7890-ABCD-123456789ABC}</UniqueIdentifier></Filter>
+    <Filter Include="services\interferogram\steps"><UniqueIdentifier>{D2E3F4A5-B6C7-8901-DEFA-5678901ABCDE}</UniqueIdentifier></Filter>
+    <Filter Include="services\registration\steps"><UniqueIdentifier>{A2B3C4D5-E6F7-8901-BCDE-23456789ABCD}</UniqueIdentifier></Filter>
+    <Filter Include="services\registration\strategy"><UniqueIdentifier>{C4D5E6F7-A8B9-0123-DEF0-456789ABCDEF}</UniqueIdentifier></Filter>
+    <Filter Include="services\registration\types"><UniqueIdentifier>{B3C4D5E6-F7A8-9012-CDEF-3456789ABCDE}</UniqueIdentifier></Filter>
+    <Filter Include="ui"><UniqueIdentifier>{C9D0E1F2-A3B4-5678-CDEF-789012345678}</UniqueIdentifier></Filter>
+    <Filter Include="ui\BurstExtract"><UniqueIdentifier>{A1B2C3D4-E5F6-7890-ABCD-EF012345678B}</UniqueIdentifier></Filter>
+    <Filter Include="ui\Deformation"><UniqueIdentifier>{B4C5D6E7-F8A9-0123-BCDE-234567890123}</UniqueIdentifier></Filter>
+    <Filter Include="ui\Filter"><UniqueIdentifier>{F2A3B4C5-D6E7-8901-FABC-012345678901}</UniqueIdentifier></Filter>
+    <Filter Include="ui\Geocoding"><UniqueIdentifier>{A3B4C5D6-E7F8-9012-ABCD-123456789012}</UniqueIdentifier></Filter>
+    <Filter Include="ui\Interferogram"><UniqueIdentifier>{E1F2A3B4-C5D6-7890-EFAB-901234567890}</UniqueIdentifier></Filter>
+    <Filter Include="ui\Registration"><UniqueIdentifier>{D0E1F2A3-B4C5-6789-DEFA-890123456789}</UniqueIdentifier></Filter>
+    <Filter Include="ui\Terrain"><UniqueIdentifier>{2303CD6F-B60F-5D89-9AEC-1EBDFEBF2FEB}</UniqueIdentifier></Filter>
   </ItemGroup>
-  <!-- Application -->
+  <!-- project root -->
   <ItemGroup>
-    <ClCompile Include="main.cpp"><Filter>Application</Filter></ClCompile>
-    <ClCompile Include="mainwindow.cpp"><Filter>Application</Filter></ClCompile>
-    <ClCompile Include="ApplicationWidget.cpp"><Filter>Application</Filter></ClCompile>
-    <QtMoc Include="mainwindow.h"><Filter>Application</Filter></QtMoc>
-    <QtMoc Include="ApplicationWidget.h"><Filter>Application</Filter></QtMoc>
-    <QtRcc Include="Qt_InSAR.qrc"><Filter>Application</Filter></QtRcc>
+    <QtRcc Include="Qt_InSAR.qrc" />
+    <None Include="Qt_InSAR.ui" />
+    <ClCompile Include="main.cpp" />
+    <ClCompile Include="mainwindow.cpp" />
+    <ClCompile Include="ApplicationWidget.cpp" />
+    <QtMoc Include="mainwindow.h" />
+    <QtMoc Include="ApplicationWidget.h" />
   </ItemGroup>
-  <!-- Algorithms -->
+  <!-- algorithms -->
   <ItemGroup>
-    <ClCompile Include="algorithms\BaselineEstimator.cpp"><Filter>Algorithms</Filter></ClCompile>
-    <ClCompile Include="algorithms\Correlation.cpp"><Filter>Algorithms</Filter></ClCompile>
-    <ClCompile Include="algorithms\GoldsteinFilter.cpp"><Filter>Algorithms</Filter></ClCompile>
-    <ClCompile Include="algorithms\OrbitInterpolator.cpp"><Filter>Algorithms</Filter></ClCompile>
-    <ClCompile Include="algorithms\PolynomialFit.cpp"><Filter>Algorithms</Filter></ClCompile>
-    <ClCompile Include="algorithms\SincInterpolator.cpp"><Filter>Algorithms</Filter></ClCompile>
-    <ClInclude Include="algorithms\BaselineEstimator.h"><Filter>Algorithms</Filter></ClInclude>
-    <ClInclude Include="algorithms\GoldsteinFilter.h"><Filter>Algorithms</Filter></ClInclude>
-    <ClInclude Include="algorithms\RangeSpectralFilter.h"><Filter>Algorithms</Filter></ClInclude>
-    <ClInclude Include="algorithms\ComplexSoA.h"><Filter>Algorithms</Filter></ClInclude>
-    <ClInclude Include="algorithms\Correlation.h"><Filter>Algorithms</Filter></ClInclude>
-    <ClInclude Include="algorithms\DerampCore.h"><Filter>Algorithms</Filter></ClInclude>
-    <ClInclude Include="algorithms\OrbitInterpolator.h"><Filter>Algorithms</Filter></ClInclude>
-    <ClInclude Include="algorithms\PolynomialFit.h"><Filter>Algorithms</Filter></ClInclude>
-    <ClInclude Include="algorithms\SimdMath.h"><Filter>Algorithms</Filter></ClInclude>
-    <ClInclude Include="algorithms\SincInterpCore.h"><Filter>Algorithms</Filter></ClInclude>
-    <ClInclude Include="algorithms\SincInterpolator.h"><Filter>Algorithms</Filter></ClInclude>
+    <ClCompile Include="algorithms\Correlation.cpp"><Filter>algorithms</Filter></ClCompile>
+    <ClCompile Include="algorithms\GoldsteinFilter.cpp"><Filter>algorithms</Filter></ClCompile>
+    <ClCompile Include="algorithms\OrbitInterpolator.cpp"><Filter>algorithms</Filter></ClCompile>
+    <ClCompile Include="algorithms\PolynomialFit.cpp"><Filter>algorithms</Filter></ClCompile>
+    <ClCompile Include="algorithms\SincInterpolator.cpp"><Filter>algorithms</Filter></ClCompile>
+    <ClCompile Include="algorithms\BaselineEstimator.cpp"><Filter>algorithms</Filter></ClCompile>
+    <ClInclude Include="algorithms\TerrainGrid.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\RadarGeocode.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\HeightSolver.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\QualityUnwrap.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\UnwrapRaster.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\ComplexSoA.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\Correlation.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\DerampCore.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\OrbitInterpolator.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\PolynomialFit.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\SimdMath.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\SincInterpCore.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\SincInterpolator.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\BaselineEstimator.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\GoldsteinFilter.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\RangeSpectralFilter.h"><Filter>algorithms</Filter></ClInclude>
   </ItemGroup>
-  <!-- Domain -->
+  <!-- controllers -->
   <ItemGroup>
-    <ClInclude Include="domain\OrbitInfo.h"><Filter>Domain</Filter></ClInclude>
-    <ClInclude Include="domain\QsarProduct.h"><Filter>Domain</Filter></ClInclude>
-    <ClInclude Include="domain\product\InterferogramProduct.h"><Filter>Domain\Product</Filter></ClInclude>
-    <ClInclude Include="domain\product\ProductManager.h"><Filter>Domain\Product</Filter></ClInclude>
-    <ClInclude Include="domain\product\RegisteredSLCProduct.h"><Filter>Domain\Product</Filter></ClInclude>
-    <ClInclude Include="domain\SarComplexTypes.h"><Filter>Domain</Filter></ClInclude>
-    <ClInclude Include="domain\SarProductType.h"><Filter>Domain</Filter></ClInclude>
-    <ClInclude Include="domain\SarSensorInfo.h"><Filter>Domain</Filter></ClInclude>
+    <ClCompile Include="controllers\ApplicationController.cpp"><Filter>controllers</Filter></ClCompile>
+    <ClCompile Include="controllers\TaskWorker.cpp"><Filter>controllers</Filter></ClCompile>
+    <ClCompile Include="controllers\WorkerManager.cpp"><Filter>controllers</Filter></ClCompile>
+    <QtMoc Include="controllers\ApplicationController.h"><Filter>controllers</Filter></QtMoc>
+    <QtMoc Include="controllers\TaskWorker.h"><Filter>controllers</Filter></QtMoc>
+    <QtMoc Include="controllers\WorkerManager.h"><Filter>controllers</Filter></QtMoc>
   </ItemGroup>
-  <!-- Domain\Params -->
+  <!-- dataaccess -->
   <ItemGroup>
-    <ClInclude Include="domain\params\DeformationParams.h"><Filter>Domain\Params</Filter></ClInclude>
-    <ClInclude Include="domain\params\InterferogramParams.h"><Filter>Domain\Params</Filter></ClInclude>
-    <ClInclude Include="domain\params\FilterUnwrapParams.h"><Filter>Domain\Params</Filter></ClInclude>
-    <ClInclude Include="domain\params\RegistrationParams.h"><Filter>Domain\Params</Filter></ClInclude>
-    <ClInclude Include="domain\params\TimeSeriesParams.h"><Filter>Domain\Params</Filter></ClInclude>
+    <ClCompile Include="dataaccess\BurstLocator.cpp"><Filter>dataaccess</Filter></ClCompile>
+    <ClInclude Include="dataaccess\ISarProduct.h"><Filter>dataaccess</Filter></ClInclude>
+    <ClInclude Include="dataaccess\SarProductFactory.h"><Filter>dataaccess</Filter></ClInclude>
+    <ClInclude Include="dataaccess\BurstInfo.h"><Filter>dataaccess</Filter></ClInclude>
+    <ClInclude Include="dataaccess\BurstLocator.h"><Filter>dataaccess</Filter></ClInclude>
+    <ClInclude Include="dataaccess\IDemReader.h"><Filter>dataaccess</Filter></ClInclude>
+    <ClInclude Include="dataaccess\IInterferogramReader.h"><Filter>dataaccess</Filter></ClInclude>
+    <ClInclude Include="dataaccess\IInterferogramWriter.h"><Filter>dataaccess</Filter></ClInclude>
+    <ClInclude Include="dataaccess\IOrbitDataReader.h"><Filter>dataaccess</Filter></ClInclude>
+    <ClInclude Include="dataaccess\ISlcReader.h"><Filter>dataaccess</Filter></ClInclude>
+    <ClInclude Include="dataaccess\ISlcWriter.h"><Filter>dataaccess</Filter></ClInclude>
   </ItemGroup>
-  <!-- DataAccess -->
+  <!-- dataaccess\annotation -->
   <ItemGroup>
-    <ClInclude Include="dataaccess\ISarProduct.h"><Filter>DataAccess</Filter></ClInclude>
-    <ClInclude Include="dataaccess\SarProductFactory.h"><Filter>DataAccess</Filter></ClInclude>
-    <ClInclude Include="dataaccess\BurstInfo.h"><Filter>DataAccess</Filter></ClInclude>
-    <ClInclude Include="dataaccess\BurstLocator.h"><Filter>DataAccess</Filter></ClInclude>
-    <ClCompile Include="dataaccess\BurstLocator.cpp"><Filter>DataAccess</Filter></ClCompile>
+    <ClCompile Include="dataaccess\annotation\SlcAnnotationReader.cpp"><Filter>dataaccess\annotation</Filter></ClCompile>
+    <ClInclude Include="dataaccess\annotation\PreciseOrbit.h"><Filter>dataaccess\annotation</Filter></ClInclude>
+    <ClInclude Include="dataaccess\annotation\SlcAnnotation.h"><Filter>dataaccess\annotation</Filter></ClInclude>
+    <ClInclude Include="dataaccess\annotation\SlcAnnotationReader.h"><Filter>dataaccess\annotation</Filter></ClInclude>
   </ItemGroup>
-  <!-- DataAccess\Impl -->
+  <!-- dataaccess\impl -->
   <ItemGroup>
-    <ClCompile Include="dataaccess\impl\BurstCacheSoA.cpp"><Filter>DataAccess\Impl</Filter></ClCompile>
-    <ClCompile Include="dataaccess\impl\SentinelDataReader.cpp"><Filter>DataAccess\Impl</Filter></ClCompile>
-    <ClCompile Include="dataaccess\impl\BurstView.cpp"><Filter>DataAccess\Impl</Filter></ClCompile>
-    <ClCompile Include="dataaccess\impl\BurstExtractor.cpp"><Filter>DataAccess\Impl</Filter></ClCompile>
-    <ClCompile Include="dataaccess\impl\BurstExtractProduct.cpp"><Filter>DataAccess\Impl</Filter></ClCompile>
-    <ClCompile Include="preprocess\TiffTiler.cpp"><Filter>Preprocess</Filter></ClCompile>
-    <ClInclude Include="preprocess\TiffTiler.h"><Filter>Preprocess</Filter></ClInclude>
-    <ClCompile Include="dataaccess\impl\GdalSlcReader.cpp"><Filter>DataAccess\Impl</Filter></ClCompile>
-    <ClCompile Include="dataaccess\impl\GdalSlcWriter.cpp"><Filter>DataAccess\Impl</Filter></ClCompile>
-    <ClCompile Include="dataaccess\impl\GdalInterferogramReader.cpp"><Filter>DataAccess\Impl</Filter></ClCompile>
-    <ClCompile Include="dataaccess\impl\GdalInterferogramWriter.cpp"><Filter>DataAccess\Impl</Filter></ClCompile>
-    <ClCompile Include="dataaccess\impl\GdalDemReader.cpp"><Filter>DataAccess\Impl</Filter></ClCompile>
-    <ClCompile Include="dataaccess\impl\OrbitDataReader.cpp"><Filter>DataAccess\Impl</Filter></ClCompile>
-    <ClCompile Include="dataaccess\annotation\SlcAnnotationReader.cpp"><Filter>DataAccess\Annotation</Filter></ClCompile>
-    <ClCompile Include="dataaccess\impl\Sentinel1Product.cpp"><Filter>DataAccess\Impl</Filter></ClCompile>
-    <ClCompile Include="dataaccess\impl\GdalVsiProcessor.cpp"><Filter>DataAccess\Impl</Filter></ClCompile>
-    <ClCompile Include="dataaccess\impl\ZipTiffExtractor.cpp"><Filter>DataAccess\Impl</Filter></ClCompile>
-    <ClCompile Include="dataaccess\impl\ZipStore.cpp"><Filter>DataAccess\Impl</Filter></ClCompile>
-    <ClCompile Include="dataaccess\impl\TiffStreamDecoder.cpp"><Filter>DataAccess\Impl</Filter></ClCompile>
-    <ClCompile Include="dataaccess\impl\SentinelZipProduct.cpp"><Filter>DataAccess\Impl</Filter></ClCompile>
-    <ClCompile Include="dataaccess\impl\QsarIO.cpp"><Filter>DataAccess\Impl</Filter></ClCompile>
-    <ClInclude Include="dataaccess\impl\BurstCacheSoA.h"><Filter>DataAccess\Impl</Filter></ClInclude>
-    <ClInclude Include="dataaccess\impl\SentinelDataReader.h"><Filter>DataAccess\Impl</Filter></ClInclude>
-    <ClInclude Include="dataaccess\impl\BurstView.h"><Filter>DataAccess\Impl</Filter></ClInclude>
-    <ClInclude Include="dataaccess\impl\BurstExtractor.h"><Filter>DataAccess\Impl</Filter></ClInclude>
-    <ClInclude Include="dataaccess\impl\BurstExtractProduct.h"><Filter>DataAccess\Impl</Filter></ClInclude>
-    <ClInclude Include="dataaccess\annotation\SlcAnnotation.h"><Filter>DataAccess\Annotation</Filter></ClInclude>
-    <ClInclude Include="dataaccess\annotation\SlcAnnotationReader.h"><Filter>DataAccess\Annotation</Filter></ClInclude>
-    <ClInclude Include="dataaccess\impl\Sentinel1Product.h"><Filter>DataAccess\Impl</Filter></ClInclude>
-    <ClInclude Include="dataaccess\impl\GdalVsiProcessor.h"><Filter>DataAccess\Impl</Filter></ClInclude>
-    <ClInclude Include="dataaccess\impl\ZipTiffExtractor.h"><Filter>DataAccess\Impl</Filter></ClInclude>
-    <ClInclude Include="dataaccess\impl\ZipStore.h"><Filter>DataAccess\Impl</Filter></ClInclude>
-    <ClInclude Include="dataaccess\impl\TiffStreamDecoder.h"><Filter>DataAccess\Impl</Filter></ClInclude>
-    <ClInclude Include="dataaccess\impl\SentinelZipProduct.h"><Filter>DataAccess\Impl</Filter></ClInclude>
-    <ClInclude Include="dataaccess\impl\QsarIO.h"><Filter>DataAccess\Impl</Filter></ClInclude>
+    <ClCompile Include="dataaccess\impl\BurstCacheSoA.cpp"><Filter>dataaccess\impl</Filter></ClCompile>
+    <ClCompile Include="dataaccess\impl\SentinelDataReader.cpp"><Filter>dataaccess\impl</Filter></ClCompile>
+    <ClCompile Include="dataaccess\impl\BurstView.cpp"><Filter>dataaccess\impl</Filter></ClCompile>
+    <ClCompile Include="dataaccess\impl\BurstExtractor.cpp"><Filter>dataaccess\impl</Filter></ClCompile>
+    <ClCompile Include="dataaccess\impl\BurstExtractProduct.cpp"><Filter>dataaccess\impl</Filter></ClCompile>
+    <ClCompile Include="dataaccess\impl\GdalSlcReader.cpp"><Filter>dataaccess\impl</Filter></ClCompile>
+    <ClCompile Include="dataaccess\impl\GdalSlcWriter.cpp"><Filter>dataaccess\impl</Filter></ClCompile>
+    <ClCompile Include="dataaccess\impl\GdalInterferogramReader.cpp"><Filter>dataaccess\impl</Filter></ClCompile>
+    <ClCompile Include="dataaccess\impl\GdalInterferogramWriter.cpp"><Filter>dataaccess\impl</Filter></ClCompile>
+    <ClCompile Include="dataaccess\impl\GdalDemReader.cpp"><Filter>dataaccess\impl</Filter></ClCompile>
+    <ClCompile Include="dataaccess\impl\OrbitDataReader.cpp"><Filter>dataaccess\impl</Filter></ClCompile>
+    <ClCompile Include="dataaccess\impl\Sentinel1Product.cpp"><Filter>dataaccess\impl</Filter></ClCompile>
+    <ClCompile Include="dataaccess\impl\GdalVsiProcessor.cpp"><Filter>dataaccess\impl</Filter></ClCompile>
+    <ClCompile Include="dataaccess\impl\ZipTiffExtractor.cpp"><Filter>dataaccess\impl</Filter></ClCompile>
+    <ClCompile Include="dataaccess\impl\ZipStore.cpp"><Filter>dataaccess\impl</Filter></ClCompile>
+    <ClCompile Include="dataaccess\impl\TiffStreamDecoder.cpp"><Filter>dataaccess\impl</Filter></ClCompile>
+    <ClCompile Include="dataaccess\impl\SentinelZipProduct.cpp"><Filter>dataaccess\impl</Filter></ClCompile>
+    <ClCompile Include="dataaccess\impl\QsarIO.cpp"><Filter>dataaccess\impl</Filter></ClCompile>
+    <ClInclude Include="dataaccess\impl\BurstCacheSoA.h"><Filter>dataaccess\impl</Filter></ClInclude>
+    <ClInclude Include="dataaccess\impl\SentinelDataReader.h"><Filter>dataaccess\impl</Filter></ClInclude>
+    <ClInclude Include="dataaccess\impl\BurstView.h"><Filter>dataaccess\impl</Filter></ClInclude>
+    <ClInclude Include="dataaccess\impl\BurstExtractor.h"><Filter>dataaccess\impl</Filter></ClInclude>
+    <ClInclude Include="dataaccess\impl\BurstExtractProduct.h"><Filter>dataaccess\impl</Filter></ClInclude>
+    <ClInclude Include="dataaccess\impl\Sentinel1Product.h"><Filter>dataaccess\impl</Filter></ClInclude>
+    <ClInclude Include="dataaccess\impl\GdalVsiProcessor.h"><Filter>dataaccess\impl</Filter></ClInclude>
+    <ClInclude Include="dataaccess\impl\ZipTiffExtractor.h"><Filter>dataaccess\impl</Filter></ClInclude>
+    <ClInclude Include="dataaccess\impl\ZipStore.h"><Filter>dataaccess\impl</Filter></ClInclude>
+    <ClInclude Include="dataaccess\impl\TiffStreamDecoder.h"><Filter>dataaccess\impl</Filter></ClInclude>
+    <ClInclude Include="dataaccess\impl\SentinelZipProduct.h"><Filter>dataaccess\impl</Filter></ClInclude>
+    <ClInclude Include="dataaccess\impl\QsarIO.h"><Filter>dataaccess\impl</Filter></ClInclude>
+    <ClInclude Include="dataaccess\impl\GdalDemReader.h"><Filter>dataaccess\impl</Filter></ClInclude>
+    <ClInclude Include="dataaccess\impl\GdalInterferogramReader.h"><Filter>dataaccess\impl</Filter></ClInclude>
+    <ClInclude Include="dataaccess\impl\GdalInterferogramWriter.h"><Filter>dataaccess\impl</Filter></ClInclude>
+    <ClInclude Include="dataaccess\impl\GdalSlcReader.h"><Filter>dataaccess\impl</Filter></ClInclude>
+    <ClInclude Include="dataaccess\impl\GdalSlcWriter.h"><Filter>dataaccess\impl</Filter></ClInclude>
+    <ClInclude Include="dataaccess\impl\OrbitDataReader.h"><Filter>dataaccess\impl</Filter></ClInclude>
   </ItemGroup>
-  <!-- Services -->
+  <!-- domain -->
   <ItemGroup>
-    <QtMoc Include="services\IProcessingService.h"><Filter>Services</Filter></QtMoc>
-    <QtMoc Include="services\IRegistrationService.h"><Filter>Services</Filter></QtMoc>
-    <QtMoc Include="services\IInterferogramService.h"><Filter>Services</Filter></QtMoc>
-    <QtMoc Include="services\IFilterService.h"><Filter>Services</Filter></QtMoc>
-    <QtMoc Include="services\IUnwrappingService.h"><Filter>Services</Filter></QtMoc>
-    <QtMoc Include="services\IGeocodingService.h"><Filter>Services</Filter></QtMoc>
+    <ClInclude Include="domain\OrbitInfo.h"><Filter>domain</Filter></ClInclude>
+    <ClInclude Include="domain\QsarProduct.h"><Filter>domain</Filter></ClInclude>
+    <ClInclude Include="domain\SarComplexTypes.h"><Filter>domain</Filter></ClInclude>
+    <ClInclude Include="domain\SarProductType.h"><Filter>domain</Filter></ClInclude>
+    <ClInclude Include="domain\SarSensorInfo.h"><Filter>domain</Filter></ClInclude>
+    <ClInclude Include="domain\BaselineInfo.h"><Filter>domain</Filter></ClInclude>
+    <ClInclude Include="domain\CoherenceMap.h"><Filter>domain</Filter></ClInclude>
+    <ClInclude Include="domain\DeformationMap.h"><Filter>domain</Filter></ClInclude>
+    <ClInclude Include="domain\Interferogram.h"><Filter>domain</Filter></ClInclude>
+    <ClInclude Include="domain\InterferometricPair.h"><Filter>domain</Filter></ClInclude>
+    <ClInclude Include="domain\SlcImage.h"><Filter>domain</Filter></ClInclude>
+    <ClInclude Include="domain\UnwrappedPhase.h"><Filter>domain</Filter></ClInclude>
   </ItemGroup>
-  <!-- Services\Impl -->
+  <!-- domain\params -->
   <ItemGroup>
-    <ClCompile Include="services\interferogram\InterferogramServiceImpl.cpp"><Filter>Services\Interferogram</Filter></ClCompile>
-    <ClCompile Include="services\impl\FilterServiceImpl.cpp"><Filter>Services\Impl</Filter></ClCompile>
-    <ClCompile Include="services\impl\UnwrappingServiceImpl.cpp"><Filter>Services\Impl</Filter></ClCompile>
-    <ClCompile Include="services\impl\GeocodingServiceImpl.cpp"><Filter>Services\Impl</Filter></ClCompile>
-    <ClCompile Include="services\registration\RegistrationServiceImpl.cpp"><Filter>Services\Registration</Filter></ClCompile>
-    <ClCompile Include="services\registration\strategy\StrategyFactory.cpp"><Filter>Services\Registration\Strategy</Filter></ClCompile>
-    <ClCompile Include="services\registration\strategy\ProductDetector.cpp"><Filter>Services\Registration\Strategy</Filter></ClCompile>
-    <ClCompile Include="services\registration\strategy\PipelineBuilder.cpp"><Filter>Services\Registration\Strategy</Filter></ClCompile>
-    <QtMoc Include="services\registration\RegistrationServiceImpl.h"><Filter>Services\Registration</Filter></QtMoc>
-    <ClInclude Include="algorithms\TerrainGrid.h"><Filter>Algorithms</Filter></ClInclude>
-    <ClInclude Include="domain\terrain\TerrainProfile.h"><Filter>Domain\Terrain</Filter></ClInclude>
-    <ClInclude Include="ui\Terrain\TerrainDialog.h"><Filter>UI\Terrain</Filter></ClInclude>
-    <ClInclude Include="ui\Terrain\TerrainMetadataPanel.h"><Filter>UI\Terrain</Filter></ClInclude>
-    <ClInclude Include="algorithms\RadarGeocode.h"><Filter>Algorithms</Filter></ClInclude>
-    <ClInclude Include="algorithms\HeightSolver.h"><Filter>Algorithms</Filter></ClInclude>
-    <ClInclude Include="algorithms\QualityUnwrap.h"><Filter>Algorithms</Filter></ClInclude>
-    <ClInclude Include="algorithms\UnwrapRaster.h"><Filter>Algorithms</Filter></ClInclude>
-    <ClInclude Include="dataaccess\annotation\PreciseOrbit.h"><Filter>DataAccess\Annotation</Filter></ClInclude>
-    <ClInclude Include="services\interferogram\S1Grid.h"><Filter>Services\Interferogram</Filter></ClInclude>
-    <ClInclude Include="services\interferogram\S1Radar.h"><Filter>Services\Interferogram</Filter></ClInclude>
-    <ClInclude Include="services\interferogram\S1Output.h"><Filter>Services\Interferogram</Filter></ClInclude>
-    <QtMoc Include="services\interferogram\InterferogramServiceImpl.h"><Filter>Services\Interferogram</Filter></QtMoc>
-    <QtMoc Include="services\impl\FilterServiceImpl.h"><Filter>Services\Impl</Filter></QtMoc>
-    <QtMoc Include="services\impl\UnwrappingServiceImpl.h"><Filter>Services\Impl</Filter></QtMoc>
-    <QtMoc Include="services\impl\GeocodingServiceImpl.h"><Filter>Services\Impl</Filter></QtMoc>
+    <ClInclude Include="domain\params\DeformationParams.h"><Filter>domain\params</Filter></ClInclude>
+    <ClInclude Include="domain\params\InterferogramParams.h"><Filter>domain\params</Filter></ClInclude>
+    <ClInclude Include="domain\params\FilterUnwrapParams.h"><Filter>domain\params</Filter></ClInclude>
+    <ClInclude Include="domain\params\RegistrationParams.h"><Filter>domain\params</Filter></ClInclude>
+    <ClInclude Include="domain\params\TimeSeriesParams.h"><Filter>domain\params</Filter></ClInclude>
+    <ClInclude Include="domain\params\FilterParams.h"><Filter>domain\params</Filter></ClInclude>
+    <ClInclude Include="domain\params\GeocodingParams.h"><Filter>domain\params</Filter></ClInclude>
+    <ClInclude Include="domain\params\UnwrappingParams.h"><Filter>domain\params</Filter></ClInclude>
   </ItemGroup>
-  <!-- Services\Interferogram -->
+  <!-- domain\product -->
   <ItemGroup>
-    <ClInclude Include="services\interferogram\PipelineContext.h"><Filter>Services\Interferogram</Filter></ClInclude>
+    <ClInclude Include="domain\product\InterferogramProduct.h"><Filter>domain\product</Filter></ClInclude>
+    <ClInclude Include="domain\product\ProductManager.h"><Filter>domain\product</Filter></ClInclude>
+    <ClInclude Include="domain\product\RegisteredSLCProduct.h"><Filter>domain\product</Filter></ClInclude>
   </ItemGroup>
-  <!-- Services\Interferogram\Steps -->
+  <!-- domain\registration -->
   <ItemGroup>
-    <ClCompile Include="services\interferogram\steps\IfgGenerator.cpp"><Filter>Services\Interferogram\Steps</Filter></ClCompile>
-    <ClCompile Include="services\interferogram\steps\TopsarDeburst.cpp"><Filter>Services\Interferogram\Steps</Filter></ClCompile>
-    <ClCompile Include="services\interferogram\steps\GeomTable.cpp"><Filter>Services\Interferogram\Steps</Filter></ClCompile>
-    <ClCompile Include="services\interferogram\steps\PhaseVisualizer.cpp"><Filter>Services\Interferogram\Steps</Filter></ClCompile>
-    <ClCompile Include="services\interferogram\steps\IWMerger.cpp"><Filter>Services\Interferogram\Steps</Filter></ClCompile>
-    <ClCompile Include="services\interferogram\steps\FlatEarthRemover.cpp"><Filter>Services\Interferogram\Steps</Filter></ClCompile>
-    <ClCompile Include="services\interferogram\steps\TopoPhaseRemover.cpp"><Filter>Services\Interferogram\Steps</Filter></ClCompile>
-    <ClCompile Include="services\interferogram\steps\GoldsteinFilterStep.cpp"><Filter>Services\Interferogram\Steps</Filter></ClCompile>
-    <ClCompile Include="services\interferogram\steps\CoherenceEstimator.cpp"><Filter>Services\Interferogram\Steps</Filter></ClCompile>
-    <ClInclude Include="services\interferogram\steps\IIfgStep.h"><Filter>Services\Interferogram\Steps</Filter></ClInclude>
-    <ClInclude Include="services\interferogram\steps\IfgGenerator.h"><Filter>Services\Interferogram\Steps</Filter></ClInclude>
-    <ClInclude Include="services\interferogram\steps\TopsarDeburst.h"><Filter>Services\Interferogram\Steps</Filter></ClInclude>
-    <ClInclude Include="services\interferogram\steps\GeomTable.h"><Filter>Services\Interferogram\Steps</Filter></ClInclude>
-    <ClInclude Include="services\interferogram\steps\PhaseVisualizer.h"><Filter>Services\Interferogram\Steps</Filter></ClInclude>
-    <ClInclude Include="services\interferogram\steps\IWMerger.h"><Filter>Services\Interferogram\Steps</Filter></ClInclude>
-    <ClInclude Include="services\interferogram\steps\FlatEarthRemover.h"><Filter>Services\Interferogram\Steps</Filter></ClInclude>
-    <ClInclude Include="services\interferogram\steps\TopoPhaseRemover.h"><Filter>Services\Interferogram\Steps</Filter></ClInclude>
-    <ClInclude Include="services\interferogram\steps\GoldsteinFilterStep.h"><Filter>Services\Interferogram\Steps</Filter></ClInclude>
-    <ClInclude Include="services\interferogram\steps\CoherenceEstimator.h"><Filter>Services\Interferogram\Steps</Filter></ClInclude>
+    <ClInclude Include="domain\registration\RegistrationStrategy.h"><Filter>domain\registration</Filter></ClInclude>
+    <ClInclude Include="domain\registration\ProductMode.h"><Filter>domain\registration</Filter></ClInclude>
+    <ClInclude Include="domain\registration\ProcessingLevel.h"><Filter>domain\registration</Filter></ClInclude>
+    <ClInclude Include="domain\registration\CorrelationMethod.h"><Filter>domain\registration</Filter></ClInclude>
   </ItemGroup>
-  <!-- Services\Registration -->
+  <!-- domain\terrain -->
   <ItemGroup>
-    <ClInclude Include="services\registration\PipelineContext.h"><Filter>Services\Registration</Filter></ClInclude>
-    <ClInclude Include="services\registration\strategy\StrategyFactory.h"><Filter>Services\Registration\Strategy</Filter></ClInclude>
-    <ClInclude Include="services\registration\strategy\ProductDetector.h"><Filter>Services\Registration\Strategy</Filter></ClInclude>
-    <ClInclude Include="services\registration\strategy\PipelineBuilder.h"><Filter>Services\Registration\Strategy</Filter></ClInclude>
-    <ClInclude Include="domain\registration\RegistrationStrategy.h"><Filter>Domain\Registration</Filter></ClInclude>
-    <ClInclude Include="domain\registration\ProductMode.h"><Filter>Domain\Registration</Filter></ClInclude>
-    <ClInclude Include="domain\registration\ProcessingLevel.h"><Filter>Domain\Registration</Filter></ClInclude>
-    <ClInclude Include="domain\registration\CorrelationMethod.h"><Filter>Domain\Registration</Filter></ClInclude>
+    <ClInclude Include="domain\terrain\TerrainProfile.h"><Filter>domain\terrain</Filter></ClInclude>
   </ItemGroup>
-  <!-- Services\Registration\Types -->
+  <!-- preprocess -->
   <ItemGroup>
-    <ClInclude Include="services\registration\types\RegistrationTypes.h"><Filter>Services\Registration\Types</Filter></ClInclude>
+    <ClCompile Include="preprocess\TiffTiler.cpp"><Filter>preprocess</Filter></ClCompile>
+    <ClInclude Include="preprocess\TiffTiler.h"><Filter>preprocess</Filter></ClInclude>
   </ItemGroup>
-  <!-- Services\Registration\Steps -->
+  <!-- renderers -->
   <ItemGroup>
-    <ClInclude Include="services\registration\steps\IRegStep.h"><Filter>Services\Registration\Steps</Filter></ClInclude>
-    <ClCompile Include="services\registration\steps\BurstMatcher.cpp"><Filter>Services\Registration\Steps</Filter></ClCompile>
-    <ClCompile Include="services\registration\steps\CoarseCorrelator.cpp"><Filter>Services\Registration\Steps</Filter></ClCompile>
-    <ClCompile Include="services\registration\steps\DataReader.cpp"><Filter>Services\Registration\Steps</Filter></ClCompile>
-    <ClCompile Include="services\registration\steps\EsdCorrector.cpp"><Filter>Services\Registration\Steps</Filter></ClCompile>
-    <ClCompile Include="services\registration\steps\FineCorrelator.cpp"><Filter>Services\Registration\Steps</Filter></ClCompile>
-    <ClCompile Include="services\registration\steps\OffsetExtractor.cpp"><Filter>Services\Registration\Steps</Filter></ClCompile>
-    <ClCompile Include="services\registration\steps\OrbitInitializer.cpp"><Filter>Services\Registration\Steps</Filter></ClCompile>
-    <ClCompile Include="services\registration\steps\PolynomialFitter.cpp"><Filter>Services\Registration\Steps</Filter></ClCompile>
-    <ClCompile Include="services\registration\steps\QualityEvaluator.cpp"><Filter>Services\Registration\Steps</Filter></ClCompile>
-    <ClCompile Include="services\registration\steps\SincResampler.cpp"><Filter>Services\Registration\Steps</Filter></ClCompile>
-    <ClCompile Include="services\registration\steps\TOPSARDeramp.cpp"><Filter>Services\Registration\Steps</Filter></ClCompile>
-    <ClInclude Include="services\registration\steps\BurstMatcher.h"><Filter>Services\Registration\Steps</Filter></ClInclude>
-    <ClInclude Include="services\registration\steps\CoarseCorrelator.h"><Filter>Services\Registration\Steps</Filter></ClInclude>
-    <ClInclude Include="services\registration\steps\DataReader.h"><Filter>Services\Registration\Steps</Filter></ClInclude>
-    <ClInclude Include="services\registration\steps\EsdCorrector.h"><Filter>Services\Registration\Steps</Filter></ClInclude>
-    <ClInclude Include="services\registration\steps\FineCorrelator.h"><Filter>Services\Registration\Steps</Filter></ClInclude>
-    <ClInclude Include="services\registration\steps\OffsetExtractor.h"><Filter>Services\Registration\Steps</Filter></ClInclude>
-    <ClInclude Include="services\registration\steps\OrbitInitializer.h"><Filter>Services\Registration\Steps</Filter></ClInclude>
-    <ClInclude Include="services\registration\steps\PolynomialFitter.h"><Filter>Services\Registration\Steps</Filter></ClInclude>
-    <ClInclude Include="services\registration\steps\QualityEvaluator.h"><Filter>Services\Registration\Steps</Filter></ClInclude>
-    <ClInclude Include="services\registration\steps\SincResampler.h"><Filter>Services\Registration\Steps</Filter></ClInclude>
-    <ClInclude Include="services\registration\steps\TOPSARDeramp.h"><Filter>Services\Registration\Steps</Filter></ClInclude>
-    <ClInclude Include="services\registration\steps\TopsMath.h"><Filter>Services\Registration\Steps</Filter></ClInclude>
-    <ClInclude Include="services\registration\steps\TopsXml.h"><Filter>Services\Registration\Steps</Filter></ClInclude>
-    <ClInclude Include="services\registration\steps\TopsValidity.h"><Filter>Services\Registration\Steps</Filter></ClInclude>
-    <ClInclude Include="services\registration\steps\TopsPairAudit.h"><Filter>Services\Registration\Steps</Filter></ClInclude>
-    <ClInclude Include="services\registration\steps\TopsGeometry.h"><Filter>Services\Registration\Steps</Filter></ClInclude>
+    <ClCompile Include="renderers\RasterRenderer.cpp"><Filter>renderers</Filter></ClCompile>
+    <ClCompile Include="renderers\TileCache.cpp"><Filter>renderers</Filter></ClCompile>
+    <ClCompile Include="renderers\Sentinel1RasterProvider.cpp"><Filter>renderers</Filter></ClCompile>
+    <ClCompile Include="renderers\InSarTiffRasterProvider.cpp"><Filter>renderers</Filter></ClCompile>
+    <ClInclude Include="renderers\RasterRenderer.h"><Filter>renderers</Filter></ClInclude>
+    <ClInclude Include="renderers\TileCache.h"><Filter>renderers</Filter></ClInclude>
+    <ClInclude Include="renderers\Sentinel1RasterProvider.h"><Filter>renderers</Filter></ClInclude>
+    <ClInclude Include="renderers\InSarTiffRasterProvider.h"><Filter>renderers</Filter></ClInclude>
+    <ClInclude Include="renderers\SarDisplayGrid.h"><Filter>renderers</Filter></ClInclude>
   </ItemGroup>
-  <!-- Controllers -->
+  <!-- services -->
   <ItemGroup>
-    <ClCompile Include="controllers\ApplicationController.cpp"><Filter>Controllers</Filter></ClCompile>
-    <ClCompile Include="controllers\TaskWorker.cpp"><Filter>Controllers</Filter></ClCompile>
-    <ClCompile Include="controllers\WorkerManager.cpp"><Filter>Controllers</Filter></ClCompile>
-    <QtMoc Include="controllers\ApplicationController.h"><Filter>Controllers</Filter></QtMoc>
-    <QtMoc Include="controllers\TaskWorker.h"><Filter>Controllers</Filter></QtMoc>
-    <QtMoc Include="controllers\WorkerManager.h"><Filter>Controllers</Filter></QtMoc>
+    <QtMoc Include="services\IProcessingService.h"><Filter>services</Filter></QtMoc>
+    <QtMoc Include="services\IRegistrationService.h"><Filter>services</Filter></QtMoc>
+    <QtMoc Include="services\IInterferogramService.h"><Filter>services</Filter></QtMoc>
+    <QtMoc Include="services\IFilterService.h"><Filter>services</Filter></QtMoc>
+    <QtMoc Include="services\IUnwrappingService.h"><Filter>services</Filter></QtMoc>
+    <QtMoc Include="services\IGeocodingService.h"><Filter>services</Filter></QtMoc>
   </ItemGroup>
-  <!-- Renderers -->
+  <!-- services\impl -->
   <ItemGroup>
-    <ClCompile Include="renderers\RasterRenderer.cpp"><Filter>Renderers</Filter></ClCompile>
-    <ClCompile Include="renderers\TileCache.cpp"><Filter>Renderers</Filter></ClCompile>
-    <ClCompile Include="renderers\Sentinel1RasterProvider.cpp"><Filter>Renderers</Filter></ClCompile>
-    <ClCompile Include="renderers\InSarTiffRasterProvider.cpp"><Filter>Renderers</Filter></ClCompile>
-    <ClInclude Include="renderers\RasterRenderer.h"><Filter>Renderers</Filter></ClInclude>
-    <ClInclude Include="renderers\TileCache.h"><Filter>Renderers</Filter></ClInclude>
-    <ClInclude Include="renderers\Sentinel1RasterProvider.h"><Filter>Renderers</Filter></ClInclude>
-    <ClInclude Include="renderers\InSarTiffRasterProvider.h"><Filter>Renderers</Filter></ClInclude>
+    <ClCompile Include="services\impl\FilterServiceImpl.cpp"><Filter>services\impl</Filter></ClCompile>
+    <ClCompile Include="services\impl\UnwrappingServiceImpl.cpp"><Filter>services\impl</Filter></ClCompile>
+    <ClCompile Include="services\impl\GeocodingServiceImpl.cpp"><Filter>services\impl</Filter></ClCompile>
+    <QtMoc Include="services\impl\FilterServiceImpl.h"><Filter>services\impl</Filter></QtMoc>
+    <QtMoc Include="services\impl\UnwrappingServiceImpl.h"><Filter>services\impl</Filter></QtMoc>
+    <QtMoc Include="services\impl\GeocodingServiceImpl.h"><Filter>services\impl</Filter></QtMoc>
   </ItemGroup>
-  <!-- UI -->
+  <!-- services\interferogram -->
   <ItemGroup>
-    <ClCompile Include="ui\MapCanvasWidget.cpp"><Filter>UI</Filter></ClCompile>
-    <ClCompile Include="ui\LayerPanel.cpp"><Filter>UI</Filter></ClCompile>
-    <ClCompile Include="ui\SlcMetadataDialog.cpp"><Filter>UI</Filter></ClCompile>
-    <ClCompile Include="ui\ProcessingMonitorPanel.cpp"><Filter>UI</Filter></ClCompile>
-    <ClCompile Include="ui\OverviewWidget.cpp"><Filter>UI</Filter></ClCompile>
-    <ClCompile Include="ui\SarMetadataPanel.cpp"><Filter>UI</Filter></ClCompile>
-    <QtMoc Include="ui\MapCanvasWidget.h"><Filter>UI</Filter></QtMoc>
-    <QtMoc Include="ui\LayerPanel.h"><Filter>UI</Filter></QtMoc>
-    <QtMoc Include="ui\SlcMetadataDialog.h"><Filter>UI</Filter></QtMoc>
-    <QtMoc Include="ui\ProcessingMonitorPanel.h"><Filter>UI</Filter></QtMoc>
-    <QtMoc Include="ui\OverviewWidget.h"><Filter>UI</Filter></QtMoc>
-    <QtMoc Include="ui\SarMetadataPanel.h"><Filter>UI</Filter></QtMoc>
+    <ClCompile Include="services\interferogram\InterferogramServiceImpl.cpp"><Filter>services\interferogram</Filter></ClCompile>
+    <ClInclude Include="services\interferogram\S1Grid.h"><Filter>services\interferogram</Filter></ClInclude>
+    <ClInclude Include="services\interferogram\S1Radar.h"><Filter>services\interferogram</Filter></ClInclude>
+    <ClInclude Include="services\interferogram\S1Output.h"><Filter>services\interferogram</Filter></ClInclude>
+    <QtMoc Include="services\interferogram\InterferogramServiceImpl.h"><Filter>services\interferogram</Filter></QtMoc>
+    <ClInclude Include="services\interferogram\PipelineContext.h"><Filter>services\interferogram</Filter></ClInclude>
   </ItemGroup>
-  <!-- UI\Registration -->
+  <!-- services\registration -->
   <ItemGroup>
-    <ClCompile Include="ui\Registration\RegistrationDialog.cpp"><Filter>UI\Registration</Filter></ClCompile>
-    <QtMoc Include="ui\Registration\RegistrationDialog.h"><Filter>UI\Registration</Filter></QtMoc>
+    <ClCompile Include="services\registration\RegistrationServiceImpl.cpp"><Filter>services\registration</Filter></ClCompile>
+    <QtMoc Include="services\registration\RegistrationServiceImpl.h"><Filter>services\registration</Filter></QtMoc>
+    <ClInclude Include="services\registration\PipelineContext.h"><Filter>services\registration</Filter></ClInclude>
   </ItemGroup>
-  <!-- UI\Interferogram -->
+  <!-- services\interferogram\steps -->
   <ItemGroup>
-    <ClCompile Include="ui\Interferogram\InterferogramDialog.cpp"><Filter>UI\Interferogram</Filter></ClCompile>
-    <QtMoc Include="ui\Interferogram\InterferogramDialog.h"><Filter>UI\Interferogram</Filter></QtMoc>
-    <ClCompile Include="ui\BurstExtract\BurstExtractDialog.cpp"><Filter>UI\BurstExtract</Filter></ClCompile>
-    <QtMoc Include="ui\BurstExtract\BurstExtractDialog.h"><Filter>UI\BurstExtract</Filter></QtMoc>
+    <ClCompile Include="services\interferogram\steps\IfgGenerator.cpp"><Filter>services\interferogram\steps</Filter></ClCompile>
+    <ClCompile Include="services\interferogram\steps\TopsarDeburst.cpp"><Filter>services\interferogram\steps</Filter></ClCompile>
+    <ClCompile Include="services\interferogram\steps\GeomTable.cpp"><Filter>services\interferogram\steps</Filter></ClCompile>
+    <ClCompile Include="services\interferogram\steps\PhaseVisualizer.cpp"><Filter>services\interferogram\steps</Filter></ClCompile>
+    <ClCompile Include="services\interferogram\steps\IWMerger.cpp"><Filter>services\interferogram\steps</Filter></ClCompile>
+    <ClCompile Include="services\interferogram\steps\FlatEarthRemover.cpp"><Filter>services\interferogram\steps</Filter></ClCompile>
+    <ClCompile Include="services\interferogram\steps\TopoPhaseRemover.cpp"><Filter>services\interferogram\steps</Filter></ClCompile>
+    <ClCompile Include="services\interferogram\steps\GoldsteinFilterStep.cpp"><Filter>services\interferogram\steps</Filter></ClCompile>
+    <ClCompile Include="services\interferogram\steps\CoherenceEstimator.cpp"><Filter>services\interferogram\steps</Filter></ClCompile>
+    <ClInclude Include="services\interferogram\steps\IIfgStep.h"><Filter>services\interferogram\steps</Filter></ClInclude>
+    <ClInclude Include="services\interferogram\steps\IfgGenerator.h"><Filter>services\interferogram\steps</Filter></ClInclude>
+    <ClInclude Include="services\interferogram\steps\TopsarDeburst.h"><Filter>services\interferogram\steps</Filter></ClInclude>
+    <ClInclude Include="services\interferogram\steps\GeomTable.h"><Filter>services\interferogram\steps</Filter></ClInclude>
+    <ClInclude Include="services\interferogram\steps\PhaseVisualizer.h"><Filter>services\interferogram\steps</Filter></ClInclude>
+    <ClInclude Include="services\interferogram\steps\IWMerger.h"><Filter>services\interferogram\steps</Filter></ClInclude>
+    <ClInclude Include="services\interferogram\steps\FlatEarthRemover.h"><Filter>services\interferogram\steps</Filter></ClInclude>
+    <ClInclude Include="services\interferogram\steps\TopoPhaseRemover.h"><Filter>services\interferogram\steps</Filter></ClInclude>
+    <ClInclude Include="services\interferogram\steps\GoldsteinFilterStep.h"><Filter>services\interferogram\steps</Filter></ClInclude>
+    <ClInclude Include="services\interferogram\steps\CoherenceEstimator.h"><Filter>services\interferogram\steps</Filter></ClInclude>
   </ItemGroup>
-  <!-- UI\Filter -->
+  <!-- services\registration\steps -->
   <ItemGroup>
-    <ClCompile Include="ui\Filter\FilterUnwrappingDialog.cpp"><Filter>UI\Filter</Filter></ClCompile>
-    <QtMoc Include="ui\Filter\FilterUnwrappingDialog.h"><Filter>UI\Filter</Filter></QtMoc>
+    <ClCompile Include="services\registration\steps\BurstMatcher.cpp"><Filter>services\registration\steps</Filter></ClCompile>
+    <ClCompile Include="services\registration\steps\CoarseCorrelator.cpp"><Filter>services\registration\steps</Filter></ClCompile>
+    <ClCompile Include="services\registration\steps\DataReader.cpp"><Filter>services\registration\steps</Filter></ClCompile>
+    <ClCompile Include="services\registration\steps\TOPSARDeramp.cpp"><Filter>services\registration\steps</Filter></ClCompile>
+    <ClCompile Include="services\registration\steps\EsdCorrector.cpp"><Filter>services\registration\steps</Filter></ClCompile>
+    <ClCompile Include="services\registration\steps\FineCorrelator.cpp"><Filter>services\registration\steps</Filter></ClCompile>
+    <ClCompile Include="services\registration\steps\OffsetExtractor.cpp"><Filter>services\registration\steps</Filter></ClCompile>
+    <ClCompile Include="services\registration\steps\OrbitInitializer.cpp"><Filter>services\registration\steps</Filter></ClCompile>
+    <ClCompile Include="services\registration\steps\PolynomialFitter.cpp"><Filter>services\registration\steps</Filter></ClCompile>
+    <ClCompile Include="services\registration\steps\QualityEvaluator.cpp"><Filter>services\registration\steps</Filter></ClCompile>
+    <ClCompile Include="services\registration\steps\SincResampler.cpp"><Filter>services\registration\steps</Filter></ClCompile>
+    <ClInclude Include="services\registration\steps\IRegStep.h"><Filter>services\registration\steps</Filter></ClInclude>
+    <ClInclude Include="services\registration\steps\BurstMatcher.h"><Filter>services\registration\steps</Filter></ClInclude>
+    <ClInclude Include="services\registration\steps\CoarseCorrelator.h"><Filter>services\registration\steps</Filter></ClInclude>
+    <ClInclude Include="services\registration\steps\DataReader.h"><Filter>services\registration\steps</Filter></ClInclude>
+    <ClInclude Include="services\registration\steps\TOPSARDeramp.h"><Filter>services\registration\steps</Filter></ClInclude>
+    <ClInclude Include="services\registration\steps\TopsMath.h"><Filter>services\registration\steps</Filter></ClInclude>
+    <ClInclude Include="services\registration\steps\TopsXml.h"><Filter>services\registration\steps</Filter></ClInclude>
+    <ClInclude Include="services\registration\steps\TopsValidity.h"><Filter>services\registration\steps</Filter></ClInclude>
+    <ClInclude Include="services\registration\steps\TopsPairAudit.h"><Filter>services\registration\steps</Filter></ClInclude>
+    <ClInclude Include="services\registration\steps\TopsGeometry.h"><Filter>services\registration\steps</Filter></ClInclude>
+    <ClInclude Include="services\registration\steps\EsdCorrector.h"><Filter>services\registration\steps</Filter></ClInclude>
+    <ClInclude Include="services\registration\steps\FineCorrelator.h"><Filter>services\registration\steps</Filter></ClInclude>
+    <ClInclude Include="services\registration\steps\OffsetExtractor.h"><Filter>services\registration\steps</Filter></ClInclude>
+    <ClInclude Include="services\registration\steps\OrbitInitializer.h"><Filter>services\registration\steps</Filter></ClInclude>
+    <ClInclude Include="services\registration\steps\PolynomialFitter.h"><Filter>services\registration\steps</Filter></ClInclude>
+    <ClInclude Include="services\registration\steps\QualityEvaluator.h"><Filter>services\registration\steps</Filter></ClInclude>
+    <ClInclude Include="services\registration\steps\SincResampler.h"><Filter>services\registration\steps</Filter></ClInclude>
   </ItemGroup>
-  <!-- UI\Geocoding & Deformation -->
+  <!-- services\registration\strategy -->
   <ItemGroup>
-    <ClCompile Include="ui\Geocoding\GeocodingDialog.cpp"><Filter>UI\Geocoding</Filter></ClCompile>
-    <ClCompile Include="ui\Deformation\DeformationDialog.cpp"><Filter>UI\Deformation</Filter></ClCompile>
-    <QtMoc Include="ui\Geocoding\GeocodingDialog.h"><Filter>UI\Geocoding</Filter></QtMoc>
-    <QtMoc Include="ui\Deformation\DeformationDialog.h"><Filter>UI\Deformation</Filter></QtMoc>
+    <ClCompile Include="services\registration\strategy\StrategyFactory.cpp"><Filter>services\registration\strategy</Filter></ClCompile>
+    <ClCompile Include="services\registration\strategy\ProductDetector.cpp"><Filter>services\registration\strategy</Filter></ClCompile>
+    <ClCompile Include="services\registration\strategy\PipelineBuilder.cpp"><Filter>services\registration\strategy</Filter></ClCompile>
+    <ClInclude Include="services\registration\strategy\StrategyFactory.h"><Filter>services\registration\strategy</Filter></ClInclude>
+    <ClInclude Include="services\registration\strategy\ProductDetector.h"><Filter>services\registration\strategy</Filter></ClInclude>
+    <ClInclude Include="services\registration\strategy\PipelineBuilder.h"><Filter>services\registration\strategy</Filter></ClInclude>
+  </ItemGroup>
+  <!-- services\registration\types -->
+  <ItemGroup>
+    <ClInclude Include="services\registration\types\RegistrationTypes.h"><Filter>services\registration\types</Filter></ClInclude>
+  </ItemGroup>
+  <!-- ui -->
+  <ItemGroup>
+    <ClCompile Include="ui\MapCanvasWidget.cpp"><Filter>ui</Filter></ClCompile>
+    <ClCompile Include="ui\LayerPanel.cpp"><Filter>ui</Filter></ClCompile>
+    <ClCompile Include="ui\SlcMetadataDialog.cpp"><Filter>ui</Filter></ClCompile>
+    <ClCompile Include="ui\ProcessingMonitorPanel.cpp"><Filter>ui</Filter></ClCompile>
+    <ClCompile Include="ui\OverviewWidget.cpp"><Filter>ui</Filter></ClCompile>
+    <ClCompile Include="ui\SarMetadataPanel.cpp"><Filter>ui</Filter></ClCompile>
+    <QtMoc Include="ui\MapCanvasWidget.h"><Filter>ui</Filter></QtMoc>
+    <QtMoc Include="ui\LayerPanel.h"><Filter>ui</Filter></QtMoc>
+    <QtMoc Include="ui\SlcMetadataDialog.h"><Filter>ui</Filter></QtMoc>
+    <QtMoc Include="ui\ProcessingMonitorPanel.h"><Filter>ui</Filter></QtMoc>
+    <QtMoc Include="ui\OverviewWidget.h"><Filter>ui</Filter></QtMoc>
+    <QtMoc Include="ui\SarMetadataPanel.h"><Filter>ui</Filter></QtMoc>
+  </ItemGroup>
+  <!-- ui\BurstExtract -->
+  <ItemGroup>
+    <ClCompile Include="ui\BurstExtract\BurstExtractDialog.cpp"><Filter>ui\BurstExtract</Filter></ClCompile>
+    <QtMoc Include="ui\BurstExtract\BurstExtractDialog.h"><Filter>ui\BurstExtract</Filter></QtMoc>
+  </ItemGroup>
+  <!-- ui\Deformation -->
+  <ItemGroup>
+    <ClCompile Include="ui\Deformation\DeformationDialog.cpp"><Filter>ui\Deformation</Filter></ClCompile>
+    <QtMoc Include="ui\Deformation\DeformationDialog.h"><Filter>ui\Deformation</Filter></QtMoc>
+  </ItemGroup>
+  <!-- ui\Filter -->
+  <ItemGroup>
+    <ClCompile Include="ui\Filter\FilterUnwrappingDialog.cpp"><Filter>ui\Filter</Filter></ClCompile>
+    <QtMoc Include="ui\Filter\FilterUnwrappingDialog.h"><Filter>ui\Filter</Filter></QtMoc>
+  </ItemGroup>
+  <!-- ui\Geocoding -->
+  <ItemGroup>
+    <ClCompile Include="ui\Geocoding\GeocodingDialog.cpp"><Filter>ui\Geocoding</Filter></ClCompile>
+    <QtMoc Include="ui\Geocoding\GeocodingDialog.h"><Filter>ui\Geocoding</Filter></QtMoc>
+  </ItemGroup>
+  <!-- ui\Interferogram -->
+  <ItemGroup>
+    <ClCompile Include="ui\Interferogram\InterferogramDialog.cpp"><Filter>ui\Interferogram</Filter></ClCompile>
+    <QtMoc Include="ui\Interferogram\InterferogramDialog.h"><Filter>ui\Interferogram</Filter></QtMoc>
+  </ItemGroup>
+  <!-- ui\Registration -->
+  <ItemGroup>
+    <ClCompile Include="ui\Registration\RegistrationDialog.cpp"><Filter>ui\Registration</Filter></ClCompile>
+    <QtMoc Include="ui\Registration\RegistrationDialog.h"><Filter>ui\Registration</Filter></QtMoc>
+  </ItemGroup>
+  <!-- ui\Terrain -->
+  <ItemGroup>
+    <ClInclude Include="ui\Terrain\TerrainDialog.h"><Filter>ui\Terrain</Filter></ClInclude>
+    <ClInclude Include="ui\Terrain\TerrainMetadataPanel.h"><Filter>ui\Terrain</Filter></ClInclude>
   </ItemGroup>
 </Project>
