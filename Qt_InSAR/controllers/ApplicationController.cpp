@@ -351,7 +351,10 @@ void ApplicationController::wireConnections()
                 }
             }
 
-            QgsRasterLayer* layer = providerKey.isEmpty()
+            const bool refMask=stem.endsWith("_los_reference");
+            QgsRasterLayer* layer = refMask
+                ? new QgsRasterLayer(uri,name,"gdal",QgsRasterLayer::LayerOptions(false))
+                : providerKey.isEmpty()
                 ? new QgsRasterLayer(uri, name)
                 : new QgsRasterLayer(uri, name, providerKey);
             if (layer->isValid()) {
@@ -387,7 +390,7 @@ void ApplicationController::wireConnections()
                     shader->setRasterShaderFunction(ramp);
                     layer->setRenderer(new QgsSingleBandPseudoColorRenderer(layer->dataProvider(),1,shader));
                 }
-                else RasterRenderer::applyAutoRenderer(layer, name);
+                else if(!refMask) RasterRenderer::applyAutoRenderer(layer, name);
                 QString layerType = QStringLiteral("Raster");
                 if (name.contains("_phase")) layerType = QStringLiteral("相位");
                 else if (name.contains("_coh") || name.contains("_corr")) layerType = QStringLiteral("相干性");
@@ -402,7 +405,7 @@ void ApplicationController::wireConnections()
                 if(stem.endsWith("_los_minus_asf_mm"))layerType=tr("本地 − ASF (mm)");
                 if(stem.endsWith("_los_reference"))layerType=tr("参考像元");
                 auto classes=radarPreview::legend(name);
-                if(!groupName.isEmpty()&&name.startsWith("S1_")&&!classes.isEmpty()&&
+                if((refMask||(!groupName.isEmpty()&&name.startsWith("S1_")))&&!classes.isEmpty()&&
                    !name.contains("_conncomp")&&!name.contains("_components")&&!isTerrain){
                     QgsPalettedRasterRenderer::ClassData palette;
                     for(auto item:classes.split("  ",Qt::SkipEmptyParts)){

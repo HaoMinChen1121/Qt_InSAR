@@ -1,3 +1,4 @@
+#include <QStyle>
 #include <QShortcut>
 #include <QSignalBlocker>
 #include <QFileInfo>
@@ -61,14 +62,20 @@ void LayerPanel::setupUI()
     mTree->header()->setSectionResizeMode(0, QHeaderView::Fixed);
     mTree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     mTree->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
-    mTree->setColumnWidth(0, 56);
+    // QTreeView reserves two indentation levels before a child indicator.
+    const int indent=qMax(16,mTree->fontMetrics().height());
+    mTree->setIndentation(indent);
+    int check=mTree->style()->pixelMetric(QStyle::PM_IndicatorWidth,nullptr,mTree);
+    mTree->setColumnWidth(0,2*indent+qMax(check,20)+14);
+    mTree->setStyleSheet("QTreeWidget::item { padding: 4px 3px; }");
+    mTree->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
     mTree->setHeaderHidden(true);
     mTree->setSelectionMode(QAbstractItemView::SingleSelection);
     mTree->setDragDropMode(QAbstractItemView::InternalMove);
     mTree->setContextMenuPolicy(Qt::CustomContextMenu);
     mTree->setAlternatingRowColors(true);
     mTree->setRootIsDecorated(true);
-    mTree->setIndentation(20);
+
     mTree->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     mTree->setTextElideMode(Qt::ElideMiddle);
     layout->addWidget(mTree);
@@ -445,7 +452,11 @@ void LayerPanel::onLayerLoaded(const QString& id, const QString& name,
         else if(name.contains("_corr"))label=tr("集中度");
         else if(name.contains("_unw_phase"))label=tr("解缠相位");
         else if(name.contains("_wrapped_phase"))label=tr("缠绕相位");
-        item->setText(1,name.section('_',1,1)+" "+label);
+        item->setText(1,name.section('_',1,1)+"  "+label);
+        if(name.contains("_los_")){
+            item->setToolTip(2,type);
+            item->setText(2,QString());
+        }
     }
     item->setData(0, Qt::UserRole, id);
     item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
