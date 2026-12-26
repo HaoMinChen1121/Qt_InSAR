@@ -6,6 +6,7 @@
 struct FilterParams
 {
     // 输入产品 (Product 驱动: 经 ProductManager 解析, 不再传文件路径)
+    bool saveComplex=true;
     QString   inputProductId;              // 干涉产品 qsar 路径
     QString complexPath;
     QString   polarization = "VV";         // 待滤波极化

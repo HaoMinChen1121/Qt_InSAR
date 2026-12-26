@@ -120,7 +120,8 @@ private:
     UnwrappingParams mPendingUnwrapParams;
     // 滤波→解缠链的逐极化队列 (一次运行处理产品全部极化)
     QStringList mPendingFilterPols;
-    bool mUnwrapBusy=false;
+    QFuture<void> mUnwrapFuture;
+    bool mUnwrapBusy=false,mStopUnwrap=false;
     FilterParams mPendingFilterBase;
 
     // 待完成的异步加载计数

@@ -347,6 +347,8 @@
     <ClInclude Include="renderers\SarDisplayGrid.h" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\snaphu\snaphu.vcxproj"><Project>{2EBD242F-3665-4B9A-8E4E-CCBA951DFDC3}</Project><LinkLibraryDependencies>false</LinkLibraryDependencies></ProjectReference>
+    <ProjectReference Include="..\InSAR_Unwrap\InSAR_Unwrap.vcxproj"><Project>{CD1332DE-CA1C-4682-A0B9-A59C491B6C9A}</Project><LinkLibraryDependencies>true</LinkLibraryDependencies></ProjectReference>
     <ProjectReference Include="..\InSAR_AuxData\InSAR_AuxData.vcxproj">
       <Project>{82DE3D2C-BDAA-5DEB-AFCD-D59FE72CF360}</Project>
       <LinkLibraryDependencies>true</LinkLibraryDependencies>
