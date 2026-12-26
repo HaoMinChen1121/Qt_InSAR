@@ -36,6 +36,9 @@ signals:
     void fullExtentRequested();
 
 public slots:
+    void activateMap(const QString& id);
+    void compareMaps(bool restore=false);
+    void soloBand(QTreeWidgetItem* band);
     void onLayerLoaded(const QString& id, const QString& name, const QString& type,
                        const QString& groupName = QString(), bool visible=true);
     void onLayerRemoved(const QString& id);

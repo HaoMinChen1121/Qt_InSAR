@@ -264,7 +264,8 @@ void MainWindow::initSarMetadataPanel()
             QApplication::clipboard()->setText(lines.join("\n"));
         }
     });
-    mPhaseInfo->setColumnWidth(0,142);
+    mPhaseDock->setMinimumWidth(335);
+    mPhaseInfo->setColumnWidth(0,155);
     mPhaseInfo->setAlternatingRowColors(true);
     mPhaseDock->setWidget(mPhaseInfo);
     addDockWidget(Qt::RightDockWidgetArea,mPhaseDock);
@@ -278,6 +279,8 @@ void MainWindow::setActiveTerrain(const QString& path){
     mTerrainLabel->setText(path.isEmpty()?tr("未指定地形"):QFileInfo(path).fileName());
     mTerrainLabel->setToolTip(path);
 }
+
+void MainWindow::clearPhaseMetadata(){mPhaseInfo->clear();}
 
 bool MainWindow::showPhaseMetadata(const QString& path){
     const QFileInfo file(path);
@@ -312,7 +315,7 @@ bool MainWindow::showPhaseMetadata(const QString& path){
         auto value=v.isDouble()?QString::number(v.toDouble(),'g',8):v.toString();
         if(value.isEmpty())value=QStringLiteral("未记录");
         auto row=new QTreeWidgetItem(group,{k,value});
-        row->setToolTip(1,value);
+        row->setToolTip(0,k);row->setToolTip(1,value);
     };
     add("产品",filtered?"雷达滤波":geo?"地理编码":unwrap?"解缠相位":"干涉图");add("极化",pol);add("产品生成版本",doc["version"]);add("软件版本",INSAR_VERSION);
     add("文件",file.fileName());
@@ -350,7 +353,9 @@ bool MainWindow::showPhaseMetadata(const QString& path){
         add("P99 |差值| (rad)",cmp["p99Rad"]);add("异常簇数",cmp["clusterCount"]);add("最大簇像元",cmp["largestCluster"]);
         section(tr("网格与算法"));
         add("宽度",doc["width"]);add("高度",doc["height"]);add("滤波",doc["filter"]);
-        add("α",doc["filterAlpha"]);add("FFT",doc["filterWindow"]);add("插值方法",doc["method"]);
+        add("α",doc["filterAlpha"]);add("FFT",doc["filterWindow"]);add("相位重采样",doc["method"]);add("几何模型",doc["geocodingModel"]);
+        add("质量波段重采样",doc["qualityMethod"]);add("定位方式",doc["geolocationMode"]);
+        add("目标 EPSG",doc["targetEPSG"]);
         add("有效像元",doc["validPixels"]);add("插值像元",doc["interpolatedPixels"]);
         add("坐标系",doc["crs"]);add("定位索引",doc["radarLookup"]);
     }else if(unwrap){
@@ -959,11 +964,14 @@ void MainWindow::createCategoryGeocoding(SARibbonCategory* page)
     panel->addLargeAction(run);
     panel->addSmallWidget(new QLabel(QStringLiteral("沿用父干涉产品的轨道、地形与 UTM 网格"),this));
     panel->addSmallWidget(new QLabel(QStringLiteral("分类波段最近邻 · 输出多波段 QSAR"),this));
-    auto smooth=new QCheckBox(tr("同连通域双线性插值（需新版偏移表）"),this);
+    auto smooth=new QComboBox(this);
+    smooth->addItem(tr("相位 · 最近邻"),false);
+    smooth->addItem(tr("相位 · 同连通域双线性（无效邻域回退最近邻）"),true);
+    smooth->setToolTip(tr("双线性需要匹配的雷达偏移表。分类波段固定使用最近邻。"));
     panel->addSmallWidget(smooth);
     connect(run,&QAction::triggered,this,[this,smooth](){
         auto path=QFileDialog::getOpenFileName(this,tr("选择雷达网格解缠相位"),{},tr("解缠相位 (*_unw_phase.tif)"));
-        if(mAppController && !path.isEmpty())mAppController->geocodeRadar(path,smooth->isChecked());
+        if(mAppController && !path.isEmpty())mAppController->geocodeRadar(path,smooth->currentData().toBool());
     });
 }
 

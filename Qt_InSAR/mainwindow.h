@@ -44,6 +44,7 @@ public:
     OverviewWidget* overviewWidget() const { return mOverviewWidget; }
     TerrainMetadataPanel* terrainPanel() const {return mTerrainPanel;}
     void setActiveTerrain(const QString& path);
+    void clearPhaseMetadata();
     bool showPhaseMetadata(const QString& path);
     void showTerrainTab(bool terrain);
     SarMetadataPanel* sarMetadataPanel() const { return mSarMetadataPanel; }

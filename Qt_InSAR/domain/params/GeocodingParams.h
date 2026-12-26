@@ -7,7 +7,9 @@ struct GeocodingParams
 {
     QString radarPhase;
     // 地理编码
-    QString   method = "RangeDoppler";      // "RangeDoppler" / "Polynomial"
+    enum class PhaseSampling { Nearest, ComponentBilinear };
+    PhaseSampling phaseSampling = PhaseSampling::Nearest;
+    static constexpr const char* geometryModel = "RangeDoppler";
     int       polynomialOrder = 3;           // 多项式阶数
     QString   demPath;                       // DEM(用于地形校正)
     bool      terrainCorrection = true;

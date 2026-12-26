@@ -1,4 +1,5 @@
 #pragma once
+#include "domain/params/GeocodingParams.h"
 #include <algorithm>
 #include "../domain/Stage.h"
 #include <QJsonObject>
@@ -194,6 +195,13 @@ inline QString run(const QString& path,const std::function<void(int)>& tick,bool
     }
     stage::publish(QDir(dir.path()),"geocoded","GeocodedPhase",fi.absoluteFilePath(),false,bands,
         {{"comparison",comparison},{"width",w},{"height",h},{"validPixels",valid},{"interpolatedPixels",blended},{"polarization",pol},
+         {"geocodingModel",GeocodingParams::geometryModel},{"geolocationMode","parentRadarLookup"},
+         {"phaseResampling",interpolate?"componentBilinear":"nearest"},{"qualityResampling","nearest"},
+         {"fallbackResampling",interpolate?"nearest":"none"},{"fallbackPixels",interpolate?valid-blended:0},
+         {"componentConstraint",interpolate},{"interpolationRequested",interpolate},{"interpolationApplied",blended>0},
+         {"offsetFile",interpolate?offsetPath:QString()},
+         {"targetEPSG",QString::fromUtf8(lut->GetSpatialRef()->GetAuthorityName(nullptr))=="EPSG"?
+            QJsonValue(QString::fromUtf8(lut->GetSpatialRef()->GetAuthorityCode(nullptr)).toInt()):QJsonValue(QJsonValue::Null)},
          {"method",interpolate?"component bilinear + nearest fallback":"nearest"},{"qualityMethod","nearest"},
          {"radarLookup",lutPath},{"unit","rad"},{"crs",QString::fromUtf8(lut->GetProjectionRef())}});
     tick(100);dir.setAutoRemove(false);return dir.filePath("geocoded.qsar");

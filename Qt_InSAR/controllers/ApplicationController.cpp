@@ -251,7 +251,8 @@ void ApplicationController::wireConnections()
         QString groupName = mPendingGroupName;
 
         // 展开 .qsar 产品文件
-        QStringList expandedFiles;QSet<QString> hidden647;
+        QStringList expandedFiles;QSet<QString> hidden647;QHash<QString,QString> fileGroups;
+        const auto originalGroup=groupName;
         for (const QString& f : files) {
             if (f.endsWith(".qsar", Qt::CaseInsensitive)) {
                 QsarProduct qsar = QsarIO::read(f);
@@ -279,6 +280,12 @@ void ApplicationController::wireConnections()
                     // 设置分组名
                     mPendingGroupName = (qsar.productType=="Interferogram"?tr("干涉图"):qsar.productType=="GeocodedPhase"?tr("地理编码"):qsar.productType=="UnwrappedPhase"?tr("解缠"):qsar.productType=="RegisteredSLC"?tr("配准"):qsar.productType)
                         +" · "+(maps?QFileInfo(f).dir().dirName():qsar.sourceMaster);
+                    if(qsar.productType=="GeocodedPhase"){
+                        auto report=stage::read(QFileInfo(f).dir().filePath("geocoded_quality.json"));
+                        auto method=report["method"].toString(root["method"].toString());
+                        auto label=method.startsWith("component")?tr("同域双线性"):method=="nearest"?tr("最近邻"):tr("方法未知");
+                        mPendingGroupName=tr("地理编码 · ")+label+" · "+QFileInfo(f).dir().dirName();
+                    }
                     groupName = mPendingGroupName;
                     QgsProject::instance()->layerTreeRoot()->insertGroup(0, groupName);
                     // 检查是否有任何 band 标记为 visible (向后兼容旧 .qsar)
@@ -287,10 +294,13 @@ void ApplicationController::wireConnections()
                         if (b.defaultVisible) { hasVisible = true; break; }
                     for (const auto& b : qsar.bands) {
                         if(maps&&(!b.ifgFile.isEmpty()||b.layerType=="complex"))continue;
-                        if(hasVisible&&!b.defaultVisible){
+                        if(qsar.productType=="GeocodedPhase" || qsar.productType=="UnwrappedPhase"){
+                            if(!QFileInfo(b.file).fileName().contains("_unw_phase"))hidden647.insert(b.file);
+                        }else if(hasVisible&&!b.defaultVisible){
                             if(!maps)continue;
                             hidden647.insert(b.file);
                         }
+                        fileGroups.insert(b.file,groupName);
                         expandedFiles.append(b.file);
                     }
                     monitor->appendLog(
@@ -305,6 +315,7 @@ void ApplicationController::wireConnections()
 
         QList<QgsMapLayer*> newLayers;
         for (const QString& path : expandedFiles) {
+            groupName=fileGroups.value(path,originalGroup);
             QFileInfo fi(path);
             QString name = fi.fileName();
             if (name.isEmpty() || path.startsWith("/vsi"))
@@ -409,7 +420,10 @@ void ApplicationController::wireConnections()
         rebuildCanvasLayers();
         if(initial || (!newLayers.isEmpty() && canvas->extent().isEmpty()))canvas->zoomToFullExtent();
         for(auto layer:newLayers){
-            if(mMainWindow->showPhaseMetadata(layer->customProperty("phaseReportSource").toString()))break;
+            auto path=layer->customProperty("phaseReportSource").toString();
+            if(!hidden647.contains(path)&&mMainWindow->showPhaseMetadata(path)){
+                layerPanel->activateMap(layer->id());break;
+            }
         }
         mPendingGroupName.clear();
         if (mPendingLoadCount > 0) --mPendingLoadCount;
@@ -501,6 +515,7 @@ void ApplicationController::wireConnections()
     });
     connect(layerPanel,&LayerPanel::layerSelectionChanged,this,[this,canvas](const QString& id){
         canvas->setProperty("sampleId",id);
+        if(id.isEmpty()){mMainWindow->clearPhaseMetadata();return;}
         auto layer=QgsProject::instance()->mapLayer(id);
         if(!layer)return;
         if(layer->customProperty("isTerrain").toBool()){
@@ -560,7 +575,7 @@ void ApplicationController::displaySar(const QString& path){
 
 void ApplicationController::geocodeRadar(const QString& path,bool smooth){
     if(mGeoBusy || path.isEmpty())return;
-    mGeoBusy=true;GeocodingParams p;p.radarPhase=path;if(smooth)p.method="component";mGeocodingSvc->setParams(p);
+    mGeoBusy=true;GeocodingParams p;p.radarPhase=path;if(smooth)p.phaseSampling=GeocodingParams::PhaseSampling::ComponentBilinear;mGeocodingSvc->setParams(p);
     mGeoFuture=QtConcurrent::run([this](){mGeocodingSvc->execute();});
 }
 

@@ -21,10 +21,10 @@ GeocodingDialog::GeocodingDialog(QWidget* parent) : QDialog(parent)
     QWidget* tab1 = new QWidget;
     QFormLayout* f1 = new QFormLayout(tab1);
     mMethod = new QComboBox;
-    mMethod->addItems({"Range-Doppler", tr("多项式")});
-    f1->addRow(tr("编码方法:"), mMethod);
+    mMethod->addItems({tr("最近邻"),tr("同连通域双线性")});
+    f1->addRow(tr("距离多普勒 · 相位重采样"), mMethod);
     mPolyOrder = new QSpinBox; mPolyOrder->setRange(1, 5); mPolyOrder->setValue(3);
-    f1->addRow(tr("多项式阶数:"), mPolyOrder);
+    mPolyOrder->setParent(tab1); mPolyOrder->hide();
     mDemPath = new QLineEdit;
     f1->addRow(tr("DEM文件:"), mDemPath);
     mTerrainCorr = new QCheckBox(tr("地形校正")); mTerrainCorr->setChecked(true);
@@ -76,7 +76,7 @@ GeocodingDialog::GeocodingDialog(QWidget* parent) : QDialog(parent)
 
 void GeocodingDialog::setParams(const GeocodingParams& p)
 {
-    mMethod->setCurrentText(p.method.contains("Polynomial") ? tr("多项式") : "Range-Doppler");
+    mMethod->setCurrentIndex(p.phaseSampling==GeocodingParams::PhaseSampling::ComponentBilinear?1:0);
     mPolyOrder->setValue(p.polynomialOrder);
     mDemPath->setText(p.demPath);
     mTerrainCorr->setChecked(p.terrainCorrection);
@@ -94,7 +94,7 @@ void GeocodingDialog::setParams(const GeocodingParams& p)
 GeocodingParams GeocodingDialog::params() const
 {
     GeocodingParams p;
-    p.method = mMethod->currentText().contains(tr("多项式")) ? "Polynomial" : "RangeDoppler";
+    if(mMethod->currentIndex()==1)p.phaseSampling=GeocodingParams::PhaseSampling::ComponentBilinear;
     p.polynomialOrder = mPolyOrder->value();
     p.demPath = mDemPath->text();
     p.terrainCorrection = mTerrainCorr->isChecked();
