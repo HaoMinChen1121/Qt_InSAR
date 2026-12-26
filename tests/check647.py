@@ -50,6 +50,10 @@ with tempfile.TemporaryDirectory() as td:
     (root/'unwrap_quality.json').write_text(json.dumps(dict(mapGrid=False,output=phase.name,radarLookup='missing.tif',radarLookupRelative=lut.name)))
     subprocess.check_call([sys.argv[1],str(phase),'nearest'])
     nearest=next(d for d in root.glob('S1_GEO*') if d!=geo)
+    for folder,method in [(nearest,"nearest"),(geo,"componentBilinear")]:
+        for filename in ["geocoded_quality.json","geocoded.qsar"]:
+            d=json.loads((folder/filename).read_text())
+            assert d["phaseResampling"]==method and d["qualityMethod"]=="nearest" and d["processingHistory"][-1]["phaseResampling"]==method
     for key in ['conncomp','reason','mask','reliability','unw_phase']:
         file='S1_VV_'+key+'_geo.tif'
         a,b=[gdal.Open(str(d/file)).ReadAsArray() for d in [nearest,geo]]

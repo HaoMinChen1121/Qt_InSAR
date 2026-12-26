@@ -32,11 +32,26 @@ inline void publish(QDir dir,QString name,QString kind,QString source,bool radar
     report["version"]=INSAR_VERSION;report["source"]=source;report["created"]=now;
     report["mapGrid"]=!radar;report["radar"]=radar;
     provenance::stamp(dir,report,kind,source,radar);
-    save(dir.filePath(quality),report);
+
     QJsonObject root{{"format","QSAR-1.0"},{"schemaVersion","2.0"},{"softwareVersion",INSAR_VERSION},
         {"productType",kind},{"sourceMaster",QFileInfo(source).dir().dirName()},
         {"sourceProduct",source},{"created",now},{"bands",bands},{"radar",radar},{"report",quality}};
     provenance::stamp(dir,root,kind,source,radar);
+    if(kind=="GeocodedPhase"){
+        for(auto dst:{&report,&root}){
+            auto history=dst->value("processingHistory").toArray();
+            auto last=history.last().toObject();
+            for(auto key:{"method","qualityMethod","geocodingModel","geolocationMode","phaseResampling","qualityResampling",
+                    "fallbackResampling","componentConstraint","targetEPSG","offsetFile","interpolationRequested",
+                    "interpolationApplied","validPixels","interpolatedPixels","fallbackPixels"}){
+                last[key]=report.value(key);
+                (*dst)[key]=report.value(key);
+            }
+            history.replace(history.size()-1,last);
+            (*dst)["processingHistory"]=history;
+        }
+    }
+    save(dir.filePath(quality),report);
     save(dir.filePath(name+".qsar"),root);
 }
 // Export just the selected stage, never recursively copy directories from a manifest.

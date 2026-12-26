@@ -1,3 +1,5 @@
+#include <QShortcut>
+#include <QSignalBlocker>
 #include <QFileInfo>
 #include <QDir>
 #include "LayerPanel.h"
@@ -112,6 +114,8 @@ void LayerPanel::setupUI()
     connect(mTree,&QTreeWidget::itemClicked,this,[this](QTreeWidgetItem* item,int){
         if(item->data(0,Qt::UserRole+48).isValid())emit radarActivated();
     });
+    connect(new QShortcut(QKeySequence(Qt::Key_F7),this),&QShortcut::activated,this,[this]{compareMaps();});
+    connect(new QShortcut(QKeySequence(Qt::Key_F8),this),&QShortcut::activated,this,[this]{compareMaps(true);});
     connect(mTree, &QTreeWidget::itemChanged, this, &LayerPanel::onItemChanged);
     connect(mTree, &QTreeWidget::itemSelectionChanged, this, &LayerPanel::onItemSelectionChanged);
     connect(mTree, &QTreeWidget::customContextMenuRequested, this, &LayerPanel::onContextMenu);
@@ -240,31 +244,98 @@ void LayerPanel::onMoveDown()
 }
 
 // ── 复选框变化 ──
+static QTreeWidgetItem* checkedBand(QTreeWidgetItem* item){
+    if(item->checkState(0)!=Qt::Checked)return nullptr;
+    if(!item->childCount())return item;
+    for(int i=0;i<item->childCount();++i)
+        if(item->child(i)->checkState(0)==Qt::Checked)return item->child(i);
+    return nullptr;
+}
+
 void LayerPanel::onItemChanged(QTreeWidgetItem* item, int column)
 {
     if (column != 0) return;
     QString id = item->data(0, Qt::UserRole).toString();
-    if (id == "__group__") {
-        // Each changed child emits visibility once, regardless of group size.
-        const auto state = item->checkState(0);
-        for (int i = 0; i < item->childCount(); ++i)
-            item->child(i)->setCheckState(0, state);
-        return;
+    if(id.isEmpty())return;
+    const bool on=item->checkState(0)==Qt::Checked;
+    auto parent=item->parent();
+    if(id=="__group__"){
+        // Parent is a display gate. Child checks remain the user's saved selection.
+        for(int i=0;i<item->childCount();++i){
+            auto child=item->child(i);
+            emit layerVisibilityChanged(child->data(0,Qt::UserRole).toString(),on&&child->checkState(0)==Qt::Checked);
+        }
+    }else{
+        if(on&&parent&&parent->checkState(0)!=Qt::Checked){
+            parent->setCheckState(0,Qt::Checked);
+        }else emit layerVisibilityChanged(id,on);
     }
-    if (id.isEmpty()) return;
-    bool visible = (item->checkState(0) == Qt::Checked);
-    emit layerVisibilityChanged(id, visible);
-    if(visible && !item->parent())mTree->setCurrentItem(item);
+    auto target=on?item:nullptr;
+    if(!target&&parent&&parent->checkState(0)==Qt::Checked)target=checkedBand(parent);
+    for(int i=0;!target&&i<mTree->topLevelItemCount();++i)
+        target=checkedBand(mTree->topLevelItem(i));
+    if(target){
+        {QSignalBlocker block(mTree);mTree->setCurrentItem(target);}
+        onItemSelectionChanged();
+    }else{
+        mTree->clearSelection();
+        emit layerSelectionChanged({});
+    }
 }
 
-// ── 选中变化 ──
+void LayerPanel::activateMap(const QString& id){
+    for(QTreeWidgetItemIterator it(mTree);*it;++it)
+        if((*it)->data(0,Qt::UserRole).toString()==id){mTree->setCurrentItem(*it);return;}
+}
+
+void LayerPanel::soloBand(QTreeWidgetItem* band){
+    auto group=band?band->parent():nullptr;
+    if(!group||group->data(0,Qt::UserRole)!="__group__")return;
+    {
+        QSignalBlocker block(mTree);
+        group->setCheckState(0,Qt::Checked);
+        for(int i=0;i<group->childCount();++i)
+            group->child(i)->setCheckState(0,group->child(i)==band?Qt::Checked:Qt::Unchecked);
+    }
+    onItemChanged(group,0);
+    mTree->setCurrentItem(band);
+}
+
+void LayerPanel::compareMaps(bool restore){
+    QList<QTreeWidgetItem*> groups;
+    auto current=mTree->currentItem();
+    if(current&&current->parent())current=current->parent();
+    constexpr int saved=Qt::UserRole+80;
+    for(int i=0;i<mTree->topLevelItemCount();++i){
+        auto g=mTree->topLevelItem(i);
+        if(g->data(0,Qt::UserRole)=="__group__"&&g->text(1).startsWith(tr("地理编码")))groups<<g;
+    }
+    if(!restore&&groups.size()<2)return;
+    int next=(groups.indexOf(current)+1)%qMax(1,groups.size());
+    for(auto g:groups){
+        auto prev=g->data(0,saved);
+        if(restore&&!prev.isValid())continue;
+        {
+            QSignalBlocker block(mTree);
+            if(restore)g->setData(0,saved,QVariant());
+            else if(!prev.isValid())g->setData(0,saved,int(g->checkState(0)));
+        }
+        g->setCheckState(0,restore?Qt::CheckState(prev.toInt()):(g==groups[next]?Qt::Checked:Qt::Unchecked));
+    }
+    if(!restore)mTree->setCurrentItem(groups[next]);
+}
+
 void LayerPanel::onItemSelectionChanged()
 {
     QList<QTreeWidgetItem*> sel = mTree->selectedItems();
     if (!sel.isEmpty()) {
         auto item=mTree->currentItem();
         if(!item || !item->isSelected())item=sel.first();
-        if(item->childCount())item=item->child(0);
+        if(item->childCount()){
+            if(item->data(0,RadarRole).isValid())item=item->child(0);
+            else if(auto band=checkedBand(item))item=band;
+            else {emit layerSelectionChanged({});return;}
+        }
         if(item->data(0,RadarRole).isValid()){
             emit radarSelected(item->data(0,RadarRole).toString());return;
         }
@@ -287,6 +358,13 @@ void LayerPanel::onContextMenu(const QPoint& pos)
         auto remove=menu.addAction(tr("移除雷达产品（保留磁盘文件）"));
         if(menu.exec(mTree->viewport()->mapToGlobal(pos))==remove)onRemoveLayer();
         return;
+    }
+    mTree->setCurrentItem(item);
+    if(item->parent())menu.addAction(tr("仅显示当前波段（本产品）"),this,[this,item]{soloBand(item);});
+    auto top=item->parent()?item->parent():item;
+    if(top->text(1).startsWith(tr("地理编码"))){
+        menu.addAction(tr("临时对照 · 下一地理编码产品   F7"),this,[this]{compareMaps();});
+        menu.addAction(tr("恢复对照前可见性   F8"),this,[this]{compareMaps(true);});
     }
     QAction* actZoom = menu.addAction(QStringLiteral("缩放到图层"));
     menu.addSeparator();
@@ -329,7 +407,7 @@ QTreeWidgetItem* LayerPanel::ensureGroup(const QString& groupName)
 
     auto* group = new QTreeWidgetItem();
     group->setCheckState(0, Qt::Checked);
-    group->setText(1, groupName);
+    group->setText(1, groupName);group->setToolTip(1,groupName);
     group->setText(2, QStringLiteral("地图"));
     group->setData(0, Qt::UserRole, "__group__");
     group->setFlags(group->flags() | Qt::ItemIsUserCheckable);
