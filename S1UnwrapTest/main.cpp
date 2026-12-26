@@ -25,7 +25,7 @@ int main(int argc,char** argv){
     }
     QApplication app(argc,argv);
     QWidget win;
-    win.setWindowTitle("S1UnwrapTest  |  V6.4.5  ·  DEFO");
+    win.setWindowTitle("S1UnwrapTest  |  V6.4.5.1  ·  DEFO");
     auto layout=new QGridLayout(&win);
     QStringList names={"缠绕相位 (rad)","相干性 coherence","有效区 (1 有效)","水体掩膜 (1 陆地，可选)","ASF 解缠相位 (可选)","输出目录","SNAPHU 程序"};
     QLineEdit* field[7];
