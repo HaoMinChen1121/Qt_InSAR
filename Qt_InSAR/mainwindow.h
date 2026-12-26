@@ -18,6 +18,8 @@ class QSpinBox;
 class QDoubleSpinBox;
 class QCheckBox;
 class QLabel;
+class LosLegend;
+class QgsRubberBand;
 class QMenu;
 
 class MapCanvasWidget;
@@ -64,6 +66,9 @@ public:
     RegistrationParams collectRegParams() const;
 
 private:
+    class QgsRubberBand* losFrame=nullptr;
+    class LosLegend* losLegend=nullptr;
+    void resetLosView();
     // 文件页
     void createCategoryFile(SARibbonCategory* page);
     // 影像配准页

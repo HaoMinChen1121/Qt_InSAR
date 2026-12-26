@@ -1,2 +1,2 @@
 #pragma once
-#define INSAR_VERSION "6.5.0"
+#define INSAR_VERSION "6.5.1"

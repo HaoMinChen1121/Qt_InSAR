@@ -21,7 +21,7 @@ void MapCanvasWidget::setupUI()
     layout->setContentsMargins(0, 0, 0, 0);
 
     mCanvas = new QgsMapCanvas(this);
-    mCanvas->setCanvasColor(QColor(255, 255, 255));
+    mCanvas->setCanvasColor(QColor(228, 232, 236));
     mCanvas->enableAntiAliasing(true);
     mCanvas->setCachingEnabled(true);
 

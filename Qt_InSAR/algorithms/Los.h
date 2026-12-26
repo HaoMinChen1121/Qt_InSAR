@@ -90,6 +90,26 @@ inline QString band(QString path,QString suffix){
     }
     return {};
 }
+// Online centered covariance for z = a + b E + c N. Diagnostic only.
+struct Plane {
+    double n=0,x=0,y=0,z=0,xx=0,xy=0,yy=0,xz=0,yz=0,zz=0;
+    void add(double e,double north,double v){
+        double dx=e-x,dy=north-y,dz=v-z;
+        ++n;x+=dx/n;y+=dy/n;z+=dz/n;
+        xx+=dx*(e-x);xy+=dx*(north-y);yy+=dy*(north-y);
+        xz+=dx*(v-z);yz+=dy*(v-z);zz+=dz*(v-z);
+    }
+    QJsonObject report()const{
+        double det=xx*yy-xy*xy;
+        if(n<4||det<=1e-12*xx*yy)return {};
+        double b=(yy*xz-xy*yz)/det,c=(xx*yz-xy*xz)/det;
+        double residual=std::max(0.,zz-b*xz-c*yz);
+        QJsonObject r{{"pixels",n},{"eastMmKm",b},{"northMmKm",c},{"residualRmsMm",std::sqrt(residual/n)},
+          {"centerEastKm",x},{"centerNorthKm",y},{"centerMm",z}};
+        if(zz>0)r["rSquared"]=1-residual/zz;
+        return r;
+    }
+};
 struct Stats {
     double n=0,sum=0,sq=0,absSum=0,peak=0;
     void add(double x){++n;sum+=x;sq+=x*x;absSum+=std::abs(x);peak=std::max(peak,std::abs(x));}
@@ -156,6 +176,9 @@ inline QString run(const Options& o,std::function<bool(int)> progress=[](int){re
     create("reason","reason");create("reference","reference");
     if(ap)create("minus_asf_mm","difference",true);
     std::vector<V> rows(out.size(),V(w));V sample,errors;
+    Plane local,common,external,delta;
+    auto sr=phase.ds->GetSpatialRef();
+    const double km=sr->IsProjected()?sr->GetLinearUnits()/1000.:0.;
     Stats disp,diff,identity;double hist[5]={},sx=0,sy=0,sxx=0,sxy=0;
     const auto stride=std::max<qint64>(1,qint64(w)*h/300000);
     for(int y=0;y<h;++y){
@@ -164,6 +187,10 @@ inline QString run(const Options& o,std::function<bool(int)> progress=[](int){re
             int reason=why(x);if(!reason&&cc[x]!=id)reason=4;
             ++hist[reason];bool use=!reason;
             double mm=use?k*(phase[x]-ref):NAN;
+            const auto* geo=phase.gt;
+            double east=km*(geo[0]+(x+.5)*geo[1]+(y+.5)*geo[2]);
+            double north=km*(geo[3]+(x+.5)*geo[4]+(y+.5)*geo[5]);
+            if(use)local.add(east,north,mm);
             rows[0][x]=mm;rows[1][x]=use;rows[2][x]=use?grade[x]:0;
             rows[3][x]=use?5:reason;rows[4][x]=use&&o.roi.contains(x,y);
             if(use){disp.add(mm);if(sample.empty()||(qint64(y)*w+x)%stride==0)sample.push_back(mm);}
@@ -174,6 +201,9 @@ inline QString run(const Options& o,std::function<bool(int)> progress=[](int){re
                     identity.add(b+std::abs(k)*a);sx+=a;sy+=b;sxx+=a*a;sxy+=a*b;
                     if(use){
                         double e=k*(phase[x]-cr)-(b-ar);
+                        common.add(east,north,k*(phase[x]-cr));
+                        external.add(east,north,b-ar);
+                        delta.add(east,north,e);
                         rows[5][x]=e;diff.add(e);errors.push_back(std::abs(e));
                     }
                 }
@@ -194,11 +224,21 @@ inline QString run(const Options& o,std::function<bool(int)> progress=[](int){re
         {"referenceMethod",o.roi.size()==QSize(1,1)?"point":"median"},
         {"reasonCounts",QJsonObject{{"invalid",hist[1]},{"lowGrade",hist[2]},{"noComponent",hist[3]},{"otherComponent",hist[4]},{"kept",disp.n}}},
         {"limitMm",limit},{"atmosphereCorrected",false},{"deramped",false}};
+    double avg=0,m2=0,count=0;
+    for(double& v:refs){
+        v=(v-ref)*k;
+        double d=v-avg;avg+=d/(++count);m2+=d*(v-avg);v=std::abs(v);
+    }
+    qa["referenceStdMm"]=std::sqrt(m2/count);
+    qa["referenceMadMm"]=quantile(refs,.5);
+    qa["referenceValidPercent"]=100.*count/o.roi.width()/o.roi.height();
+    qa["plane"]=local.report();
     if(ap){
         auto n=identity.n;double den=n*sxx-sx*sx;
         ensure(den>0&&diff.n>0,"Insufficient ASF overlap or phase variance");
         double slope=(n*sxy-sx*sy)/den;
         auto cmp=diff.json();
+        cmp["localPlane"]=common.report();cmp["asfPlane"]=external.report();cmp["differencePlane"]=delta.report();
         cmp["p95AbsMm"]=quantile(errors,.95);cmp["p99AbsMm"]=quantile(errors,.99);
         cmp["asfSlopeMmPerRad"]=slope;cmp["asfInterceptMm"]=(sy-slope*sx)/n;
         cmp["asfConversion"]=identity.json();cmp["asfPhase"]=o.asfPhase;cmp["asfLosM"]=o.asfLos;

@@ -59,9 +59,9 @@ void LayerPanel::setupUI()
     mTree->setColumnCount(3);
     mTree->header()->setStretchLastSection(false);
     mTree->header()->setSectionResizeMode(0, QHeaderView::Fixed);
-    mTree->header()->setSectionResizeMode(1, QHeaderView::Stretch);
+    mTree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     mTree->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
-    mTree->setColumnWidth(0, 80);
+    mTree->setColumnWidth(0, 56);
     mTree->setHeaderHidden(true);
     mTree->setSelectionMode(QAbstractItemView::SingleSelection);
     mTree->setDragDropMode(QAbstractItemView::InternalMove);
@@ -69,7 +69,7 @@ void LayerPanel::setupUI()
     mTree->setAlternatingRowColors(true);
     mTree->setRootIsDecorated(true);
     mTree->setIndentation(20);
-    mTree->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    mTree->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     mTree->setTextElideMode(Qt::ElideMiddle);
     layout->addWidget(mTree);
 

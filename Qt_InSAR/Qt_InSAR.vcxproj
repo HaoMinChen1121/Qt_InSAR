@@ -38,12 +38,12 @@
   <Import Project="$(MSBuildThisFileDirectory)..\InSARDependencies.props" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|x64'" Label="QtSettings">
     <QtInstall>$(InsarQtKit)</QtInstall>
-    <QtModules>core;gui;widgets;xml;network;sql;concurrent</QtModules>
+    <QtModules>core;gui;widgets;xml;network;sql;concurrent;svg</QtModules>
     <QtBuildConfig>release</QtBuildConfig>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Release|x64'" Label="QtSettings">
     <QtInstall>$(InsarQtKit)</QtInstall>
-    <QtModules>core;gui;widgets;xml;network;sql;concurrent</QtModules>
+    <QtModules>core;gui;widgets;xml;network;sql;concurrent;svg</QtModules>
     <QtBuildConfig>release</QtBuildConfig>
   </PropertyGroup>
   <Target Name="QtMsBuildNotFound" BeforeTargets="CustomBuild;ClCompile" Condition="!Exists('$(QtMsBuild)\qt.targets') or !Exists('$(QtMsBuild)\qt.props')">
