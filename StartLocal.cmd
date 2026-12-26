@@ -10,11 +10,12 @@ set "QT_PLUGIN_PATH=%INSAR_GIS%\apps\Qt5\plugins"
 set "QT_QPA_PLATFORM_PLUGIN_PATH=%QT_PLUGIN_PATH%\platforms"
 set "PROJ_DATA=%INSAR_GIS%\share\proj"
 set "PROJ_LIB=%PROJ_DATA%"
-set "GDAL_DATA=%INSAR_GIS%\share\gdal"
+if not defined INSAR_GDAL_DATA set "INSAR_GDAL_DATA=%INSAR_GIS%\apps\gdal\share\gdal"
+if exist "%INSAR_GDAL_DATA%\" set "GDAL_DATA=%INSAR_GDAL_DATA%"
 set "GDAL_DRIVER_PATH=disable"
 set "PATH=%INSAR_GIS%\apps\Qt5\bin;%QGIS_PREFIX_PATH%\bin;%INSAR_GIS%\bin;%INSAR_RIBBON%;%INSAR_VCPKG%;%SystemRoot%\System32;%SystemRoot%"
 cd /d "%~dp0x64\Release" || exit /b 1
 for %%F in (Qt_InSAR.exe SARibbonBar.dll Qt5Widgets.dll qgis_gui.dll) do (
   where %%F || (echo Missing %%F & pause & exit /b 1)
 )
-start "" "%CD%\Qt_InSAR.exe"
+start "" "%CD%\Qt_InSAR.exe" --console
