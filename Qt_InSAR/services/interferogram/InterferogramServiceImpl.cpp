@@ -335,6 +335,12 @@ void InterferogramServiceImpl::execute()
             s1ifg::check(!manifest.isEmpty()&&!report.isEmpty(),"Cannot read product metadata");
             for(auto obj:{&manifest,&report}){
                 provenance::stamp(QDir(run.path()),*obj,"Interferogram",mParams.slaveQsarPath,false);
+                const double hz=groups[order.first()].front().xml.radarFrequency;
+                obj->insert("observation",QJsonObject{
+                    {"sensor",masterProduct->sensorInfo().missionId},{"masterTime",meta.pair.masterTime},
+                    {"slaveTime",meta.pair.slaveTime},{"frequencyHz",hz},{"wavelengthM",299792458.0/hz},
+                    {"order","master*conj(slave)"},{"flatEarthRemoved",mParams.enableFlatEarth},
+                    {"topographicPhaseRemoved",mParams.enableDifferential},{"origin","S1 IW annotation"}});
                 obj->insert("masterSource",mParams.masterQsarPath);
                 obj->insert("masterRelative",QDir(run.path()).relativeFilePath(mParams.masterQsarPath));
                 obj->insert("secondarySource",mParams.slaveQsarPath);
