@@ -281,9 +281,40 @@ void MainWindow::setActiveTerrain(const QString& path){
     mTerrainLabel->setToolTip(path);
 }
 
-void MainWindow::clearPhaseMetadata(){mPhaseInfo->clear();}
+#include <qgsrubberband.h>
+#include <qgsmapcanvas.h>
+#include <qgsgeometry.h>
+class LosLegend final: public QWidget {
+public:
+    double limit=0;
+    LosLegend(){setMinimumWidth(300);}
+    QSize sizeHint()const override{return QSize(310,72);}
+    void paintEvent(QPaintEvent*) override{
+        QPainter p(this);
+        QRect r=rect().adjusted(6,0,-6,0);
+        int mid=r.center().y();
+        QLinearGradient g(r.left(),0,r.right(),0);
+        g.setColorAt(0,QColor("#2166ac"));g.setColorAt(.5,Qt::white);g.setColorAt(1,QColor("#b2182b"));
+        p.fillRect(r.left(),mid-6,r.width(),12,g);
+        auto row=r;row.setBottom(mid-7);
+        p.drawText(row,Qt::AlignLeft|Qt::AlignVCenter,"远离卫星");
+        p.drawText(row,Qt::AlignCenter,"LOS (mm)");
+        p.drawText(row,Qt::AlignRight|Qt::AlignVCenter,"接近卫星");
+        row=r;row.setTop(mid+7);
+        QString t=limit>0?QString::number(limit,'g',5):QString();
+        p.drawText(row,Qt::AlignLeft|Qt::AlignVCenter,"−"+t);
+        p.drawText(row,Qt::AlignCenter,"0");
+        p.drawText(row,Qt::AlignRight|Qt::AlignVCenter,"+"+t);
+    }
+};
+void MainWindow::resetLosView(){
+    if(losFrame)losFrame->hide();
+    if(losLegend){losLegend->limit=0;losLegend->update();}
+}
+void MainWindow::clearPhaseMetadata(){resetLosView();mPhaseInfo->clear();}
 
 bool MainWindow::showPhaseMetadata(const QString& path){
+    resetLosView();
     const QFileInfo file(path);
     if(!file.fileName().startsWith("S1_"))return false;
     auto folder=file.dir();
@@ -353,9 +384,35 @@ bool MainWindow::showPhaseMetadata(const QString& path){
         add("最低等级",doc["minimumGrade"]);add("连通域",doc["component"]);add("有效像元",doc["validPixels"]);
         add("覆盖率 (%)",doc["gridCoveragePercent"]);
         double L=doc["limitMm"].toDouble();
+        losLegend->limit=L;losLegend->update();
+        auto roi=doc["referenceXYWH0"].toArray();
+        if(roi.size()==4){
+            auto ds=los::DS(static_cast<GDALDataset*>(GDALOpen(path.toUtf8(),GA_ReadOnly)),GDALClose);
+            double gt[6];
+            if(ds&&ds->GetGeoTransform(gt)==CE_None&&ds->GetSpatialRef()){
+                auto crs=QgsCoordinateReferenceSystem::fromWkt(QString::fromUtf8(ds->GetProjectionRef()));
+                auto pt=[&](double x,double y){return QgsPointXY(gt[0]+gt[1]*x+gt[2]*y,gt[3]+gt[4]*x+gt[5]*y);};
+                double x=roi[0].toDouble(),y=roi[1].toDouble(),u=x+roi[2].toDouble(),v=y+roi[3].toDouble();
+                if(!losFrame)losFrame=new QgsRubberBand(mMapCanvasWidget->mapCanvas(),Qgis::GeometryType::Line);
+                losFrame->setColor(QColor("#ffad00"));losFrame->setWidth(2);
+                losFrame->setToGeometry(QgsGeometry::fromPolylineXY({pt(x,y),pt(u,y),pt(u,v),pt(x,v),pt(x,y)}),crs);
+                losFrame->show();
+            }
+        }
+        add("参考区有效率 (%)",doc["referenceValidPercent"]);
+        add("参考标准差 (mm)",doc["referenceStdMm"]);add("参考 MAD (mm)",doc["referenceMadMm"]);
+        auto trend=[&](QString title,QJsonObject f){
+            if(f.isEmpty())return;
+            section(title);add("东向 (mm/km)",f["eastMmKm"]);add("北向 (mm/km)",f["northMmKm"]);
+            add("平面 R²",f["rSquared"]);add("残差 RMS (mm)",f["residualRmsMm"]);
+        };
         add("蓝 · 远离 (mm)",-L);add("白 · 参考 (mm)",0.0);add("红 · 接近 (mm)",L);
+        trend("全图平面趋势",doc["plane"].toObject());
         auto cmp=doc["localMinusASF"].toObject();
         if(!cmp.isEmpty()){
+            trend("共同区 · 本地",cmp["localPlane"].toObject());
+            trend("共同区 · ASF",cmp["asfPlane"].toObject());
+            trend("共同区 · 差值",cmp["differencePlane"].toObject());
             section(tr("本地 − ASF"));
             add("共同像元",cmp["pixels"]);add("ASF mm/rad",cmp["asfSlopeMmPerRad"]);
             add("偏差 (mm)",cmp["meanMm"]);add("RMSE (mm)",cmp["rmsMm"]);add("P95 绝对差 (mm)",cmp["p95AbsMm"]);
@@ -1001,11 +1058,8 @@ void MainWindow::createCategoryDeformation(SARibbonCategory* page)
     auto panel=page->addPanel(tr("视线向相对位移"));
     auto run=createAction(tr("LOS 位移\n选择产品"),":/icon/icon/folder-cog.svg","actExecDef");
     panel->addLargeAction(run);
-    panel->addSmallWidget(new QLabel(tr("输入  geocoded.qsar   ·   单位 mm")));
-    auto bar=new QLabel;
-    bar->setStyleSheet("min-width:210px;background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #2166ac,stop:0.5 white,stop:1 #b2182b)");
-    panel->addSmallWidget(bar);
-    panel->addSmallWidget(new QLabel(tr("− 远离卫星            0            接近卫星 +")));
+    losLegend=new LosLegend;
+    panel->addLargeWidget(losLegend);
     connect(run,&QAction::triggered,this,[this]{
         try{
             auto path=los::dialog(this);

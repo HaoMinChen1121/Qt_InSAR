@@ -37,6 +37,15 @@ with tempfile.TemporaryDirectory() as tmp:
         run((0,0,1,1),fail=True)
         obs=saved
     raster(1,np.ones_like(a),True);run((0,0,1,1),fail=True)
+    y,x=np.indices((7,9))
+    k=-1000*obs['wavelengthM']/(4*np.pi)
+    a=(3*x*.08+2*y*.08)/k
+    for i,data in enumerate([a,np.ones_like(a),np.full_like(a,5),np.ones_like(a)]):raster(i,data)
+    q,b=run((0,0,9,7))
+    plane=q['plane']
+    np.testing.assert_allclose([plane['eastMmKm'],plane['northMmKm'],plane['rSquared']],[3,-2,1],atol=1e-6)
+    np.testing.assert_allclose([q['referenceStdMm'],q['referenceMadMm']],[b.std(),np.median(abs(b))],atol=1e-6)
+    print('Plane and ROI statistics PASS')
     print('Sign, units, reverse pair, median, quality, disconnected ROI, grid PASS')
     if len(sys.argv)==4:
         ds=gdal.Open(sys.argv[2]);a=ds.ReadAsArray()
