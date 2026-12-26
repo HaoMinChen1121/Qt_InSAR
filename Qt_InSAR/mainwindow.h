@@ -143,6 +143,7 @@ private:
     QComboBox*       mFilterMethodCombo = nullptr;
     QDoubleSpinBox*  mFilterAlphaSpin = nullptr;
     QSpinBox*        mFilterWinSpin = nullptr;
+    QComboBox* mSolver646=nullptr;
     QComboBox*       mUnwrapMethodCombo = nullptr;
     QDoubleSpinBox*  mCohSpin = nullptr;
     QComboBox*       mFilterPolCombo = nullptr;   // 极化选择 (单次运行处理一个极化)
@@ -160,6 +161,7 @@ signals:
     void baselineEstimateRequested();
     void interferogramRunRequested(const InterferogramParams& params);
     /// 用户触发滤波+解缠链 (Product 驱动: 携带干涉产品 id)
+    void cancelFilterUnwrap();
     void filterUnwrapRunRequested(const FilterUnwrapParams& params);
 };
 

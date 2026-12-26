@@ -20,7 +20,7 @@
 FilterServiceImpl::FilterServiceImpl(QObject* parent)
     : IFilterService(parent) {}
 
-void FilterServiceImpl::setParams(const FilterParams& params) { mParams = params; }
+void FilterServiceImpl::setParams(const FilterParams& params) { mParams = params;mCancelled=false; }
 FilterParams FilterServiceImpl::params() const { return mParams; }
 
 void FilterServiceImpl::preview()
@@ -34,7 +34,7 @@ void FilterServiceImpl::preview()
 #include <stdexcept>
 void FilterServiceImpl::execute(){
     if(mRunning.exchange(true))return;
-    mCancelled=false;
+
     QString output;
     try{
         GDALAllRegister();
@@ -74,7 +74,7 @@ void FilterServiceImpl::execute(){
             check(b->RasterIO(GF_Write,0,0,w,h,data,w,h,type,0,0)==CE_None);
             CPLErrorReset();dst.reset();check(CPLGetLastErrorType()<CE_Failure);
         };
-        save(base+".tif",GDT_CFloat32,filtered.data());
+        if(mParams.saveComplex)save(base+".tif",GDT_CFloat32,filtered.data());
         save(base+"_phase.tif",GDT_Float32,phase.data());
         dir.setAutoRemove(false);
         output=base+"_phase.tif";

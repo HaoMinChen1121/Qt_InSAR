@@ -70,15 +70,75 @@ static QJsonObject compare(const Vec& x,const Vec& y,const Vec* third=nullptr){
     return {{"pixels",n},{"medianOffset",offset},{"rmse",std::sqrt(ss/n)},{"mae",sum/n},
             {"p95",delta[int(.95*(n-1))]},{"p99",delta[int(.99*(n-1))]},{"overPi",over}};
 }
+static Vec projectMask(const Options& o,Grid& map,const Vec& valid,const Grid& radar,
+                       size_t pixels,std::vector<unsigned char>& support,QJsonObject& diag){
+        require(pixels<=16777216,"Index exceeds Float32 precision");
+        auto index=map.load(o.lookup);
+        Vec mask(pixels,-9999),land=o.water.isEmpty()?Vec(valid.size(),1):map.load(o.water);
+        for(size_t i=0;i<index.size();i++)if(valid[i]==1){
+            require(index[i]>=1&&index[i]<=pixels&&index[i]==std::floor(index[i]),"Bad radar index");
+            require(land[i]==0||land[i]==1||land[i]==-9999,"Expected binary water mask");
+            auto& z=mask[int(index[i])-1];
+            if(land[i]!=1)z=0;else if(z!=0)z=1;
+        }
+        // Only bridge short sampling gaps between adjacent valid map observations.
+        // Never overwrite a direct hit or reuse an inferred cell as a seed.
+        Vec direct=mask;
+        support.resize(mask.size());
+        for(size_t i=0;i<mask.size();++i)support[i]=direct[i]==1?1:direct[i]==0?2:0;
+        auto bridge=[&](size_t i,size_t j){
+            if(valid[i]!=1||valid[j]!=1)return;
+            int a=int(index[i])-1,b=int(index[j])-1;
+            int x=a%radar.w,y=a/radar.w,dx=b%radar.w-x,dy=b/radar.w-y;
+            if(std::max(std::abs(dx),std::abs(dy))!=2)return;
+            int k=(y+dy/2)*radar.w+x+dx/2;
+            if(direct[k]!=-9999)return;
+            if(direct[a]!=1||direct[b]!=1){mask[k]=0;support[k]=4;return;}
+            if(mask[k]!=0){mask[k]=1;support[k]=3;}
+        };
+        for(size_t i=0;i<valid.size();++i){
+            if((i+1)%map.w)bridge(i,i+1);
+            if(i+map.w<valid.size())bridge(i,i+map.w);
+        }
+
+        for(int n=0;n<=4;n++)diag[QString::number(n)]=int(std::count(support.begin(),support.end(),n));
+
+        return mask;
+}
+
 static QString one(const Options& o,const std::atomic_bool& stop,bool radar=false,const Vec* radarMask=nullptr){
     GDALAllRegister();
     auto check=[&]{require(!stop.load(),"Cancelled");};
     require(o.threshold>=0&&o.threshold<=1&&!o.output.isEmpty(),"Invalid settings");
+    const bool production=!o.productPol.isEmpty();
+    auto tick=[&](int pct){check();if(o.progress)o.progress(pct);};
+    tick(5);
     Grid grid;grid.radar=radar;
-    auto p=grid.load(o.phase),c=grid.load(o.coherence),v=radar?Vec(p.size(),1):grid.load(o.validity);
+    auto p=grid.load(o.phase),c=grid.load(o.coherence),v=radar&&(!production||o.validity.isEmpty())?Vec(p.size(),1):grid.load(o.validity);
     int n=int(p.size()),land=0,excluded=0,eligible=0;
     if(radarMask)require(radarMask->size()==p.size(),"Radar dimensions changed");
+    QJsonObject projection;
+    Vec projectedMask;
+    std::vector<unsigned char> support;
+    if(production&&radar&&!o.water.isEmpty()){
+        Dataset waterDS((GDALDataset*)GDALOpen(o.water.toUtf8(),GA_ReadOnly),GDALClose);
+        require(bool(waterDS),"Cannot read water mask");
+        if(waterDS->GetSpatialRef()){
+            Grid map;
+            auto valid=map.load(o.mapValidity);
+            projectedMask=projectMask(o,map,valid,grid,p.size(),support,projection);
+            radarMask=&projectedMask;
+        }
+    }
     Vec mask=radarMask?*radarMask:o.water.isEmpty()?Vec(n,1):grid.load(o.water);
+    if(production&&radar){
+        for(const auto& path:{o.phase,o.coherence,o.validity,radarMask?QString():o.water}){
+            if(path.isEmpty())continue;
+            Dataset d((GDALDataset*)GDALOpen(path.toUtf8(),GA_ReadOnly),GDALClose);
+            double gt[6];
+            require(d&&!d->GetSpatialRef()&&d->GetGeoTransform(gt)!=CE_None,"Radar requires native, unreferenced radar grids");
+        }
+    }
     std::vector<unsigned char> use(n);
     std::vector<unsigned char> reason(n);
     for(int i=0;i<n;i++){
@@ -94,9 +154,9 @@ static QString one(const Options& o,const std::atomic_bool& stop,bool radar=fals
     Vec asf;
     if(!o.asf.isEmpty())asf=grid.load(o.asf);
     check();
-    QTemporaryDir dir(QDir(o.output).absoluteFilePath("unwrap645_XXXXXX"));
+    QTemporaryDir dir(QDir(o.output).absoluteFilePath(production?"S1_UNW_XXXXXX":"unwrap645_XXXXXX"));
     require(dir.isValid(),"Cannot create run directory");
-    if(radar)dir.setAutoRemove(false);
+    if(radar&&!production)dir.setAutoRemove(false);
     auto file=[&](QString name){return dir.filePath(name);};
     writeFile(file("phase.bin"),p.data(),4LL*n);
     writeFile(file("corr.bin"),c.data(),4LL*n);
@@ -107,6 +167,7 @@ static QString one(const Options& o,const std::atomic_bool& stop,bool radar=fals
     require(o.looks>0&&std::isfinite(o.looks),"Invalid NCORRLOOKS");
     cfg+="NCORRLOOKS "+QByteArray::number(o.looks,'g',10)+"\n";
     writeFile(file("run.conf"),cfg.data(),cfg.size());
+    tick(20);
     QProcess child;
     child.setWorkingDirectory(dir.path());
     child.setProcessChannelMode(QProcess::MergedChannels);
@@ -125,8 +186,16 @@ static QString one(const Options& o,const std::atomic_bool& stop,bool radar=fals
         if(!use[i])raw[i]=-9999;
         else require(std::isfinite(raw[i])&&raw[i]!=-9999,"Invalid raw phase");
     }
-    Vec forest=p;
-    auto r=unwrap::solve(forest,c,grid.w,grid.h,100,[&](int){check();});
+    tick(70);
+    Vec forest;
+    unwrap::Result r;
+    if(!production)forest=p;
+    if(!production)r=unwrap::solve(forest,c,grid.w,grid.h,100,[&](int){check();});
+    if(production){
+        QHash<unsigned,int> sizes;
+        for(int i=0;i<n;++i)if(use[i]&&cc[i])++sizes[cc[i]];
+        for(auto& id:cc)if(id&&sizes.value(id)<o.minimumPixels)id=0;
+    }
     int count=0;double ss=0;
     for(int i=0;i<n;i++){
         if(!use[i])cc[i]=0;
@@ -134,6 +203,12 @@ static QString one(const Options& o,const std::atomic_bool& stop,bool radar=fals
         require(std::isfinite(sn[i]),"Nonfinite SNAPHU result");
         double e=std::remainder(double(sn[i])-p[i],6.283185307179586);
         ss+=e*e;count++;
+    }
+    if(!count&&production){
+        writeFile(file("failure.txt"),"No reliable components",22);
+        for(auto name:{"phase.bin","corr.bin","mask.bin","result.bin","cc.bin"})QFile::remove(file(name));
+        dir.setAutoRemove(false);
+        require(false,"No reliable components: "+dir.path());
     }
     if(!count){
         dir.setAutoRemove(false);
@@ -145,7 +220,7 @@ static QString one(const Options& o,const std::atomic_bool& stop,bool radar=fals
         {"init",o.mcf?"MCF":"MST"},{"land",land},{"waterOrUnknown",excluded},{"eligible",eligible},
         {"snaphuPixels",count},{"forestPixels",r.kept},{"snaphuCoverage",double(count)/land},
         {"forestCoverage",double(r.kept)/land},{"snaphuRewrapRMSE",std::sqrt(ss/count)},
-        {"forestRewrapRMSE",r.rewrapRmse},{"snaphuMinusForest",compare(sn,forest)}};
+        {"forestRewrapRMSE",r.rewrapRmse},{"snaphuMinusForest",production?QJsonObject{}:compare(sn,forest)}};
     if(!asf.empty()){
         report["snaphuMinusASF"]=compare(sn,asf);
         report["forestMinusASF"]=compare(forest,asf);
@@ -170,7 +245,7 @@ static QString one(const Options& o,const std::atomic_bool& stop,bool radar=fals
     auto save=[&](QString name,auto& data,GDALDataType type){
         grid.save(file(name+".tif"),data.data(),type);
     };
-    save("raw",raw,GDT_Float32);
+    if(!production)save("raw",raw,GDT_Float32);
     std::vector<unsigned char> grade(n);
     QSet<unsigned> ids;
     Vec residue(n,-9999);
@@ -188,6 +263,60 @@ static QString one(const Options& o,const std::atomic_bool& stop,bool radar=fals
     }
     report["componentCount"]=ids.size();report["positiveResidues"]=pos;report["negativeResidues"]=neg;
     report["excludedPixels"]=eligible-count;
+    if(production){
+        tick(82);
+        if(!projection.isEmpty()){
+            report["radarSupport"]=projection;
+            if(o.diagnostics)grid.save(file("radar_support.tif"),support.data(),GDT_Byte);
+        }
+        for(auto key:{"forestPixels","forestCoverage","forestRewrapRMSE","snaphuMinusForest","asf"})report.remove(key);
+        report["version"]="6.4.6";report["algorithm"]="SNAPHU";report["mapGrid"]=!radar;
+        report["coherenceMin"]=o.threshold;report["regions"]=ids.size();report["kept"]=count;
+        report["rewrapRmseRad"]=std::sqrt(ss/count);report["filter"]=o.filterHistory;
+        report["minimumPixels"]=o.minimumPixels;report["source"]=o.source;
+        report["validityMode"]=o.validity.isEmpty()?"native phase + coherence":"explicit";
+        QJsonArray bands,counts;
+        std::vector<unsigned char> valid(n);
+        int hist[7]={};
+        for(int i=0;i<n;i++){valid[i]=cc[i]!=0;++hist[reason[i]];}
+        for(int k:hist)counts.append(k);
+        report["reasonCounts"]=counts;
+        QString prefix="S1_"+o.productPol+"_";
+        report["output"]=prefix+"unw_phase.tif";report["radarLookup"]=o.lookup;
+        report["polarization"]=o.productPol;report["unit"]="rad";
+        auto band=[&](QString suffix,QString type,void* data,GDALDataType dt){
+            check();
+            QString name=prefix+suffix+".tif";
+            grid.save(file(name),data,dt);
+            bands.append(QJsonObject{{"file",name},{"polarization",o.productPol},{"layerType",type},
+                {"width",grid.w},{"height",grid.h},{"defaultVisible",suffix=="unw_phase"}});
+        };
+        band("unw_phase","phase",sn.data(),GDT_Float32);
+        band("conncomp","components",cc.data(),GDT_UInt32);
+        band("mask","mask",valid.data(),GDT_Byte);
+        band("reliability","grade",grade.data(),GDT_Byte);
+        band("reason","reason",reason.data(),GDT_Byte);
+        if(o.diagnostics){
+            band("raw_unw_phase","phase",raw.data(),GDT_Float32);
+            band("residue","residue",residue.data(),GDT_Float32);
+            for(int i=0;i<n;++i)raw[i]=cc[i]?float(std::remainder(double(sn[i])-p[i],6.283185307179586)):-9999;
+            band("rewrap_error","phase",raw.data(),GDT_Float32);
+        }
+        tick(95);
+        auto json=QJsonDocument(report).toJson();
+        writeFile(file("unwrap_quality.json"),json.data(),json.size());
+        QJsonObject product{{"format","QSAR-1.0"},{"schemaVersion","2.0"},{"productType","UnwrappedPhase"},
+            {"sourceMaster",QFileInfo(o.source).dir().dirName()},{"sourceProduct",o.source},
+            {"created",QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},{"bands",bands},
+            {"radar",radar},{"report","unwrap_quality.json"}};
+        auto manifest=QJsonDocument(product).toJson();
+        writeFile(file("unwrapped.qsar"),manifest.data(),manifest.size());
+        check();
+        for(auto name:{"phase.bin","mask.bin","corr.bin","result.bin","cc.bin"})
+            require(QFile::remove(file(name)),"Cannot clean "+file(name));
+        dir.setAutoRemove(false);
+        return file("unwrapped.qsar");
+    }
     save("reason",reason,GDT_Byte);save("grade",grade,GDT_Byte);save("residue",residue,GDT_Float32);
     auto diagnose=[&](QString name,const Vec& x,const Vec& y,QJsonObject anchor){
         if(!anchor["pixels"].toInt())return;
@@ -239,6 +368,13 @@ static QString one(const Options& o,const std::atomic_bool& stop,bool radar=fals
     return dir.path()+"\n"+QString::fromUtf8(json);
 }
 
+QString produce(const Options& o,const std::atomic_bool& stop){
+    require(QStringList{"VV","VH","HH","HV"}.contains(o.productPol)&&o.minimumPixels>0&&
+            o.asf.isEmpty()&&QDir().mkpath(o.output),"Invalid product options");
+    require(QFileInfo(o.exe).isFile(),"Missing SNAPHU: "+o.exe);
+    return one(o,stop,o.nativeRadar);
+}
+
 QString run(const Options& o,const std::atomic_bool& stop){
     require(!o.sweep||o.radarPhase.isEmpty(),"Radar comparison requires one threshold");
     if(!o.sweep&&o.radarPhase.isEmpty())return one(o,stop);
@@ -285,35 +421,11 @@ QString run(const Options& o,const std::atomic_bool& stop){
     if(!o.radarPhase.isEmpty()){
         Grid radar;radar.radar=true;
         auto phase=radar.load(o.radarPhase);
-        require(phase.size()<=16777216,"Index exceeds Float32 precision");
-        auto index=map.load(o.lookup);
-        Vec mask(phase.size(),-9999),land=o.water.isEmpty()?Vec(valid.size(),1):map.load(o.water);
-        for(size_t i=0;i<index.size();i++)if(valid[i]==1){
-            require(index[i]>=1&&index[i]<=phase.size()&&index[i]==std::floor(index[i]),"Bad radar index");
-            auto& z=mask[int(index[i])-1];
-            if(land[i]!=1)z=0;else if(z!=0)z=1;
-        }
-        // Only bridge short sampling gaps between adjacent valid map observations.
-        // Never overwrite a direct hit or reuse an inferred cell as a seed.
-        Vec direct=mask;
-        std::vector<unsigned char> support(mask.size());
-        for(size_t i=0;i<mask.size();++i)support[i]=direct[i]==1?1:direct[i]==0?2:0;
-        auto bridge=[&](size_t i,size_t j){
-            if(valid[i]!=1||valid[j]!=1)return;
-            int a=int(index[i])-1,b=int(index[j])-1;
-            int x=a%radar.w,y=a/radar.w,dx=b%radar.w-x,dy=b/radar.w-y;
-            if(std::max(std::abs(dx),std::abs(dy))!=2)return;
-            int k=(y+dy/2)*radar.w+x+dx/2;
-            if(direct[k]!=-9999)return;
-            if(direct[a]!=1||direct[b]!=1){mask[k]=0;support[k]=4;return;}
-            if(mask[k]!=0){mask[k]=1;support[k]=3;}
-        };
-        for(size_t i=0;i<valid.size();++i){
-            if((i+1)%map.w)bridge(i,i+1);
-            if(i+map.w<valid.size())bridge(i,i+map.w);
-        }
         QJsonObject diag;
-        for(int n=0;n<=4;n++)diag[QString::number(n)]=int(std::count(support.begin(),support.end(),n));
+        std::vector<unsigned char> support;
+        auto mask=projectMask(o,map,valid,radar,phase.size(),support,diag);
+        Vec land=o.water.isEmpty()?Vec(valid.size(),1):map.load(o.water);
+        auto index=map.load(o.lookup);
         auto jsonMask=QJsonDocument(diag).toJson();
         writeFile(batch.filePath("radar_mask.json"),jsonMask.data(),jsonMask.size());
         radar.save(batch.filePath("radar_support.tif"),support.data(),GDT_Byte);

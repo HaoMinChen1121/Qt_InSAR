@@ -122,6 +122,11 @@ void ApplicationController::wireConnections()
             this, &ApplicationController::onBaselineEstimateRequested);
     connect(mMainWindow, &MainWindow::interferogramRunRequested,
             this, &ApplicationController::onInterferogramRunRequested);
+    connect(mMainWindow,&MainWindow::cancelFilterUnwrap,this,[this](){
+        if(!mUnwrapBusy)return;
+        mStopUnwrap=true;mPendingFilterPols.clear();
+        mFilterSvc->cancel();mUnwrappingSvc->cancel();
+    });
     connect(mMainWindow, &MainWindow::filterUnwrapRunRequested,
             this, &ApplicationController::onFilterUnwrapRunRequested);
 
@@ -189,9 +194,13 @@ void ApplicationController::wireConnections()
             if (success) {
                 monitor->appendLog(
                     QStringLiteral("滤波完成: %1").arg(outputPath), "#4CAF50");
+                if(mShuttingDown||mStopUnwrap){mUnwrapBusy=false;monitor->onFinished(false,{});return;}
+                if(mPendingUnwrapParams.mode==3){
+                    monitor->onFinished(true,outputPath);runNextFilterUnwrap();return;
+                }
                 mPendingUnwrapParams.phasePath=outputPath;
                 mUnwrappingSvc->setParams(mPendingUnwrapParams);
-                QtConcurrent::run([this]() { mUnwrappingSvc->execute(); });
+                mUnwrapFuture=QtConcurrent::run([this]() { mUnwrappingSvc->execute(); });
             } else {
                 monitor->appendLog(
                     QStringLiteral("滤波失败，停止解缠"), "#E74C3C");
@@ -702,7 +711,7 @@ void ApplicationController::onFilterUnwrapRunRequested(const FilterUnwrapParams&
         return;
     }
 
-    mUnwrapBusy=true;
+    mUnwrapBusy=true;mStopUnwrap=false;
     mPendingFilterBase = params.filter;
     mPendingFilterBase.inputProductId = params.inputProductId;
     mPendingFilterPols = pols;
@@ -731,19 +740,29 @@ void ApplicationController::runNextFilterUnwrap()
         if(b.layerType=="coherence")p.coherencePath=b.file;
         if(b.layerType=="phase_concentration")p.concentrationPath=b.file;
     }
-    if(p.coherencePath.isEmpty() || p.concentrationPath.isEmpty() ||
-       (p.mapGrid?p.phasePath.isEmpty():product.complexIfg(p.polarization).isEmpty())){
+    p.source=fp.inputProductId;
+    const QString prefix=QFileInfo(p.source).absolutePath()+(p.mapGrid?"/geocoded/S1_":"/radar/S1_")+p.polarization;
+    p.validity=prefix+"_validity.tif";
+    if(!p.mapGrid&&!QFileInfo(p.validity).isFile())p.validity.clear();
+    if(p.mode==1)p.phasePath=prefix+"_filtered_phase.tif";
+    p.filterHistory=p.mode<2?QStringLiteral("复用已有滤波相位"):
+        QStringLiteral("Goldstein α=%1 FFT=%2").arg(fp.goldsteinAlpha).arg(fp.goldsteinWindowSize);
+    fp.outputDir=p.outputDir;fp.saveComplex=p.mode==3||p.diagnostics;
+    auto monitor646=mMainWindow->processingMonitorPanel();
+    monitor646->appendLog(p.polarization+" "+p.filterHistory,"#4A90D9");
+    if((p.mode!=3&&(p.coherencePath.isEmpty()||(!p.snaphu&&p.concentrationPath.isEmpty())))||
+       (p.mode<2?!QFileInfo(p.phasePath).isFile():product.complexIfg(p.polarization).isEmpty())){
         auto monitor=mMainWindow->processingMonitorPanel();
-        monitor->onError(QStringLiteral("缺少同网格相位、相干性或相位集中度，请用 V6.1 地图产品或 V6.2 雷达产品"));
+        monitor->onError(QStringLiteral("缺少相位、复数干涉图或质量栅格。旧雷达产品请选重新滤波"));
         mPendingFilterPols.clear();mUnwrapBusy=false;monitor->onFinished(false,{});return;
     }
-    if(p.mapGrid){
+    if(p.mode<2){
         mUnwrappingSvc->setParams(p);
-        QtConcurrent::run([this](){mUnwrappingSvc->execute();});
+        mUnwrapFuture=QtConcurrent::run([this](){mUnwrappingSvc->execute();});
     }else{
         fp.complexPath=product.complexIfg(p.polarization);
         mFilterSvc->setParams(fp);
-        QtConcurrent::run([this](){mFilterSvc->execute();});
+        mUnwrapFuture=QtConcurrent::run([this](){mFilterSvc->execute();});
     }
 }
 
@@ -882,6 +901,7 @@ void ApplicationController::shutdown()
 {
     if (mShuttingDown) return;
     mShuttingDown = true;
+    mFilterSvc->cancel();mUnwrappingSvc->cancel();mUnwrapFuture.waitForFinished();
     if(mRegistrationFuture.isRunning()){mRegistrationSvc->cancel();mRegistrationFuture.waitForFinished();}
     if(mGeoBusy){mGeocodingSvc->cancel();mGeoFuture.waitForFinished();}
 

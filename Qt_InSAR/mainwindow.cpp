@@ -282,12 +282,18 @@ bool MainWindow::showPhaseMetadata(const QString& path){
     add("产品",unwrap?"解缠相位":"干涉图");add("极化",pol);add("版本",doc["version"]);
     add("文件",file.fileName());
     if(unwrap){
+        if(doc.contains("algorithm")){
+            add("算法",doc["algorithm"]);add("初始化",doc["init"]);add("代价模型",doc["costModel"]);
+            add("假设独立视数",doc["looksAssumed"]);add("滤波",doc["filter"]);
+            add("可靠覆盖率 (%)",100*doc["snaphuCoverage"].toDouble());add("排除像元",doc["excludedPixels"]);
+            add("终止代价",doc["network"].toObject()["finalCost"]);
+        }
         add("坐标",doc["mapGrid"].toBool()?"地图":"雷达");
         add("相干性阈值",doc["coherenceMin"]);add("集中度阈值",doc["concentrationMin"]);
-        add("合格像元",doc["eligible"]);add("主域像元",doc["kept"]);
+        add("合格像元",doc["eligible"]);add("保留像元",doc["kept"]);
         add("独立域总像元",doc["localKept"]);add("全部连通域",doc["regions"]);
         if(doc.contains("independentRegions"))add("保留域数",doc["independentRegions"].toArray().size());
-        add("主域重缠 RMSE (rad)",doc["rewrapRmseRad"]);
+        add("重缠 RMSE (rad)",doc["rewrapRmseRad"]);
         add("主域候选边",doc["cycleCandidateEdges"]);
         if(doc.contains("cycleClusters"))add("全部候选簇",doc["cycleClusters"].toArray().size());
         if(doc.contains("localOutput"))add("局部相位说明","每域独立零点，禁止直接跨域比较");
@@ -721,12 +727,17 @@ void MainWindow::createCategoryFilterUnwrap(SARibbonCategory* page)
     // ── Panel 3: 质量引导解缠 ──
     SARibbonPanel* pnlUnwrap = page->addPanel(QStringLiteral("相位解缠"));
     mUnwrapMethodCombo = new QComboBox(this);
-    mUnwrapMethodCombo->addItems({QStringLiteral("地图 · 已滤波"), QStringLiteral("雷达 · Goldstein")});
+    mUnwrapMethodCombo->addItems({QStringLiteral("地图 · 已滤波"), QStringLiteral("雷达 · 已滤波"),QStringLiteral("雷达 · 重新滤波并解缠"),QStringLiteral("雷达 · 仅滤波")});
     pnlUnwrap->addSmallWidget(mUnwrapMethodCombo);
+    mSolver646=new QComboBox(this);
+    mSolver646->addItems({"SNAPHU · DEFO","质量引导"});
+    pnlUnwrap->addSmallWidget(mSolver646);
     auto syncGrid=[this](int index){
-        mFilterMethodCombo->setEnabled(index==1);
-        mFilterAlphaSpin->setEnabled(index==1);
-        mFilterWinSpin->setEnabled(index==1);
+        mSolver646->setEnabled(index!=3);
+        if(mCohSpin)mCohSpin->setEnabled(index!=3);
+        mFilterMethodCombo->setEnabled(index>=2);
+        mFilterAlphaSpin->setEnabled(index>=2);
+        mFilterWinSpin->setEnabled(index>=2);
     };
     connect(mUnwrapMethodCombo,QOverload<int>::of(&QComboBox::currentIndexChanged),this,syncGrid);
     syncGrid(0);
@@ -741,8 +752,15 @@ void MainWindow::createCategoryFilterUnwrap(SARibbonCategory* page)
     QAction* actExecFW = createAction(QStringLiteral("运行滤波解缠"),
                                        ":/icon/icon/folder-cog.svg", "actExecFW");
     pnlExec->addLargeAction(actExecFW);
+    auto cancel646=createAction(QStringLiteral("取消任务"),":/icon/icon/layout.svg","cancel646");
+    pnlExec->addSmallAction(cancel646);
+    connect(cancel646,&QAction::triggered,this,&MainWindow::cancelFilterUnwrap);
     connect(actExecFW, &QAction::triggered, this, [this]() {
         FilterUnwrapParams p = collectFilterUnwrapParams();
+        const int fft=p.filter.goldsteinWindowSize;
+        if(p.unwrap.mode>=2 && (fft&(fft-1))){
+            QMessageBox::warning(this,tr("滤波设置"),tr("FFT 窗口请选择 8、16、32、64、128 或 256"));return;
+        }
         if (p.inputProductId.isEmpty()) {
             QMessageBox::warning(this, QStringLiteral("提示"),
                 QStringLiteral("请先选择干涉图产品 (qsar)"));
@@ -776,7 +794,9 @@ FilterUnwrapParams MainWindow::collectFilterUnwrapParams() const
     }
     p.filter.goldsteinAlpha=mFilterAlphaSpin->value();
     p.filter.goldsteinWindowSize=mFilterWinSpin->value();
-    p.unwrap.mapGrid=mUnwrapMethodCombo->currentIndex()==0;
+    p.unwrap.mode=mUnwrapMethodCombo->currentIndex();
+    p.unwrap.snaphu=mSolver646->currentIndex()==0;
+    p.unwrap.mapGrid=p.unwrap.mode==0;
     p.unwrap.coherenceThreshold = mCohSpin->value();
     return p;
 }
@@ -785,7 +805,7 @@ void MainWindow::applyFilterUnwrapParamsToRibbon(const FilterUnwrapParams& p)
 {
     mFilterAlphaSpin->setValue(p.filter.goldsteinAlpha);
     mFilterWinSpin->setValue(p.filter.goldsteinWindowSize);
-    mUnwrapMethodCombo->setCurrentIndex(p.unwrap.mapGrid?0:1);
+    mUnwrapMethodCombo->setCurrentIndex(p.unwrap.mode);
     mCohSpin->setValue(p.unwrap.coherenceThreshold);
 }
 
@@ -797,10 +817,10 @@ void MainWindow::createCategoryGeocoding(SARibbonCategory* page)
     auto panel=page->addPanel(QStringLiteral("距离多普勒定位"));
     auto run=createAction(QStringLiteral("雷达解缠相位\n地理编码"),":/icon/icon/folder-cog.svg","actExecGeo");
     panel->addLargeAction(run);
-    panel->addSmallWidget(new QLabel(QStringLiteral("沿用 V6.3 干涉产品的轨道、地形与 UTM 网格"),this));
+    panel->addSmallWidget(new QLabel(QStringLiteral("沿用父干涉产品的轨道、地形与 UTM 网格"),this));
     panel->addSmallWidget(new QLabel(QStringLiteral("最近邻采样，保留无效区，输出 GeoTIFF"),this));
     connect(run,&QAction::triggered,this,[this](){
-        auto path=QFileDialog::getOpenFileName(this,tr("选择 V6.3 雷达网格解缠相位"),{},tr("解缠相位 (*_unw_phase.tif)"));
+        auto path=QFileDialog::getOpenFileName(this,tr("选择雷达网格解缠相位"),{},tr("解缠相位 (*_unw_phase.tif)"));
         if(mAppController && !path.isEmpty())mAppController->geocodeRadar(path);
     });
 }

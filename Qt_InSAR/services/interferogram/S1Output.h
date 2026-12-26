@@ -230,7 +230,11 @@ inline QJsonObject process(std::vector<Scene> scenes,const QString& pol,const QS
     check(filtered.size()==products.ifg.size(),"Goldstein filter failed");
     { std::vector<float> ph(filtered.size(),-9999.f);
       for(size_t i=0;i<ph.size();++i)if(products.ifg[i]!=Z{} && filtered[i]!=Z{})ph[i]=std::arg(filtered[i]);
-      raster(radar+"_filtered_phase.tif",ph.data(),GDT_Float32); }
+      raster(radar+"_filtered_phase.tif",ph.data(),GDT_Float32);
+      std::vector<unsigned char> validNative(ph.size());
+      for(size_t i=0;i<ph.size();++i)
+          validNative[i]=products.ifg[i]!=Z{} && products.coh[i]>=0 && products.coh[i]<=1;
+      raster(radar+"_validity.tif",validNative.data(),GDT_Byte); }
     MapStats stats;
     const int valid=geocode(g,map,products,filtered,dir+"/"+geo,params.enableVisualization,stats,
         [&](int pct,QString what){progress(80+pct/5,what);},ref);
@@ -253,7 +257,7 @@ inline QJsonObject process(std::vector<Scene> scenes,const QString& pol,const QS
 
     band(radar+"_coh.tif","coherence",false,false);
     band(radar+"_corr.tif","phase_concentration",false,false);
-    QJsonObject record{{"polarization",pol},{"swaths",swaths},{"rangeLooks",g.rx},{"azimuthLooks",g.ay},
+    QJsonObject record{{"filter","Goldstein"},{"filterAlpha",0.6},{"filterWindow",32},{"polarization",pol},{"swaths",swaths},{"rangeLooks",g.rx},{"azimuthLooks",g.ay},
         {"radarWidth",g.w},{"radarHeight",g.h},{"firstUtcUs",QString::number(g.epoch)},
         {"firstRangeM",g.r0},{"fullResRangeSpacingM",g.dr},{"fullResLineSec",g.dt},
         {"phaseReference",params.enableDifferential?"DEM":params.enableFlatEarth?"ellipsoid":"none"},

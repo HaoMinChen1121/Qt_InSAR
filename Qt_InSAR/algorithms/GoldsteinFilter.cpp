@@ -80,7 +80,7 @@ bool ensurePlans(GoldFilterCtx& ctx, int patch)
         FFTW_BACKWARD, FFTW_ESTIMATE);
     return ctx.fwd && ctx.inv;
 #else
-    Q_UNUSED(ctx); Q_UNUSED(patch);
+    (void)ctx; (void)patch;
     return false;
 #endif
 }
@@ -98,7 +98,7 @@ std::vector<std::complex<float>> goldsteinFilter(
 
 #if !HAS_FFTW
     (void)alpha; (void)patch; (void)smoothWin; (void)tile;
-    return out;
+    return {}; // Do not label unfiltered data as Goldstein output.
 #endif
 #if HAS_FFTW
     alpha = std::clamp(alpha, 0.0, 1.0);

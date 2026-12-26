@@ -24,6 +24,8 @@ public:
     UnwrappingParams unwrappingParams() const;
 
 private:
+    QDoubleSpinBox* looks;
+    QCheckBox *mcf,*diagnostics;
     FilterParams filter;
     UnwrappingParams params;
     QDoubleSpinBox *coherence,*concentration;
