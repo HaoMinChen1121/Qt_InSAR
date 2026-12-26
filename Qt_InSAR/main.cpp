@@ -1,3 +1,4 @@
+#include "domain/Version.h"
 #include "mainwindow.h"
 #include "controllers/ApplicationController.h"
 #include "controllers/WorkerManager.h"
@@ -17,6 +18,7 @@ int main(int argc, char *argv[])
     qDebug() << "[SIMD] detected level:" << static_cast<int>(sar::gSimdLevel)
              << "(0=Scalar 1=SSE2 2=AVX2   max=" << static_cast<int>(sar::kMaxSimd) << ")";
     QgsApplication app(argc, argv, true);
+    QCoreApplication::setApplicationVersion(INSAR_VERSION);
     QgsApplication::setApplicationName("InSAR Processor");
     QgsApplication::setPrefixPath("E:/GIS_QT/apps/qgis-ltr", true);
     QgsApplication::initQgis();

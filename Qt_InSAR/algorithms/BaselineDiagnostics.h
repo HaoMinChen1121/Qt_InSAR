@@ -1,3 +1,4 @@
+#include "domain/Version.h"
 #pragma once
 #include "BaselineEstimator.h"
 #include "services/registration/OrbitPair.h"
@@ -79,7 +80,7 @@ inline Report analyze(const Map &ma, const Map &sa, const orbitpair::Pair &pair)
     };
     Report out;
     out.json = {
-        {"version", "6.4.2"},
+        {"version", INSAR_VERSION},
         {"master", info(m, pair.master)},
         {"slave", info(s, pair.slave)},
         {"reference", "annotation union midpoint UTC, matched master valid sample envelope, WGS84 h=0 m"},

@@ -13,6 +13,7 @@ struct InterferogramParams
     QString   slaveProductDisplay;        // 辅产品显示名
 
     // 干涉图生成
+    bool prefilter=true;
     int       rangeLooks = 20;           // S1 IW 20 x 4
     int       azimuthLooks = 4;           // 方位向多视比
     bool      enableAzimuthRampCorrection = true;  // deburst 方位时间校正开关

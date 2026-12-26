@@ -149,6 +149,8 @@
     <ClInclude Include="domain\InterferometricPair.h"><Filter>domain</Filter></ClInclude>
     <ClInclude Include="domain\SlcImage.h"><Filter>domain</Filter></ClInclude>
     <ClInclude Include="domain\UnwrappedPhase.h"><Filter>domain</Filter></ClInclude>
+    <ClInclude Include="domain\Version.h"><Filter>domain</Filter></ClInclude>
+    <ClInclude Include="domain\Stage.h"><Filter>domain</Filter></ClInclude>
   </ItemGroup>
   <!-- domain\params -->
   <ItemGroup>
@@ -309,6 +311,7 @@
     <QtMoc Include="ui\ProcessingMonitorPanel.h"><Filter>ui</Filter></QtMoc>
     <QtMoc Include="ui\OverviewWidget.h"><Filter>ui</Filter></QtMoc>
     <QtMoc Include="ui\SarMetadataPanel.h"><Filter>ui</Filter></QtMoc>
+    <ClInclude Include="ui\RadarPreview.h"><Filter>ui</Filter></ClInclude>
   </ItemGroup>
   <!-- ui\BurstExtract -->
   <ItemGroup>

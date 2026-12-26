@@ -1,4 +1,5 @@
 #include "UnwrappingServiceImpl.h"
+#include "domain/Stage.h"
 #include "../../../InSAR_Unwrap/Experiment.h"
 #include <QCoreApplication>
 #include "algorithms/UnwrapRaster.h"
@@ -17,7 +18,7 @@ void UnwrappingServiceImpl::execute(){
             experiment::Options o;
             o.phase=p.phasePath;o.coherence=p.coherencePath;o.validity=p.validity;
             o.lookup=p.radarLookup;
-            o.mapValidity=QFileInfo(p.source).absolutePath()+"/geocoded/S1_"+p.polarization+"_validity.tif";
+            o.mapValidity=QFileInfo(p.radarLookup).dir().filePath("S1_"+p.polarization+"_validity.tif");
             o.output=p.outputDir;o.water=p.maskPath;o.threshold=p.coherenceThreshold;
             o.nativeRadar=!p.mapGrid;o.looks=p.looks;o.mcf=p.mcf;
             o.minimumPixels=p.minRegionSize;o.productPol=p.polarization;
@@ -29,10 +30,26 @@ void UnwrappingServiceImpl::execute(){
             };
             output=experiment::produce(o,mCancelled);
             emit progressChanged(100,QStringLiteral("SNAPHU 产品完成"));
-        }else output=unwrap::run(mParams,[this](int percent){
+        }else {auto phase=unwrap::run(mParams,[this](int percent){
             if(mCancelled)throw std::runtime_error("Unwrap cancelled");
             emit progressChanged(percent,QStringLiteral("%1 质量引导解缠").arg(mParams.polarization));
         });
+        auto dir=QFileInfo(phase).dir();
+        auto report=stage::read(dir.filePath("unwrap_quality.json"));
+        QString prefix="S1_"+mParams.polarization+"_";
+        QJsonArray bands;
+        for(QString k:QStringList{"unw_phase","mask","components","reason","local_phase","rewrap_error"}){
+            auto name=prefix+k+".tif";
+            if(!dir.exists(name))continue;
+            std::unique_ptr<GDALDataset,decltype(&GDALClose)> ds((GDALDataset*)GDALOpen(dir.filePath(name).toUtf8(),GA_ReadOnly),GDALClose);
+            stage::ensure(bool(ds),name);
+            bands.append(stage::band(name,mParams.polarization,k.endsWith("phase")?"phase":k,
+                ds->GetRasterXSize(),ds->GetRasterYSize(),k=="unw_phase"));
+        }
+        report["filter"]=mParams.filterHistory;
+        stage::publish(dir,"unwrapped","UnwrappedPhase",mParams.source,!mParams.mapGrid,bands,report);
+        output=dir.filePath("unwrapped.qsar");
+        }
     }catch(const std::exception& e){
         emit errorOccurred(QString::fromUtf8(e.what()));
     }

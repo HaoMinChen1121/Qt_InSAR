@@ -2,6 +2,8 @@
 #include "ui/Terrain/TerrainDialog.h"
 #include <qgscoordinatetransform.h>
 #include "ApplicationController.h"
+#include "domain/Stage.h"
+#include "ui/RadarPreview.h"
 #include "WorkerManager.h"
 #include "mainwindow.h"
 #include "ui/LayerPanel.h"
@@ -196,9 +198,12 @@ void ApplicationController::wireConnections()
                     QStringLiteral("滤波完成: %1").arg(outputPath), "#4CAF50");
                 if(mShuttingDown||mStopUnwrap){mUnwrapBusy=false;monitor->onFinished(false,{});return;}
                 if(mPendingUnwrapParams.mode==3){
+                    emit mMainWindow->layerPanel()->layerAddRequested({outputPath});
                     monitor->onFinished(true,outputPath);runNextFilterUnwrap();return;
                 }
-                mPendingUnwrapParams.phasePath=outputPath;
+                auto& u=mPendingUnwrapParams;
+                u.source=outputPath;
+                u.phasePath=QFileInfo(outputPath).dir().filePath("S1_"+u.polarization+"_ifg_filtered_phase.tif");
                 mUnwrappingSvc->setParams(mPendingUnwrapParams);
                 mUnwrapFuture=QtConcurrent::run([this]() { mUnwrappingSvc->execute(); });
             } else {
@@ -217,7 +222,7 @@ void ApplicationController::wireConnections()
         [this, monitor](bool success, const QString& outputPath) {
             if(success){
                 monitor->appendLog(QStringLiteral("解缠完成 %1").arg(outputPath),"#4CAF50");
-                if(mPendingUnwrapParams.mapGrid && !mShuttingDown)
+                if(!mShuttingDown)
                     emit mMainWindow->layerPanel()->layerAddRequested({outputPath});
             }else mPendingFilterPols.clear();
             monitor->onFinished(success, outputPath);
@@ -234,13 +239,21 @@ void ApplicationController::wireConnections()
         QString groupName = mPendingGroupName;
 
         // 展开 .qsar 产品文件
-        QStringList expandedFiles;
+        QStringList expandedFiles;QSet<QString> hidden647;
         for (const QString& f : files) {
             if (f.endsWith(".qsar", Qt::CaseInsensitive)) {
                 QsarProduct qsar = QsarIO::read(f);
+                auto root=stage::read(f);
+                if(root["radar"].toBool()){
+                    QStringList paths;
+                    for(const auto& b:qsar.bands)if(b.layerType!="complex")paths<<b.file;
+                    radarPreview::open(mMainWindow,paths,[this](QString p){mMainWindow->showPhaseMetadata(p);});
+                    continue;
+                }
+                bool maps=qsar.productType=="Interferogram"||qsar.productType=="UnwrappedPhase"||qsar.productType=="GeocodedPhase";
                 if (!qsar.bands.isEmpty()) {
                     // 设置分组名
-                    mPendingGroupName = qsar.productType + " " + qsar.sourceMaster;
+                    mPendingGroupName = qsar.productType + " " + (maps?QFileInfo(f).dir().dirName():qsar.sourceMaster);
                     groupName = mPendingGroupName;
                     QgsProject::instance()->layerTreeRoot()->insertGroup(0, groupName);
                     // 检查是否有任何 band 标记为 visible (向后兼容旧 .qsar)
@@ -248,7 +261,11 @@ void ApplicationController::wireConnections()
                     for (const auto& b : qsar.bands)
                         if (b.defaultVisible) { hasVisible = true; break; }
                     for (const auto& b : qsar.bands) {
-                        if (hasVisible && !b.defaultVisible) continue;
+                        if(maps&&(!b.ifgFile.isEmpty()||b.layerType=="complex"))continue;
+                        if(hasVisible&&!b.defaultVisible){
+                            if(!maps)continue;
+                            hidden647.insert(b.file);
+                        }
                         expandedFiles.append(b.file);
                     }
                     monitor->appendLog(
@@ -325,8 +342,15 @@ void ApplicationController::wireConnections()
                 if (name.contains("_phase")) layerType = QStringLiteral("相位");
                 else if (name.contains("_coh") || name.contains("_corr")) layerType = QStringLiteral("相干性");
                 if(isTerrain)layerType=profile.kind;
+                if(name.contains("_conncomp"))layerType=tr("连通域");
+                else if(name.contains("_reason"))layerType=tr("排除原因");
+                else if(name.contains("_mask")||name.contains("_validity"))layerType=tr("掩膜");
+                else if(name.contains("_reliability"))layerType=tr("可靠等级");
+                bool visible=!hidden647.contains(path);
+                if(!visible)if(auto node=QgsProject::instance()->layerTreeRoot()->findLayer(layer->id()))
+                    node->setItemVisibilityChecked(false);
                 layerPanel->onLayerLoaded(layer->id(), name,
-                    layerType, groupName);
+                    layerType, groupName,visible);
                 if(isTerrain)layerPanel->focusTerrain(layer->id(),profile.kind);
                 qDebug() << "[InSAR] Layer loaded:" << name;
             } else {
@@ -474,9 +498,9 @@ void ApplicationController::displaySar(const QString& path){
 
 }
 
-void ApplicationController::geocodeRadar(const QString& path){
+void ApplicationController::geocodeRadar(const QString& path,bool smooth){
     if(mGeoBusy || path.isEmpty())return;
-    mGeoBusy=true;GeocodingParams p;p.radarPhase=path;mGeocodingSvc->setParams(p);
+    mGeoBusy=true;GeocodingParams p;p.radarPhase=path;if(smooth)p.method="component";mGeocodingSvc->setParams(p);
     mGeoFuture=QtConcurrent::run([this](){mGeocodingSvc->execute();});
 }
 
@@ -697,6 +721,12 @@ void ApplicationController::onFilterUnwrapRunRequested(const FilterUnwrapParams&
     }
     InterferogramProduct prod = mProductManager.interferogram(params.inputProductId);
 
+    if(prod.raw().productType!="Interferogram"&&prod.raw().productType!="FilteredPhase"){
+        mMainWindow->processingMonitorPanel()->onError(tr("请选择干涉或滤波产品"));return;
+    }
+    if(prod.raw().productType=="FilteredPhase"&&params.unwrap.mode!=1){
+        mMainWindow->processingMonitorPanel()->onError(tr("独立滤波产品请选择雷达 · 已滤波"));return;
+    }
     // 极化解析 (Product 驱动): 用户指定单极化, 否则处理产品全部极化
     QStringList pols;
     if (params.filter.polarization.isEmpty()) {
@@ -747,7 +777,23 @@ void ApplicationController::runNextFilterUnwrap()
     if(p.mode==1)p.phasePath=prefix+"_filtered_phase.tif";
     p.filterHistory=p.mode<2?QStringLiteral("复用已有滤波相位"):
         QStringLiteral("Goldstein α=%1 FFT=%2").arg(fp.goldsteinAlpha).arg(fp.goldsteinWindowSize);
+    if(p.mapGrid){
+        const auto rows=stage::read(QFileInfo(p.source).dir().filePath("ifg_geometry.json"))["products"].toArray();
+        for(const auto& entry:rows){
+            auto rec=entry.toObject();
+            if(rec["polarization"].toString()==p.polarization&&rec["filter"].toString()=="none")
+                p.filterHistory=tr("复用未滤波地图相位");
+        }
+    }
     fp.outputDir=p.outputDir;fp.saveComplex=p.mode==3||p.diagnostics;
+    if(product.raw().productType=="FilteredPhase"){
+        QDir dir=QFileInfo(p.source).dir();
+        QString base=dir.filePath("S1_"+p.polarization+"_");
+        p.phasePath=base+"ifg_filtered_phase.tif";p.coherencePath=base+"coh.tif";
+        p.concentrationPath=base+"corr.tif";
+        p.validity=QFileInfo(base+"validity.tif").isFile()?base+"validity.tif":QString();
+        p.radarLookup=stage::read(dir.filePath("filtered_quality.json"))["radarLookup"].toString();
+    }
     auto monitor646=mMainWindow->processingMonitorPanel();
     monitor646->appendLog(p.polarization+" "+p.filterHistory,"#4A90D9");
     if((p.mode!=3&&(p.coherencePath.isEmpty()||(!p.snaphu&&p.concentrationPath.isEmpty())))||

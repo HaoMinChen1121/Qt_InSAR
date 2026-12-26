@@ -208,6 +208,7 @@
     <ClInclude Include="domain\terrain\TerrainProfile.h" />
     <ClInclude Include="ui\Terrain\TerrainDialog.h" />
     <ClInclude Include="ui\Terrain\TerrainMetadataPanel.h" />
+    <ClInclude Include="ui\RadarPreview.h" />
     <ClInclude Include="algorithms\RadarGeocode.h" />
     <ClInclude Include="algorithms\HeightSolver.h" />
     <ClInclude Include="algorithms\QualityUnwrap.h" />
@@ -341,6 +342,8 @@
     <ClInclude Include="domain\InterferometricPair.h" />
     <ClInclude Include="domain\SlcImage.h" />
     <ClInclude Include="domain\UnwrappedPhase.h" />
+    <ClInclude Include="domain\Version.h" />
+    <ClInclude Include="domain\Stage.h" />
     <ClInclude Include="domain\params\FilterParams.h" />
     <ClInclude Include="domain\params\GeocodingParams.h" />
     <ClInclude Include="domain\params\UnwrappingParams.h" />

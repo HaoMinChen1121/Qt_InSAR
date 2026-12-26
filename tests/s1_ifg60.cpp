@@ -180,7 +180,8 @@ int main(int argc,char** argv){
     u.radarLookup=dir.path()+"/geocoded/S1_VV_radar_index.tif";
     auto radarFile=unwrap::run(u,[](int){});
     auto unwrapped=openRaster(radarFile);
-    auto mapped=openRaster(radarGeo::run(radarFile,[](int){}));
+    auto manifest=radarGeo::run(radarFile,[](int){});
+    auto mapped=openRaster(QFileInfo(manifest).dir().filePath("S1_VV_unw_phase_geo.tif"));
     assert(mapped->GetSpatialRef() && mapped->GetSpatialRef()->IsSame(&region.crs));
     assert(mapped->GetRasterXSize()==region.w);
     assert(!unwrapped->GetSpatialRef());

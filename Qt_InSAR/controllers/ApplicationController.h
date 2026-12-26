@@ -47,7 +47,7 @@ public:
     ~ApplicationController();
 
     void initialize();
-    void geocodeRadar(const QString& path);
+    void geocodeRadar(const QString& path,bool smooth=false);
     void loadTerrain(const QString& path);
     void setProjectEpsg(int epsg);
     void shutdown();
