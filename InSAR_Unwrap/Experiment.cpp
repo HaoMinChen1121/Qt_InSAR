@@ -1,5 +1,5 @@
 #include "Experiment.h"
-#include "../Qt_InSAR/domain/Version.h"
+#include "../Qt_InSAR/domain/Provenance.h"
 #include "../Qt_InSAR/algorithms/QualityUnwrap.h"
 #include <QtCore>
 #include <gdal_priv.h>
@@ -322,12 +322,14 @@ static QString one(const Options& o,const std::atomic_bool& stop,bool radar=fals
             band("rewrap_error","phase",raw.data(),GDT_Float32);
         }
         tick(95);
+        provenance::stamp(QFileInfo(file("unwrap_quality.json")).dir(),report,"UnwrappedPhase",o.source,radar);
         auto json=QJsonDocument(report).toJson();
         writeFile(file("unwrap_quality.json"),json.data(),json.size());
         QJsonObject product{{"format","QSAR-1.0"},{"schemaVersion","2.0"},{"productType","UnwrappedPhase"},{"softwareVersion",INSAR_VERSION},
             {"sourceMaster",QFileInfo(o.source).dir().dirName()},{"sourceProduct",o.source},
             {"created",QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},{"bands",bands},
             {"radar",radar},{"report","unwrap_quality.json"}};
+        provenance::stamp(QFileInfo(file("unwrapped.qsar")).dir(),product,"UnwrappedPhase",o.source,radar);
         auto manifest=QJsonDocument(product).toJson();
         writeFile(file("unwrapped.qsar"),manifest.data(),manifest.size());
         check();

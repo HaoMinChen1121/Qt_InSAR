@@ -92,9 +92,40 @@ void FilterServiceImpl::execute(){
             add(file,key=="coh"?"coherence":key=="corr"?"phase_concentration":"validity");
         }
         check(true);
+        // Compare wrapped edge increments only where both phases exist.
+        int common=0,rawCount=0,before=0,after=0,cells=0,edges=0;
+        double change=0,grad0=0,grad1=0;
+        auto wrap=[](double a){return std::remainder(a,6.283185307179586);};
+        auto okPixel=[&](int i){return phase[i]!=-9999;};
+        for(int i=0;i<w*h;i++){
+            rawCount+=raw[i]!=Z{};
+            if(!okPixel(i))continue;
+            ++common;
+            double d=wrap(double(phase[i])-std::arg(raw[i]));change+=d*d;
+            if(i%w==0||i<w||!okPixel(i-1)||!okPixel(i-w)||!okPixel(i-w-1))continue;
+            ++cells;
+            int ring[]={i,i-1,i-w-1,i-w,i};
+            double a=0,b=0;
+            for(int j=0;j<4;++j){
+                int u=ring[j],v=ring[j+1];
+                double r=wrap(double(std::arg(raw[u]))-std::arg(raw[v]));
+                double f=wrap(double(phase[u])-phase[v]);
+                a+=r;b+=f;
+                grad0+=r*r;grad1+=f*f;++edges;
+            }
+            before+=std::abs(a)>3.141592653589793;after+=std::abs(b)>3.141592653589793;
+        }
+        QJsonObject qa{{"inputNonzero",rawCount},{"commonPixels",common},{"commonCells",cells}};
+        if(common)qa["wrappedChangeRmseRad"]=std::sqrt(change/common);
+        if(edges){
+            qa["residuesBefore"]=before;qa["residuesAfter"]=after;
+            qa["cellEdgeRmsBeforeRad"]=std::sqrt(grad0/edges);
+            qa["cellEdgeRmsAfterRad"]=std::sqrt(grad1/edges);
+            if(before)qa["residueReductionPercent"]=100.*(before-after)/before;
+        }
         stage::publish(QDir(dir.path()),"filtered","FilteredPhase",mParams.inputProductId,true,bands,
             {{"polarization",pol},{"width",w},{"height",h},{"filter","Goldstein"},
-             {"filterAlpha",mParams.goldsteinAlpha},{"filterWindow",mParams.goldsteinWindowSize},
+             {"filterQuality",qa},{"filterAlpha",mParams.goldsteinAlpha},{"filterWindow",mParams.goldsteinWindowSize},
              {"radarLookup",parent.filePath("geocoded/"+prefix+"radar_index.tif")},{"unit","rad"}});
         check(true);
         dir.setAutoRemove(false);

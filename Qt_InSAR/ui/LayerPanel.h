@@ -13,12 +13,18 @@ class LayerPanel : public QWidget
 {
     Q_OBJECT
 public:
+    void registerRadar(QString product,QStringList paths,bool activate);
+
     explicit LayerPanel(QWidget* parent = nullptr);
 
     void focusTerrain(const QString& id,const QString& kind);
     QStringList orderedLayerIds() const;
 
 signals:
+    void radarSelected(QString path);
+    void radarRemoved();
+    void radarActivated();
+
     void layerAddRequested(const QStringList& files);
     void layerRemoveRequested(const QStringList& ids);
     void layerVisibilityChanged(const QString& id, bool visible);

@@ -1,6 +1,7 @@
 #pragma once
 #include <QFileInfo>
-#include <QDialog>
+#include <QTabWidget>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <QComboBox>
 #include <QGraphicsView>
@@ -16,9 +17,17 @@
 #include <cmath>
 #include <functional>
 namespace radarPreview {
-inline void open(QWidget* parent,QStringList paths,std::function<void(QString)> select){
+inline void clear(QTabWidget* parent){
+    if(parent->count()>1){
+        auto old=parent->widget(1);parent->removeTab(1);old->deleteLater();
+    }
+}
+inline void open(QTabWidget* parent,QStringList paths,std::function<void(QString)> select){
     if(paths.isEmpty())return;
-    auto dlg=new QDialog(parent);dlg->setAttribute(Qt::WA_DeleteOnClose);
+    clear(parent);
+    auto dlg=new QWidget(parent);
+    parent->addTab(dlg,QObject::tr("雷达 · 距离向 × 方位向（非北向上）"));
+    parent->setCurrentWidget(dlg);
     dlg->setWindowTitle(QObject::tr("雷达坐标预览 · 横轴距离向，纵轴方位向（非北向上）"));
     auto layout=new QVBoxLayout(dlg);auto box=new QComboBox;
     for(const auto& path:paths)box->addItem(QFileInfo(path).fileName());
@@ -56,7 +65,7 @@ inline void open(QWidget* parent,QStringList paths,std::function<void(QString)> 
         float lo=sorted[sorted.size()/50],hi=sorted[sorted.size()*49/50];
         QImage image(x,y,QImage::Format_ARGB32);
         for(int k=0;k<x*y;k++){
-            float v=values[k];int g=hi>lo?int(240*std::clamp((v-lo)/(hi-lo),0.f,1.f)):120;
+            float v=values[k];int g=valid(v)&&hi>lo?int(240*std::clamp((v-lo)/(hi-lo),0.f,1.f)):120;
             image.setPixel(k%x,k/x,valid(v)?qRgb(g,g,g):qRgba(0,0,0,0));
         }
         scene->addPixmap(QPixmap::fromImage(image));scene->setSceneRect(0,0,x,y);
@@ -64,6 +73,7 @@ inline void open(QWidget* parent,QStringList paths,std::function<void(QString)> 
         status->setText(QObject::tr("%1 × %2 像元   灰度预览 P2–P98   %3 至 %4").arg(w).arg(h).arg(lo).arg(hi));
     };
     QObject::connect(box,QOverload<int>::of(&QComboBox::currentIndexChanged),dlg,show);
-    dlg->resize(930,750);dlg->show();show(0);
+    show(0);
+    QTimer::singleShot(0,dlg,[view](){view->fitInView(view->sceneRect(),Qt::KeepAspectRatio);});
 }
 }

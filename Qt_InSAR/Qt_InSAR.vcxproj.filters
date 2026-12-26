@@ -151,6 +151,7 @@
     <ClInclude Include="domain\UnwrappedPhase.h"><Filter>domain</Filter></ClInclude>
     <ClInclude Include="domain\Version.h"><Filter>domain</Filter></ClInclude>
     <ClInclude Include="domain\Stage.h"><Filter>domain</Filter></ClInclude>
+    <ClInclude Include="domain\Provenance.h"><Filter>domain</Filter></ClInclude>
   </ItemGroup>
   <!-- domain\params -->
   <ItemGroup>

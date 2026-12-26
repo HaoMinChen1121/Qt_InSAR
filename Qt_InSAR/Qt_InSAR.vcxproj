@@ -344,6 +344,7 @@
     <ClInclude Include="domain\UnwrappedPhase.h" />
     <ClInclude Include="domain\Version.h" />
     <ClInclude Include="domain\Stage.h" />
+    <ClInclude Include="domain\Provenance.h" />
     <ClInclude Include="domain\params\FilterParams.h" />
     <ClInclude Include="domain\params\GeocodingParams.h" />
     <ClInclude Include="domain\params\UnwrappingParams.h" />

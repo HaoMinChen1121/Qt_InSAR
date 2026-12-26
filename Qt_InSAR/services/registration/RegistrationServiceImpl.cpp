@@ -1,3 +1,4 @@
+#include "domain/Stage.h"
 #include "domain/Version.h"
 #include "algorithms/TerrainGrid.h"
 #include "RegistrationServiceImpl.h"
@@ -611,6 +612,9 @@ void RegistrationServiceImpl::execute() {
                             <<"shared suspects"<<check.toObject()["sharedSuspectBursts"].toArray();
                 root["created"] = QDateTime::currentDateTime().toString(Qt::ISODate);
                 root["pairs"] = pairsArr;
+                provenance::stamp(QDir(qsarDir),root,"RegistrationQuality",mProd,true);
+                root["secondarySource"]=sProd;
+                root["secondaryRelative"]=QDir(qsarDir).relativeFilePath(sProd);
                 QFile f(qsarDir + "/registration_quality.json");
                 if (f.open(QIODevice::WriteOnly)) {
                     f.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
@@ -621,6 +625,17 @@ void RegistrationServiceImpl::execute() {
                 mRunning=false;emit errorOccurred(QStringLiteral("轨道与产品元数据保存失败"));emit finished(false,{});return;
             }
             lastOut = qsarDir + "/" + prefix + ".qsar";
+            try{
+                auto record=stage::read(lastOut);
+                stage::ensure(!record.isEmpty(),lastOut);
+                provenance::stamp(QDir(qsarDir),record,"RegisteredSLC",mProd,true);
+                record["secondarySource"]=sProd;
+                record["secondaryRelative"]=QDir(qsarDir).relativeFilePath(sProd);
+                record["report"]="registration_quality.json";
+                stage::save(lastOut,record);
+            }catch(const std::exception& e){
+                mRunning=false;emit errorOccurred(QString::fromUtf8(e.what()));emit finished(false,{});return;
+            }
         }
         emit progressChanged(100, QStringLiteral("配准完成 (%1/%2对)").arg(succeeded).arg(pairs.size()));
         emit finished(true, lastOut);
