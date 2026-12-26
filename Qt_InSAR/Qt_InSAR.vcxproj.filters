@@ -65,6 +65,7 @@
     <ClInclude Include="algorithms\BaselineDiagnostics.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\GoldsteinFilter.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\RangeSpectralFilter.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\Los.h"><Filter>algorithms</Filter></ClInclude>
   </ItemGroup>
   <!-- controllers -->
   <ItemGroup>
@@ -324,6 +325,7 @@
   <ItemGroup>
     <ClCompile Include="ui\Deformation\DeformationDialog.cpp"><Filter>ui\Deformation</Filter></ClCompile>
     <QtMoc Include="ui\Deformation\DeformationDialog.h"><Filter>ui\Deformation</Filter></QtMoc>
+    <ClInclude Include="ui\Deformation\LosDialog.h"><Filter>ui\Deformation</Filter></ClInclude>
   </ItemGroup>
   <!-- ui\Filter -->
   <ItemGroup>

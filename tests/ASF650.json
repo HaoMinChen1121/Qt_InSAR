@@ -1,0 +1,24 @@
+{
+  "asfConversion": {
+    "maeMm": 9.86361054992088e-07,
+    "maxAbsMm": 6.3486524766176444e-06,
+    "meanMm": 6.215824959658894e-07,
+    "pixels": 6548682,
+    "rmsMm": 1.2828851174708499e-06
+  },
+  "asfInterceptMm": -5.461976521338479e-11,
+  "asfLosM": "S1AA_20211118T125026_20211130T125025_VVP012_INT80_G_weF_032C_los_disp.tif",
+  "asfPhase": "S1AA_20211118T125026_20211130T125025_VVP012_INT80_G_weF_032C_unw_phase.tif",
+  "asfReferenceMm": -5.8986826334148645,
+  "asfSlopeMmPerRad": -4.413824900977925,
+  "commonReferencePixels": 6548682,
+  "localCommonReferenceRad": 1.3364107012748718,
+  "maeMm": 9.242381667836732e-07,
+  "maxAbsMm": 5.6053047998716465e-06,
+  "meanMm": 1.2176518142819882e-07,
+  "p95AbsMm": 2.1635499898309263e-06,
+  "p99AbsMm": 2.8234354410017204e-06,
+  "pixels": 6548682,
+  "rmsMm": 1.128829564081441e-06,
+  "scope": "ASF phase as local input, synthetic masks, full scene median. Conversion only. No independent displacement validation."
+}

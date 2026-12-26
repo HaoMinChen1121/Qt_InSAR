@@ -1,3 +1,4 @@
+#include "ui/Deformation/LosDialog.h"
 #include <QTabWidget>
 #include <QApplication>
 #include <QClipboard>
@@ -286,14 +287,15 @@ bool MainWindow::showPhaseMetadata(const QString& path){
     const QFileInfo file(path);
     if(!file.fileName().startsWith("S1_"))return false;
     auto folder=file.dir();
+    const bool displacement=folder.exists("displacement_quality.json");
     const bool filtered=folder.exists("filtered_quality.json"),geo=folder.exists("geocoded_quality.json");
     const bool unwrap=folder.exists("unwrap_quality.json");
-    if(!filtered&&!geo&&!unwrap && !folder.exists("ifg_geometry.json"))folder.cdUp();
-    QFile report(folder.filePath(filtered?"filtered_quality.json":geo?"geocoded_quality.json":unwrap?"unwrap_quality.json":"ifg_geometry.json"));
+    if(!displacement&&!filtered&&!geo&&!unwrap && !folder.exists("ifg_geometry.json"))folder.cdUp();
+    QFile report(folder.filePath(displacement?"displacement_quality.json":filtered?"filtered_quality.json":geo?"geocoded_quality.json":unwrap?"unwrap_quality.json":"ifg_geometry.json"));
     if(!report.open(QIODevice::ReadOnly))return false;
     auto doc=QJsonDocument::fromJson(report.readAll()).object();
     const auto pol=file.fileName().section('_',1,1);
-    if(!unwrap&&!geo&&!filtered){
+    if(!displacement&&!unwrap&&!geo&&!filtered){
         QJsonObject selected;
         for(auto item:doc["products"].toArray())
             if(item.toObject()["polarization"].toString()==pol)selected=item.toObject();
@@ -317,7 +319,7 @@ bool MainWindow::showPhaseMetadata(const QString& path){
         auto row=new QTreeWidgetItem(group,{k,value});
         row->setToolTip(0,k);row->setToolTip(1,value);
     };
-    add("产品",filtered?"雷达滤波":geo?"地理编码":unwrap?"解缠相位":"干涉图");add("极化",pol);add("产品生成版本",doc["version"]);add("软件版本",INSAR_VERSION);
+    add("产品",displacement?"LOS 相对位移":filtered?"雷达滤波":geo?"地理编码":unwrap?"解缠相位":"干涉图");add("极化",pol);add("产品生成版本",doc["version"]);add("软件版本",INSAR_VERSION);
     add("文件",file.fileName());
     auto keyLegend=radarPreview::legend(file.fileName());
     if(!keyLegend.isEmpty()){
@@ -342,7 +344,23 @@ bool MainWindow::showPhaseMetadata(const QString& path){
     section(tr("处理参数与质量"));
     auto scope=doc["commonScope"].toObject();
     add("统一阈值",scope["threshold"]);add("统一合格像元",scope["pixels"]);add("统一残差点",scope["residues"]);
-    if(filtered||geo){
+    if(displacement){
+        section(tr("视线向位移 · 早至晚"));
+        auto obs=doc["observation"].toObject();
+        add("主影像",obs["masterTime"]);add("辅影像",obs["slaveTime"]);
+        add("波长 (m)",obs["wavelengthM"]);add("mm/rad",doc["mmPerRad"]);
+        add("参考相位 (rad)",doc["referenceRad"]);add("参考像元",doc["referencePixels"]);
+        add("最低等级",doc["minimumGrade"]);add("连通域",doc["component"]);add("有效像元",doc["validPixels"]);
+        add("覆盖率 (%)",doc["gridCoveragePercent"]);
+        double L=doc["limitMm"].toDouble();
+        add("蓝 · 远离 (mm)",-L);add("白 · 参考 (mm)",0.0);add("红 · 接近 (mm)",L);
+        auto cmp=doc["localMinusASF"].toObject();
+        if(!cmp.isEmpty()){
+            section(tr("本地 − ASF"));
+            add("共同像元",cmp["pixels"]);add("ASF mm/rad",cmp["asfSlopeMmPerRad"]);
+            add("偏差 (mm)",cmp["meanMm"]);add("RMSE (mm)",cmp["rmsMm"]);add("P95 绝对差 (mm)",cmp["p95AbsMm"]);
+        }
+    }else if(filtered||geo){
         auto qa=doc["filterQuality"].toObject();
         add("共同有效像元",qa["commonPixels"]);add("滤波前残差点",qa["residuesBefore"]);
         add("滤波后残差点",qa["residuesAfter"]);add("残差减少 (%)",qa["residueReductionPercent"]);
@@ -813,7 +831,7 @@ void MainWindow::createCategoryFilterUnwrap(SARibbonCategory* page)
     auto transfer=createAction(tr("复制产品"),":/icon/icon/save.svg","portable649");
     pnlInput->addSmallAction(transfer);
     connect(transfer,&QAction::triggered,this,[this](){
-        auto f=QFileDialog::getOpenFileName(this,tr("选择要复制的产品"),{},tr("产品 (filtered.qsar unwrapped.qsar geocoded.qsar)"));
+        auto f=QFileDialog::getOpenFileName(this,tr("选择要复制的产品"),{},tr("产品 (filtered.qsar unwrapped.qsar geocoded.qsar displacement.qsar)"));
         if(f.isEmpty())return;
         auto dest=QFileDialog::getExistingDirectory(this,tr("选择目标位置（复制当前阶段、报告和雷达定位表）"));
         if(dest.isEmpty())return;
@@ -980,39 +998,24 @@ void MainWindow::createCategoryGeocoding(SARibbonCategory* page)
 // ========================================================================
 void MainWindow::createCategoryDeformation(SARibbonCategory* page)
 {
-    SARibbonPanel* pnlDef = page->addPanel(QStringLiteral("形变计算"));
-    QComboBox* convCombo = new QComboBox(this);
-    convCombo->addItems({QStringLiteral("相位→形变"), QStringLiteral("相位→高程")});
-    pnlDef->addSmallWidget(convCombo);
-    QComboBox* projCombo = new QComboBox(this);
-    projCombo->addItems({QStringLiteral("LOS方向"), QStringLiteral("垂直向"), QStringLiteral("水平向")});
-    pnlDef->addSmallWidget(projCombo);
-
-    SARibbonPanel* pnlTS = page->addPanel(QStringLiteral("时序分析"));
-    QComboBox* tsMethodCombo = new QComboBox(this);
-    tsMethodCombo->addItems({QStringLiteral("Stacking"), QStringLiteral("SBAS"), QStringLiteral("PS-InSAR")});
-    pnlTS->addSmallWidget(tsMethodCombo);
-    QComboBox* atmCombo = new QComboBox(this);
-    atmCombo->addItems({QStringLiteral("GACOS"), QStringLiteral("线性模型"), QStringLiteral("无")});
-    pnlTS->addSmallWidget(atmCombo);
-
-    SARibbonPanel* pnlExec = page->addPanel(QStringLiteral("执行"));
-    QAction* actExecDef = createAction(QStringLiteral("运行形变分析"),
-                                        ":/icon/icon/folder-cog.svg", "actExecDef");
-    pnlExec->addLargeAction(actExecDef);
-    connect(actExecDef, &QAction::triggered, this, [this]() {
-        mMonitorPanel->appendLog(QStringLiteral("形变分析已启动..."), "#4A90D9");
-    });
-    QAction* actAdvDef = createAction(QStringLiteral("高级参数"), ":/icon/icon/layout.svg", "actAdvDef");
-    pnlExec->addSmallAction(actAdvDef);
-    connect(actAdvDef, &QAction::triggered, this, [this]() {
-        DeformationDialog dlg(this); dlg.exec();
+    auto panel=page->addPanel(tr("视线向相对位移"));
+    auto run=createAction(tr("LOS 位移\n选择产品"),":/icon/icon/folder-cog.svg","actExecDef");
+    panel->addLargeAction(run);
+    panel->addSmallWidget(new QLabel(tr("输入  geocoded.qsar   ·   单位 mm")));
+    auto bar=new QLabel;
+    bar->setStyleSheet("min-width:210px;background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #2166ac,stop:0.5 white,stop:1 #b2182b)");
+    panel->addSmallWidget(bar);
+    panel->addSmallWidget(new QLabel(tr("− 远离卫星            0            接近卫星 +")));
+    connect(run,&QAction::triggered,this,[this]{
+        try{
+            auto path=los::dialog(this);
+            if(path.isEmpty())return;
+            mMonitorPanel->appendLog(tr("LOS 位移产品  ")+path,"#4CAF50");
+            emit mLayerPanel->layerAddRequested({path});
+        }catch(const std::exception& e){QMessageBox::warning(this,"LOS",QString::fromUtf8(e.what()));}
     });
 }
 
-// ========================================================================
-// 工作流
-// ========================================================================
 void MainWindow::createCategoryWorkflow(SARibbonCategory* page)
 {
     SARibbonPanel* pnl = page->addPanel(QStringLiteral("工程管理"));

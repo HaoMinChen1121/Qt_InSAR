@@ -18,7 +18,7 @@ def package(p):
     parent=p.BASE/'dist'
     parent.mkdir(exist_ok=True)
     for i in range(10000):
-        target=parent/('Qt_InSAR_6.4.9.2_x64'+('_%03d'%i if i else ''))
+        target=parent/('Qt_InSAR_6.5.0_x64'+('_%03d'%i if i else ''))
         if not target.exists():break
     else:raise RuntimeError('No free output directory')
     with tempfile.TemporaryDirectory(dir=parent) as temp:

@@ -1,3 +1,6 @@
+#include <qgssinglebandpseudocolorrenderer.h>
+#include <qgsrastershader.h>
+#include <qgscolorrampshader.h>
 #include "ui/Terrain/TerrainMetadataPanel.h"
 #include "ui/Terrain/TerrainDialog.h"
 #include <qgscoordinatetransform.h>
@@ -275,10 +278,10 @@ void ApplicationController::wireConnections()
                     }
                     layerPanel->registerRadar(f,radar,false);
                 }
-                bool maps=qsar.productType=="Interferogram"||qsar.productType=="UnwrappedPhase"||qsar.productType=="GeocodedPhase";
+                bool maps=qsar.productType=="LOSDisplacement"||qsar.productType=="Interferogram"||qsar.productType=="UnwrappedPhase"||qsar.productType=="GeocodedPhase";
                 if (!qsar.bands.isEmpty()) {
                     // 设置分组名
-                    mPendingGroupName = (qsar.productType=="Interferogram"?tr("干涉图"):qsar.productType=="GeocodedPhase"?tr("地理编码"):qsar.productType=="UnwrappedPhase"?tr("解缠"):qsar.productType=="RegisteredSLC"?tr("配准"):qsar.productType)
+                    mPendingGroupName = (qsar.productType=="LOSDisplacement"?tr("LOS 相对位移"):qsar.productType=="Interferogram"?tr("干涉图"):qsar.productType=="GeocodedPhase"?tr("地理编码"):qsar.productType=="UnwrappedPhase"?tr("解缠"):qsar.productType=="RegisteredSLC"?tr("配准"):qsar.productType)
                         +" · "+(maps?QFileInfo(f).dir().dirName():qsar.sourceMaster);
                     if(qsar.productType=="GeocodedPhase"){
                         auto report=stage::read(QFileInfo(f).dir().filePath("geocoded_quality.json"));
@@ -341,7 +344,7 @@ void ApplicationController::wireConnections()
                     providerKey = QStringLiteral("sentinel1zip");
                 }
             } else {
-                QString converted = isTerrain?QString():toInSarTiffUri(path);
+                QString converted = (isTerrain||stem.contains("_los_"))?QString():toInSarTiffUri(path);
                 if (!converted.isEmpty()) {
                     uri = converted;
                     providerKey = QStringLiteral("insartiff");
@@ -374,6 +377,16 @@ void ApplicationController::wireConnections()
                     layer->setCustomProperty("isTerrain",true);
                     layer->setCustomProperty("terrainKind",profile.kind);
                 }
+                else if(stem.contains("_los_")&&stem.endsWith("_mm")){
+                    double L=stage::read(QFileInfo(path).dir().filePath("displacement_quality.json"))["limitMm"].toDouble(10);
+                    auto ramp=new QgsColorRampShader(-L,L);
+                    ramp->setColorRampType(Qgis::ShaderInterpolationMethod::Linear);
+                    using Stop=QgsColorRampShader::ColorRampItem;
+                    ramp->setColorRampItemList({Stop(-L,QColor("#2166ac")),Stop(0,Qt::white),Stop(L,QColor("#b2182b"))});
+                    auto shader=new QgsRasterShader(-L,L);
+                    shader->setRasterShaderFunction(ramp);
+                    layer->setRenderer(new QgsSingleBandPseudoColorRenderer(layer->dataProvider(),1,shader));
+                }
                 else RasterRenderer::applyAutoRenderer(layer, name);
                 QString layerType = QStringLiteral("Raster");
                 if (name.contains("_phase")) layerType = QStringLiteral("相位");
@@ -385,6 +398,9 @@ void ApplicationController::wireConnections()
                 else if(name.contains("_reason"))layerType=tr("排除原因");
                 else if(name.contains("_mask")||name.contains("_validity"))layerType=tr("掩膜");
                 else if(name.contains("_reliability"))layerType=tr("可靠等级");
+                if(stem.endsWith("_los_disp_mm"))layerType=tr("LOS 位移 (mm)");
+                if(stem.endsWith("_los_minus_asf_mm"))layerType=tr("本地 − ASF (mm)");
+                if(stem.endsWith("_los_reference"))layerType=tr("参考像元");
                 auto classes=radarPreview::legend(name);
                 if(!groupName.isEmpty()&&name.startsWith("S1_")&&!classes.isEmpty()&&
                    !name.contains("_conncomp")&&!name.contains("_components")&&!isTerrain){
@@ -508,6 +524,7 @@ void ApplicationController::wireConnections()
                 if(x>=0&&x<lyr->width()&&y>=0&&y<lyr->height()){
                     bool ok=false;auto val=lyr->dataProvider()->sample(q,1,&ok);
                     msg+=tr("   %1   行 %2  列 %3   波段1 %4").arg(lyr->name()).arg(y+1).arg(x+1).arg(ok&&std::isfinite(val)?QString::number(val,'g',10):"NoData");
+                    if(ok&&std::isfinite(val)&&lyr->source().contains("_los_")&&lyr->source().endsWith("_mm.tif"))msg+=" mm";
                 }
             }
         }catch(const QgsCsException&){}

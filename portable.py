@@ -120,7 +120,7 @@ if __name__=='__main__':
     if os.name!='nt': raise SystemExit('Windows x64 required')
     parent=BASE/'dist'
     parent.mkdir(exist_ok=True)
-    target=parent/'Qt_InSAR_6.4.9.2_x64'
+    target=parent/'Qt_InSAR_6.5.0_x64'
     if target.exists(): raise FileExistsError('Rename existing output first: '+str(target))
     with tempfile.TemporaryDirectory(dir=parent) as temp:
         folder=Path(temp)/target.name

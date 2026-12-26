@@ -59,7 +59,7 @@ inline QString portable(QString product,QString dest){
     QFileInfo info(product);
     auto root=read(product);
     auto kind=info.completeBaseName();
-    ensure(QStringList{"filtered","unwrapped","geocoded"}.contains(kind)&&root["format"].toString()=="QSAR-1.0","Unsupported product");
+    ensure(QStringList{"filtered","unwrapped","geocoded","displacement"}.contains(kind)&&root["format"].toString()=="QSAR-1.0","Unsupported product");
     auto quality=kind=="unwrapped"?QString("unwrap_quality.json"):kind+"_quality.json";
     auto report=read(info.dir().filePath(quality));
     auto bands=root["bands"].toArray();

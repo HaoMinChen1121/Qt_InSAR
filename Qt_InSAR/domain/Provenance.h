@@ -50,7 +50,11 @@ inline void stamp(QDir dir,QJsonObject& data,QString type,QString source,bool ra
         type=="GeocodedPhase"?parent.dir().filePath("unwrapped.qsar"):QString());
     QJsonArray chain;
     if(!f.fileName().isEmpty()&&f.size()<8388608&&f.open(QIODevice::ReadOnly))
-        chain=QJsonDocument::fromJson(f.readAll()).object()["processingHistory"].toArray();
+    {
+        auto up=QJsonDocument::fromJson(f.readAll()).object();
+        chain=up["processingHistory"].toArray();
+        if(!data.contains("observation")&&up["observation"].isObject())data["observation"]=up["observation"];
+    }
     chain.append(QJsonObject{{"stage",type},{"created",data["created"].toString()},{"version",INSAR_VERSION},
         {"source",source},{"domain",data["coordinateDomain"].toString()},{"directory",dir.dirName()}});
     data["processingHistory"]=chain;

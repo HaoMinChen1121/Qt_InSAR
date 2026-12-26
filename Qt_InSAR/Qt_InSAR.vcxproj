@@ -204,6 +204,8 @@
     <QtMoc Include="services\IUnwrappingService.h" />
     <QtMoc Include="services\IGeocodingService.h" />
     <QtMoc Include="services\registration\RegistrationServiceImpl.h" />
+    <ClInclude Include="algorithms\Los.h" />
+    <ClInclude Include="ui\Deformation\LosDialog.h" />
     <ClInclude Include="algorithms\TerrainGrid.h" />
     <ClInclude Include="domain\terrain\TerrainProfile.h" />
     <ClInclude Include="ui\Terrain\TerrainDialog.h" />
