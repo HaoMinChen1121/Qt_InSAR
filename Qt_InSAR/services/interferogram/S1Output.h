@@ -228,6 +228,9 @@ inline QJsonObject process(std::vector<Scene> scenes,const QString& pol,const QS
     }
     auto filtered=sar::goldsteinFilter(products.ifg.data(),g.w,g.h,0.6,32,5,4096);
     check(filtered.size()==products.ifg.size(),"Goldstein filter failed");
+    { std::vector<float> ph(filtered.size(),-9999.f);
+      for(size_t i=0;i<ph.size();++i)if(products.ifg[i]!=Z{} && filtered[i]!=Z{})ph[i]=std::arg(filtered[i]);
+      raster(radar+"_filtered_phase.tif",ph.data(),GDT_Float32); }
     MapStats stats;
     const int valid=geocode(g,map,products,filtered,dir+"/"+geo,params.enableVisualization,stats,
         [&](int pct,QString what){progress(80+pct/5,what);},ref);
@@ -258,7 +261,7 @@ inline QJsonObject process(std::vector<Scene> scenes,const QString& pol,const QS
         {"geotransform",QJsonArray{map.gt[0],map.gt[1],0,map.gt[3],0,map.gt[5]}},
         {"validMapPixels",valid},{"meanRadarCoherence",products.mean},{"validRadarCells",products.valid}};
     record["radarLookup"]=geo+"_radar_index.tif";
-    record["version"]="6.4.4";
+    record["version"]="6.4.5";
     record["referenceChecks"]=ref.audit();
     if(ref.terrain){
         record["adaptiveTopo"]=QJsonObject{{"before",geo+"_topo_before_rad.tif"},

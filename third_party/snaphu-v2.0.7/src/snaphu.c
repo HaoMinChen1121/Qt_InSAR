@@ -601,8 +601,9 @@ int UnwrapTile(infileT *infiles, outfileT *outfiles, paramT *params,
     fprintf(sp1,"Running nonlinear network flow optimizer\n");
     fprintf(sp1,"Maximum flow on network: %ld\n",mostflow);
     fprintf(sp2,"Number of nodes in network: %ld\n",(nrow-1)*(ncol-1)+1);
-    while(TRUE){ 
- 
+    fprintf(sp1,"QA initialCost %.17g\n",(double)EvaluateTotalCost(costs,flows,nrow,ncol,NULL,params));
+    fprintf(sp1,"QA effectiveLooks %.12g\n",params->ncorrlooks);
+    while(TRUE){
       fprintf(sp1,"Flow increment: %ld  (Total improvements: %ld)\n",
               nflow,ncycle);
 
@@ -676,6 +677,9 @@ int UnwrapTile(infileT *infiles, outfileT *outfiles, paramT *params,
 
       /* consider this flow increment done if not too many neg cycles found */
       ncycle+=n;
+      fprintf(sp1,"QA completedImprovements %ld\n",(long)ncycle);
+      fprintf(sp1,"QA lastPassChanges %ld\n",(long)n);
+      fprintf(sp1,"QA lastSourceCount %ld\n",(long)nsource);
       if(n<=params->maxnflowcycles){
         nflowdone++;
       }else{
@@ -749,6 +753,7 @@ int UnwrapTile(infileT *infiles, outfileT *outfiles, paramT *params,
   fprintf(sp1,"Maximum flow on network: %ld\n",mostflow);
   fprintf(sp1,"Total solution cost: %.9g\n",(double )totalcost);
 
+  fprintf(sp1,"QA finalCost %.17g\n",(double)totalcost);
   /* integrate the wrapped phase using the solution flow */
   fprintf(sp1,"Integrating phase\n");
   unwrappedphase=(float **)Get2DMem(nrow,ncol,sizeof(float *),sizeof(float));

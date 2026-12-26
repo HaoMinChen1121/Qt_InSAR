@@ -19,20 +19,21 @@ static void readFile(QString path,void* ptr,qint64 size){
     require(f.open(QIODevice::ReadOnly)&&f.size()==size&&f.read(static_cast<char*>(ptr),size)==size,"Invalid output "+path);
 }
 struct Grid {
+    bool radar=false;
     int w=0,h=0;
     double gt[6]{};
     QByteArray crs;
     Vec load(QString path){
         Dataset d((GDALDataset*)GDALOpen(path.toUtf8(),GA_ReadOnly),GDALClose);
-        double t[6];
-        require(d&&d->GetRasterCount()==1&&d->GetGeoTransform(t)==CE_None&&d->GetSpatialRef(), "Invalid raster "+path);
+        double t[6]{};
+        require(d&&d->GetRasterCount()==1&&(radar||(d->GetGeoTransform(t)==CE_None&&d->GetSpatialRef())), "Invalid raster "+path);
         if(!w){
             w=d->GetRasterXSize();h=d->GetRasterYSize();
             require(w>=8&&h>=8&&qint64(w)*h<=40000000,"Use a smaller ROI (8x8 to 40M pixels)");
             crs=d->GetProjectionRef();std::copy(t,t+6,gt);
         }
-        OGRSpatialReference ref(crs.constData());
-        require(w==d->GetRasterXSize()&&h==d->GetRasterYSize()&&ref.IsSame(d->GetSpatialRef())&&
+        OGRSpatialReference ref; if(!radar)ref.SetFromUserInput(crs.constData());
+        require(w==d->GetRasterXSize()&&h==d->GetRasterYSize()&&(radar||ref.IsSame(d->GetSpatialRef()))&&
                 std::equal(t,t+6,gt,[](double x,double y){return std::abs(x-y)<1e-8;}),"Grid mismatch "+path);
         auto b=d->GetRasterBand(1);Vec v(w*h);
         require(b->RasterIO(GF_Read,0,0,w,h,v.data(),w,h,GDT_Float32,0,0)==CE_None,path);
@@ -46,7 +47,7 @@ struct Grid {
     void save(QString path,void* ptr,GDALDataType type){
         CPLErrorReset();
         Dataset d(GetGDALDriverManager()->GetDriverByName("GTiff")->Create(path.toUtf8(),w,h,1,type,nullptr),GDALClose);
-        require(d&&d->SetGeoTransform(gt)==CE_None&&d->SetProjection(crs)==CE_None,path);
+        require(d&&(radar||(d->SetGeoTransform(gt)==CE_None&&d->SetProjection(crs)==CE_None)),path);
         auto b=d->GetRasterBand(1);
         require(b->SetNoDataValue(type==GDT_Float32?-9999:0)==CE_None&&
                 b->RasterIO(GF_Write,0,0,w,h,ptr,w,h,type,0,0)==CE_None,path);
@@ -69,18 +70,21 @@ static QJsonObject compare(const Vec& x,const Vec& y,const Vec* third=nullptr){
     return {{"pixels",n},{"medianOffset",offset},{"rmse",std::sqrt(ss/n)},{"mae",sum/n},
             {"p95",delta[int(.95*(n-1))]},{"p99",delta[int(.99*(n-1))]},{"overPi",over}};
 }
-QString run(const Options& o,const std::atomic_bool& stop){
+static QString one(const Options& o,const std::atomic_bool& stop,bool radar=false,const Vec* radarMask=nullptr){
     GDALAllRegister();
     auto check=[&]{require(!stop.load(),"Cancelled");};
     require(o.threshold>=0&&o.threshold<=1&&!o.output.isEmpty(),"Invalid settings");
-    Grid grid;
-    auto p=grid.load(o.phase),c=grid.load(o.coherence),v=grid.load(o.validity);
+    Grid grid;grid.radar=radar;
+    auto p=grid.load(o.phase),c=grid.load(o.coherence),v=radar?Vec(p.size(),1):grid.load(o.validity);
     int n=int(p.size()),land=0,excluded=0,eligible=0;
-    Vec mask=o.water.isEmpty()?Vec(n,1):grid.load(o.water);
+    if(radarMask)require(radarMask->size()==p.size(),"Radar dimensions changed");
+    Vec mask=radarMask?*radarMask:o.water.isEmpty()?Vec(n,1):grid.load(o.water);
     std::vector<unsigned char> use(n);
+    std::vector<unsigned char> reason(n);
     for(int i=0;i<n;i++){
         require(mask[i]==0||mask[i]==1||mask[i]==-9999,"Expected 1 land, 0 water");
         bool valid=v[i]==1&&std::abs(p[i])<=3.141594&&c[i]>=0&&c[i]<=1;
+        reason[i]=!valid?1:mask[i]==0?2:mask[i]!=1?3:4;
         excluded+=valid&&mask[i]!=1;
         valid=valid&&mask[i]==1;land+=valid;
         use[i]=valid&&c[i]>0&&c[i]>=o.threshold;eligible+=use[i];
@@ -90,7 +94,7 @@ QString run(const Options& o,const std::atomic_bool& stop){
     Vec asf;
     if(!o.asf.isEmpty())asf=grid.load(o.asf);
     check();
-    QTemporaryDir dir(QDir(o.output).absoluteFilePath("unwrap644_XXXXXX"));
+    QTemporaryDir dir(QDir(o.output).absoluteFilePath("unwrap645_XXXXXX"));
     require(dir.isValid(),"Cannot create run directory");
     auto file=[&](QString name){return dir.filePath(name);};
     writeFile(file("phase.bin"),p.data(),4LL*n);
@@ -99,6 +103,8 @@ QString run(const Options& o,const std::atomic_bool& stop){
     QByteArray cfg="STATCOSTMODE DEFO\nINFILEFORMAT FLOAT_DATA\nCORRFILEFORMAT FLOAT_DATA\nOUTFILEFORMAT FLOAT_DATA\n"
         "BYTEMASKFILE mask.bin\nCONNCOMPFILE cc.bin\nCONNCOMPOUTTYPE UINT\nINITMETHOD ";
     cfg+=o.mcf?"MCF\n":"MST\n";
+    require(o.looks>0&&std::isfinite(o.looks),"Invalid NCORRLOOKS");
+    cfg+="NCORRLOOKS "+QByteArray::number(o.looks,'g',10)+"\n";
     writeFile(file("run.conf"),cfg.data(),cfg.size());
     QProcess child;
     child.setWorkingDirectory(dir.path());
@@ -113,6 +119,11 @@ QString run(const Options& o,const std::atomic_bool& stop){
     Vec sn(n);std::vector<unsigned> cc(n);
     readFile(file("result.bin"),sn.data(),4LL*n);
     readFile(file("cc.bin"),cc.data(),4LL*n);
+    Vec raw=sn;
+    for(int i=0;i<n;++i){
+        if(!use[i])raw[i]=-9999;
+        else require(std::isfinite(raw[i])&&raw[i]!=-9999,"Invalid raw phase");
+    }
     Vec forest=p;
     auto r=unwrap::solve(forest,c,grid.w,grid.h,100,[&](int){check();});
     int count=0;double ss=0;
@@ -136,6 +147,83 @@ QString run(const Options& o,const std::atomic_bool& stop){
         report["commonForestMinusASF"]=compare(forest,asf,&sn);
     }
     check();
+    report["version"]="6.4.5";
+    report["radar"]=radar;
+    report["looksAssumed"]=o.looks;
+    report["costModel"]="DEFO";
+    report["coherence"]=o.coherence;
+    report["validity"]=o.validity;
+    report["width"]=grid.w;report["height"]=grid.h;
+    QJsonObject network;
+    for(auto line:log.split('\n'))if(line.startsWith("QA ")){
+        auto fields=line.simplified().split(' ');
+        if(fields.size()==3)network[QString::fromLatin1(fields[1])]=fields[2].toDouble();
+    }
+    network["instrumented"]=network.contains("finalCost")&&network.contains("initialCost");
+    report["network"]=network;
+    auto save=[&](QString name,auto& data,GDALDataType type){
+        grid.save(file(name+".tif"),data.data(),type);
+    };
+    save("raw",raw,GDT_Float32);
+    std::vector<unsigned char> grade(n);
+    QSet<unsigned> ids;
+    Vec residue(n,-9999);
+    int pos=0,neg=0;
+    for(int i=0;i<n;i++)if(use[i]){
+        if(cc[i])ids.insert(cc[i]);
+        reason[i]=cc[i]?6:5;
+        grade[i]=!cc[i]?1:c[i]>=.8?5:c[i]>=.6?4:c[i]>=.4?3:2;
+        int j=i+grid.w;
+        if(i%grid.w==grid.w-1||j>=n||!use[i+1]||!use[j]||!use[j+1])continue;
+        constexpr double tau=6.283185307179586;
+        auto edge=[&](int x,int y){return std::remainder(double(p[y])-p[x],tau);};
+        residue[i]=float(std::round((edge(i,i+1)+edge(i+1,j+1)+edge(j+1,j)+edge(j,i))/tau));
+        pos+=residue[i]>0;neg+=residue[i]<0;
+    }
+    report["componentCount"]=ids.size();report["positiveResidues"]=pos;report["negativeResidues"]=neg;
+    report["excludedPixels"]=eligible-count;
+    save("reason",reason,GDT_Byte);save("grade",grade,GDT_Byte);save("residue",residue,GDT_Float32);
+    auto diagnose=[&](QString name,const Vec& x,const Vec& y,QJsonObject anchor){
+        if(!anchor["pixels"].toInt())return;
+        double offset=anchor["medianOffset"].toDouble();
+        Vec diff(n,-9999),cycles(n,-9999);
+        std::vector<unsigned> labels(n);
+        double sum=0;int rejected=0,over=0;
+        for(int i=0;i<n;i++)if(x[i]!=-9999&&y[i]!=-9999){
+            double d=double(x[i])-y[i]-offset;
+            diff[i]=float(d);cycles[i]=float(std::round(d/6.283185307179586));
+            if(reason[i]==5){sum+=d*d;++rejected;over+=std::abs(d)>3.141592653589793;}
+        }
+        if(rejected)report[name+"Rejected"]=QJsonObject{{"pixels",rejected},{"rmse",std::sqrt(sum/rejected)},{"overPi",over},{"anchor",offset}};
+        QByteArray csv="id,cycles,pixels,minCol,minRow,maxCol,maxRow,rejected\n";
+        int id=0,largest=0;
+        for(int i=0;i<n;i++)if(!labels[i]&&cycles[i]!=0&&cycles[i]!=-9999){
+            check();labels[i]=++id;std::vector<int> q{i};
+            int l=grid.w,r=0,t=grid.h,b=0,excludedCount=0;
+            for(size_t h=0;h<q.size();h++){
+                int k=q[h],col=k%grid.w,row=k/grid.w;
+                l=std::min(l,col);r=std::max(r,col);t=std::min(t,row);b=std::max(b,row);
+                excludedCount+=reason[k]==5;
+                for(int yy=std::max(0,row-1);yy<=std::min(grid.h-1,row+1);yy++)
+                    for(int xx=std::max(0,col-1);xx<=std::min(grid.w-1,col+1);xx++){
+                        int j=yy*grid.w+xx;
+                        if(!labels[j]&&cycles[j]==cycles[i]){labels[j]=id;q.push_back(j);}
+                    }
+            }
+            largest=std::max(largest,int(q.size()));
+            for(int value:{id,int(cycles[i]),int(q.size()),l,t,r,b,excludedCount})csv+=QByteArray::number(value)+",";
+            csv.chop(1);csv+='\n';
+        }
+        report[name+"Clusters"]=id;report[name+"Largest"]=largest;
+        save(name+"_delta",diff,GDT_Float32);save(name+"_cycles",cycles,GDT_Float32);
+        save(name+"_clusters",labels,GDT_UInt32);
+        writeFile(file(name+".csv"),csv.data(),csv.size());
+    };
+    diagnose("networkForest",sn,forest,report["snaphuMinusForest"].toObject());
+    if(!asf.empty()){
+        diagnose("rawASF",raw,asf,report["snaphuMinusASF"].toObject());
+        diagnose("forestASF",forest,asf,report["commonForestMinusASF"].toObject());
+    }
     grid.save(file("snaphu.tif"),sn.data(),GDT_Float32);
     grid.save(file("components.tif"),cc.data(),GDT_UInt32);
     grid.save(file("forest.tif"),forest.data(),GDT_Float32);
@@ -143,5 +231,80 @@ QString run(const Options& o,const std::atomic_bool& stop){
     writeFile(file("quality.json"),json.data(),json.size());
     dir.setAutoRemove(false);
     return dir.path()+"\n"+QString::fromUtf8(json);
+}
+
+QString run(const Options& o,const std::atomic_bool& stop){
+    require(!o.sweep||o.radarPhase.isEmpty(),"Radar comparison requires one threshold");
+    if(!o.sweep&&o.radarPhase.isEmpty())return one(o,stop);
+    GDALAllRegister();
+    QTemporaryDir batch(QDir(o.output).absoluteFilePath("compare645_XXXXXX"));
+    require(!o.output.isEmpty()&&batch.isValid(),"Select output directory");
+    batch.setAutoRemove(false);
+    Options sub=o;sub.output=batch.path();sub.sweep=false;
+    Grid map;
+    auto valid=map.load(o.validity);
+    Vec asf;
+    if(!o.asf.isEmpty())asf=map.load(o.asf);
+    std::vector<unsigned char> fixed(valid.size(),1);
+    QStringList paths;
+    auto thresholds=o.sweep?QList<double>{.6,.5,.4,.3,.2}:QList<double>{o.threshold};
+    for(double th:thresholds){
+        sub.threshold=th;
+        QString path=one(sub,stop).section('\n',0,0);
+        paths<<path;
+        auto sn=map.load(path+"/snaphu.tif"),forest=map.load(path+"/forest.tif");
+        for(size_t i=0;i<fixed.size();i++)
+            if(sn[i]==-9999||forest[i]==-9999||(!asf.empty()&&asf[i]==-9999))fixed[i]=0;
+    }
+    map.save(batch.filePath("fixed.tif"),fixed.data(),GDT_Byte);
+    QJsonArray rows;
+    for(int j=0;j<paths.size();j++){
+        require(!stop,"Cancelled");
+        auto sn=map.load(paths[j]+"/snaphu.tif"),forest=map.load(paths[j]+"/forest.tif");
+        QJsonObject row{{"threshold",thresholds[j]},{"folder",QFileInfo(paths[j]).fileName()}};
+        if(!asf.empty()){
+            auto rest=sn;
+            for(size_t i=0;i<fixed.size();i++)if(fixed[i])rest[i]=-9999;
+            row["outsideFixedMinusASF"]=compare(rest,asf);
+        }
+        for(size_t i=0;i<fixed.size();i++)if(!fixed[i])sn[i]=forest[i]=-9999;
+        row["fixedSnaphuForest"]=compare(sn,forest);
+        if(!asf.empty()){
+            row["fixedSnaphuASF"]=compare(sn,asf);
+            row["fixedForestASF"]=compare(forest,asf);
+        }
+        rows.append(row);
+    }
+    QJsonObject result{{"fixedComparison",rows}};
+    if(!o.radarPhase.isEmpty()){
+        Grid radar;radar.radar=true;
+        auto phase=radar.load(o.radarPhase);
+        require(phase.size()<=16777216,"Index exceeds Float32 precision");
+        auto index=map.load(o.lookup);
+        Vec mask(phase.size(),-9999),land=o.water.isEmpty()?Vec(valid.size(),1):map.load(o.water);
+        for(size_t i=0;i<index.size();i++)if(valid[i]==1){
+            require(index[i]>=1&&index[i]<=phase.size()&&index[i]==std::floor(index[i]),"Bad radar index");
+            auto& z=mask[int(index[i])-1];
+            if(land[i]!=1)z=0;else if(z!=0)z=1;
+        }
+        sub.phase=o.radarPhase;sub.coherence=o.radarCoh;
+        sub.asf.clear();sub.validity.clear();sub.threshold=thresholds.last();
+        auto path=one(sub,stop,true,&mask).section('\n',0,0);
+        auto raw=radar.load(path+"/snaphu.tif");
+        Vec projected(valid.size(),-9999);
+        for(size_t i=0;i<index.size();i++)if(valid[i]==1&&land[i]==1)projected[i]=raw[int(index[i])-1];
+        map.save(batch.filePath("radar_on_map.tif"),projected.data(),GDT_Float32);
+        auto sn=map.load(paths.last()+"/snaphu.tif");
+        result["radarFolder"]=QFileInfo(path).fileName();
+        result["radarThreshold"]=sub.threshold;
+        result["radarMinusMap"]=compare(projected,sn);
+        if(!asf.empty()){
+            result["radarCommonASF"]=compare(projected,asf,&sn);
+            result["mapCommonASF"]=compare(sn,asf,&projected);
+        }
+    }
+    auto json=QJsonDocument(result).toJson();
+    writeFile(batch.filePath("comparison.json"),json.data(),json.size());
+    return batch.path()+"\n"+QString::fromUtf8(json);
 }
 }
