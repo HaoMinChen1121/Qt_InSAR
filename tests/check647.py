@@ -55,3 +55,12 @@ with tempfile.TemporaryDirectory() as td:
         a,b=[gdal.Open(str(d/file)).ReadAsArray() for d in [nearest,geo]]
         assert np.array_equal(b-a,delta) if key=='unw_phase' else np.array_equal(a,b)
     print('V648 comparison, filter quality and relative lookup PASS')
+    assert qa['p99Rad']==.5 and qa['clusterCount']==0
+    scope=json.loads(next(root.glob("S1_FLT*/filtered_quality.json")).read_text())["commonScope"]
+    assert scope['pixels']==16384 and scope['residues']==0
+    write(phase.name,10*x+0.*y,gdal.GDT_Float32)
+    subprocess.check_call([sys.argv[1],str(phase),'geo'])
+    test=next(d for d in root.glob('S1_GEO*') if d not in [nearest,geo])
+    qa=json.loads((test/'geocoded_quality.json').read_text())['comparison']
+    assert qa['clusterCount']==2 and qa['largestCluster']==63*127 and qa['p99Rad']==2.5
+    print('V649 cluster, percentiles, common support and product copy PASS')

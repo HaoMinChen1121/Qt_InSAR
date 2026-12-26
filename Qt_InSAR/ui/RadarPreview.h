@@ -1,79 +1,238 @@
 #pragma once
-#include <QFileInfo>
-#include <QTabWidget>
-#include <QTimer>
-#include <QVBoxLayout>
-#include <QComboBox>
+#include "domain/Provenance.h"
 #include <QGraphicsView>
 #include <QGraphicsScene>
+#include <QTabWidget>
+#include <QStackedWidget>
+#include <QBoxLayout>
 #include <QLabel>
 #include <QPushButton>
-#include <QImage>
-#include <QPixmap>
+#include <QMouseEvent>
+#include <QWheelEvent>
+#include <QPainter>
+#include <QCache>
+#include <QRubberBand>
+#include <QPointer>
+#include <QTimer>
 #include <gdal_priv.h>
 #include <memory>
+#include <cmath>
 #include <vector>
 #include <algorithm>
-#include <cmath>
 #include <functional>
 namespace radarPreview {
-inline void clear(QTabWidget* parent){
-    if(parent->count()>1){
-        auto old=parent->widget(1);parent->removeTab(1);old->deleteLater();
-    }
+using DS=std::unique_ptr<GDALDataset,decltype(&GDALClose)>;
+inline DS read(const QString& f){return DS(static_cast<GDALDataset*>(GDALOpen(f.toUtf8(),GA_ReadOnly)),GDALClose);}
+inline QString legend(QString n){
+    if(n.contains("_interp_reason"))return "1 双线性  2 中心无编号  3 越界  4 邻点无效  5 邻点无编号  6 跨域";
+    if(n.contains("_reason"))return "1 无效  2 水体  3 未知  4 未过阈值  5 排除  6 保留";
+    if(n.contains("_reliability"))return "1 排除  2 相干性 <0.4  3 [0.4,0.6)  4 [0.6,0.8)  5 ≥0.8";
+    if(n.contains("_conncomp")||n.contains("_components"))return "0 无域，正整数为独立连通域编号";
+    if(n.contains("_mask")||n.contains("_validity"))return "0 无效  1 有效";
+    return {};
 }
-inline void open(QTabWidget* parent,QStringList paths,std::function<void(QString)> select){
-    if(paths.isEmpty())return;
-    clear(parent);
-    auto dlg=new QWidget(parent);
-    parent->addTab(dlg,QObject::tr("雷达 · 距离向 × 方位向（非北向上）"));
-    parent->setCurrentWidget(dlg);
-    dlg->setWindowTitle(QObject::tr("雷达坐标预览 · 横轴距离向，纵轴方位向（非北向上）"));
-    auto layout=new QVBoxLayout(dlg);auto box=new QComboBox;
-    for(const auto& path:paths)box->addItem(QFileInfo(path).fileName());
-    layout->addWidget(box);auto view=new QGraphicsView;layout->addWidget(view,1);
-    auto scene=new QGraphicsScene(view);view->setScene(scene);
-    view->setDragMode(QGraphicsView::ScrollHandDrag);
-    auto status=new QLabel;layout->addWidget(status);
-    auto controls=new QHBoxLayout;layout->addLayout(controls);
-    for(auto text:QStringList{"+","−",QObject::tr("全景")}){
-        auto button=new QPushButton(text);controls->addWidget(button);
-        QObject::connect(button,&QPushButton::clicked,dlg,[view,text](){
-            if(text.size()>1)view->fitInView(view->sceneRect(),Qt::KeepAspectRatio);
-            else {double s=text=="+"?1.4:1/1.4;view->scale(s,s);}
-        });
+inline QColor color(int k){
+    static const QColor colors[]={"#778899","#275da7","#dd6b35","#d2a039","#9354bc","#15997d","#4b7638"};
+    return colors[unsigned(k)%7];
+}
+struct Eye:QWidget{
+    QImage image;QRectF area,visible;std::function<void(QPointF)> go;
+    void paintEvent(QPaintEvent*) override{
+        QPainter p(this);p.fillRect(rect(),QColor("#eceff2"));
+        if(image.isNull())return;
+        QSize size=image.size().scaled(this->size(),Qt::KeepAspectRatio);
+        area=QRectF((width()-size.width())/2,(height()-size.height())/2,size.width(),size.height());
+        p.drawImage(area,image);p.setPen(QPen(Qt::red,2));
+        p.drawRect(QRectF(area.x()+visible.x()*area.width(),area.y()+visible.y()*area.height(),
+            visible.width()*area.width(),visible.height()*area.height()).intersected(area).adjusted(0,0,-1,-1));
     }
-    auto show=[=](int i){
-        if(i<0)return;
-        scene->clear();status->setText(QObject::tr("无法读取该波段"));
-        auto path=paths.at(i);select(path);
-        std::unique_ptr<GDALDataset,decltype(&GDALClose)> ds(
-            (GDALDataset*)GDALOpen(path.toUtf8(),GA_ReadOnly),GDALClose);
-        if(!ds||ds->GetRasterCount()!=1)return;
-        int w=ds->GetRasterXSize(),h=ds->GetRasterYSize();
-        auto band=ds->GetRasterBand(1);
-        if(GDALDataTypeIsComplex(band->GetRasterDataType()))return;
-        double ratio=std::max(1.,std::max(w,h)/1800.);
-        int x=std::max(1,int(w/ratio)),y=std::max(1,int(h/ratio));
-        std::vector<float> values(x*y),sorted;
-        if(band->RasterIO(GF_Read,0,0,w,h,values.data(),x,y,GDT_Float32,0,0)!=CE_None)return;
-        int has=0;float nd=float(band->GetNoDataValue(&has));
-        auto valid=[=](float v){return std::isfinite(v)&&(!has||v!=nd);};
-        for(float v:values)if(valid(v))sorted.push_back(v);
-        if(sorted.empty()){status->setText(QObject::tr("无有效样本"));return;}
-        std::sort(sorted.begin(),sorted.end());
-        float lo=sorted[sorted.size()/50],hi=sorted[sorted.size()*49/50];
-        QImage image(x,y,QImage::Format_ARGB32);
-        for(int k=0;k<x*y;k++){
-            float v=values[k];int g=valid(v)&&hi>lo?int(240*std::clamp((v-lo)/(hi-lo),0.f,1.f)):120;
-            image.setPixel(k%x,k/x,valid(v)?qRgb(g,g,g):qRgba(0,0,0,0));
+    void mousePressEvent(QMouseEvent* e) override{
+        if(go&&area.contains(e->pos()))go({(e->x()-area.x())/area.width(),(e->y()-area.y())/area.height()});
+    }
+    void mouseMoveEvent(QMouseEvent* e) override{if(e->buttons()&Qt::LeftButton)mousePressEvent(e);}
+};
+class View:public QGraphicsView{
+    DS ds{nullptr,GDALClose};
+    QCache<QString,QImage> tiles{65536};
+    int w=0,h=0,has=0;double nd=0,lo=0,hi=1;
+    QString key,legendText;
+    QRubberBand box{QRubberBand::Rectangle,viewport()};QPoint origin;
+    bool full=true;
+    QPointer<Eye> eye;
+    QLabel* status;
+    // Each reverse entry is the first projected cell mapping to this radar sample.
+    std::vector<int> reverse;int mw=0;double gt[6]={};QString crs;
+    bool good(double v)const{return std::isfinite(v)&&(!has||v!=nd);}
+    QImage sample(int x,int y,int nx,int ny,int a,int b,bool init=false){
+        std::vector<double> data(a*b);
+        if(ds->GetRasterBand(1)->RasterIO(GF_Read,x,y,nx,ny,data.data(),a,b,GDT_Float64,0,0)!=CE_None)return {};
+        if(init){
+            std::vector<double> s;
+            for(auto v:data)if(good(v))s.push_back(v);
+            if(!s.empty()){std::sort(s.begin(),s.end());lo=s[s.size()/50];hi=s[s.size()*49/50];}
         }
-        scene->addPixmap(QPixmap::fromImage(image));scene->setSceneRect(0,0,x,y);
-        view->fitInView(scene->sceneRect(),Qt::KeepAspectRatio);
-        status->setText(QObject::tr("%1 × %2 像元   灰度预览 P2–P98   %3 至 %4").arg(w).arg(h).arg(lo).arg(hi));
-    };
-    QObject::connect(box,QOverload<int>::of(&QComboBox::currentIndexChanged),dlg,show);
-    show(0);
-    QTimer::singleShot(0,dlg,[view](){view->fitInView(view->sceneRect(),Qt::KeepAspectRatio);});
+        QImage im(a,b,QImage::Format_ARGB32);
+        for(int i=0;i<a*b;i++){
+            auto v=data[i];QRgb pixel=0;
+            if(good(v)){
+                int g=hi>lo?int(255*std::clamp((v-lo)/(hi-lo),0.,1.)):125;
+                pixel=legendText.isEmpty()?qRgb(g,g,g):color(int(std::fmod(v,7.))).rgb();
+            }
+            im.setPixel(i%a,i/a,pixel);
+        }
+        return im;
+    }
+    void index(QString path){
+        reverse.clear();mw=0;
+        if(!QFileInfo(path).isFile()||qint64(w)*h>32000000)return;
+        auto d=read(path);
+        if(!d||!d->GetRasterCount()||d->GetGeoTransform(gt)!=CE_None||
+           QString::fromUtf8(d->GetMetadataItem("RADAR_SHAPE"))!=QString("%1x%2").arg(w).arg(h))return;
+        mw=d->GetRasterXSize();int mh=d->GetRasterYSize();
+        if(qint64(mw)*mh>85000000)return;
+        auto s=d->GetSpatialRef();crs=s?QString::fromUtf8(s->GetName()):QString();
+        reverse.assign(w*h,-1);std::vector<int> r(mw);
+        for(int j=0;j<mh;j++){
+            if(d->GetRasterBand(1)->RasterIO(GF_Read,0,j,mw,1,r.data(),mw,1,GDT_Int32,0,0)!=CE_None){reverse.clear();return;}
+            for(int i=0;i<mw;i++)if(r[i]>0&&r[i]<=w*h&&reverse[r[i]-1]<0)reverse[r[i]-1]=j*mw+i;
+        }
+    }
+    void zoom(double factor){
+        if(!ds)return;full=false;
+        double s=transform().m11();double target=std::clamp(s*factor,.001,64.);
+        scale(target/s,target/s);
+    }
+public:
+    QPushButton* boxing=nullptr;
+    View(QLabel* label,Eye* e):eye(e),status(label){
+        setScene(new QGraphicsScene(this));setMouseTracking(true);setDragMode(ScrollHandDrag);
+        setTransformationAnchor(AnchorUnderMouse);setResizeAnchor(AnchorViewCenter);
+        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        if(e)e->go=[this](QPointF p){centerOn(p.x()*w,p.y()*h);};
+    }
+    void fit(){if(ds){full=true;fitInView(sceneRect(),Qt::KeepAspectRatio);}}
+    void one(){if(ds){
+        auto p=mapToScene(viewport()->rect()).boundingRect().center();
+        full=false;resetTransform();centerOn(p);
+    }}
+    void step(double z){zoom(z);}
+    void load(QString path){
+        auto next=read(path);
+        if(!next||next->GetRasterCount()!=1||GDALDataTypeIsComplex(next->GetRasterBand(1)->GetRasterDataType())){
+            tiles.clear();ds.reset();key.clear();if(eye){eye->image={};eye->update();}
+            viewport()->update();status->setText("无法读取实数波段 "+path);return;
+        }
+        auto dir=QFileInfo(path).dir();QString lookup;
+        for(auto name:{"filtered_quality.json","unwrap_quality.json"}){
+            QFile f(dir.filePath(name));if(f.open(QIODevice::ReadOnly))
+                lookup=provenance::resolve(dir,QJsonDocument::fromJson(f.readAll()).object(),"radarLookup");
+        }
+        if(lookup.isEmpty()&&dir.dirName()=="radar")
+            lookup=QDir::cleanPath(dir.filePath("../geocoded/S1_"+QFileInfo(path).fileName().section('_',1,1)+"_radar_index.tif"));
+        auto prev=mapToScene(viewport()->rect()).boundingRect().center();
+        ds=std::move(next);tiles.clear();w=ds->GetRasterXSize();h=ds->GetRasterYSize();
+        QString id=(lookup.isEmpty()?dir.absolutePath():lookup)+QString("|%1x%2").arg(w).arg(h);
+        bool same=id==key;key=id;if(!same)index(lookup);
+        legendText=legend(QFileInfo(path).fileName());
+        nd=ds->GetRasterBand(1)->GetNoDataValue(&has);
+        double factor=std::max(1.,std::max(w,h)/512.);
+        auto thumb=sample(0,0,w,h,std::max(1,int(w/factor)),std::max(1,int(h/factor)),true);
+        if(eye){eye->image=thumb;eye->update();}
+        setSceneRect(0,0,w,h);if(!same||full)fit();else centerOn(prev);
+        viewport()->update();status->setText(QString("%1 × %2  ·  行列从 1 开始").arg(w).arg(h));
+    }
+protected:
+    void drawBackground(QPainter* p,const QRectF& r)override{
+        p->fillRect(r,Qt::white);if(!ds)return;
+        int stride=1;while(stride<1024&&stride*transform().m11()<.5)stride*=2;
+        int span=stride*256;auto t=r.intersected(sceneRect());
+        for(int y=int(t.top())/span*span;y<t.bottom();y+=span)
+        for(int x=int(t.left())/span*span;x<t.right();x+=span){
+            int nx=std::min(span,w-x),ny=std::min(span,h-y);
+            auto id=QString("%1/%2/%3").arg(x).arg(y).arg(stride);
+            auto im=tiles.object(id);
+            if(!im){
+                auto tile=sample(x,y,nx,ny,(nx+stride-1)/stride,(ny+stride-1)/stride);
+                if(tile.isNull()){status->setText("读取分块失败");continue;}
+                im=new QImage(tile);tiles.insert(id,im,1+int(tile.sizeInBytes()/1024));
+            }
+            p->drawImage(QRectF(x,y,nx,ny),*im);
+        }
+        if(eye){
+            auto a=mapToScene(viewport()->rect()).boundingRect().intersected(sceneRect());
+            eye->visible={a.x()/w,a.y()/h,a.width()/w,a.height()/h};eye->update();
+        }
+    }
+    void showEvent(QShowEvent* e)override{QGraphicsView::showEvent(e);if(full)fit();}
+    void resizeEvent(QResizeEvent* e)override{QGraphicsView::resizeEvent(e);if(full)fit();}
+    void wheelEvent(QWheelEvent* e)override{zoom(std::pow(1.25,e->angleDelta().y()/120.));e->accept();}
+    void mousePressEvent(QMouseEvent* e)override{
+        if(boxing&&boxing->isChecked()&&e->button()==Qt::LeftButton){origin=e->pos();box.setGeometry(QRect(origin,QSize()));box.show();return;}
+        QGraphicsView::mousePressEvent(e);
+    }
+    void mouseReleaseEvent(QMouseEvent* e)override{
+        if(box.isVisible()){
+            box.hide();boxing->setChecked(false);
+            auto a=mapToScene(box.geometry()).boundingRect().intersected(sceneRect());
+            if(box.width()>5&&box.height()>5&&!a.isEmpty()){full=false;fitInView(a,Qt::KeepAspectRatio);}
+            return;
+        }
+        QGraphicsView::mouseReleaseEvent(e);
+    }
+    void mouseMoveEvent(QMouseEvent* e)override{
+        if(box.isVisible()){box.setGeometry(QRect(origin,e->pos()).normalized());return;}
+        QGraphicsView::mouseMoveEvent(e);if(!ds)return;
+        auto pos=mapToScene(e->pos());int x=int(std::floor(pos.x())),y=int(std::floor(pos.y()));
+        if(x<0||y<0||x>=w||y>=h){status->clear();return;}
+        double v=0;
+        bool ok=ds->GetRasterBand(1)->RasterIO(GF_Read,x,y,1,1,&v,1,1,GDT_Float64,0,0)==CE_None;
+        QString text=QString("行 %1  列 %2    值 %3    %4%").arg(y+1).arg(x+1).arg(ok&&good(v)?QString::number(v,'g',10):"NoData").arg(transform().m11()*100,0,'f',1);
+        int k=reverse.empty()?-1:reverse[y*w+x];
+        if(k>=0){
+            double a=k%mw+.5,b=k/mw+.5;
+            text+=QString("   对应地图像元中心（近似） %1   %2, %3").arg(crs).arg(gt[0]+a*gt[1]+b*gt[2],0,'f',3).arg(gt[3]+a*gt[4]+b*gt[5],0,'f',3);
+        }else text+="   无对应地图像元";
+        status->setText(text);
+    }
+};
+inline void clear(QTabWidget* tabs){
+    if(tabs->count()<2)return;
+    auto page=tabs->widget(1);tabs->removeTab(1);page->deleteLater();
+}
+inline void open(QTabWidget* tabs,QStringList paths,std::function<void(QString)> select){
+    if(paths.isEmpty())return;
+    auto page=tabs->widget(1);
+    if(!page){
+        page=new QWidget;
+        auto layout=new QVBoxLayout(page);layout->setContentsMargins(3,3,3,3);
+        auto bar=new QHBoxLayout;layout->addLayout(bar);
+        auto title=new QLabel;title->setObjectName("bandTitle");bar->addWidget(title,1);
+        auto status=new QLabel;
+        auto stack=tabs->window()->findChild<QStackedWidget*>("overviewStack");
+        Eye* eye=nullptr;
+        if(stack){
+            eye=new Eye;stack->addWidget(eye);
+            QObject::connect(page,&QObject::destroyed,eye,&QObject::deleteLater);
+            QObject::connect(tabs,&QTabWidget::currentChanged,eye,[stack,eye](int i){stack->setCurrentWidget(i==1?static_cast<QWidget*>(eye):stack->widget(0));});
+        }
+        auto view=new View(status,eye);layout->addWidget(view,1);
+        auto labels=new QLabel;labels->setObjectName("classes");labels->setWordWrap(true);
+        layout->addWidget(labels);layout->addWidget(status);
+        for(QString s:QStringList{"−","+","框选","1:1","全景"}){
+            auto b=new QPushButton(s);bar->addWidget(b);
+            if(s=="框选"){b->setCheckable(true);view->boxing=b;}
+            else QObject::connect(b,&QPushButton::clicked,view,[view,s](){
+                if(s=="1:1")view->one();else if(s=="全景")view->fit();else view->step(s=="+"?1.4:1/1.4);
+            });
+        }
+        tabs->addTab(page,"雷达 · 距离向 × 方位向（非北向上）");
+    }
+    tabs->setCurrentWidget(page);QString path=paths.first(),n=QFileInfo(path).fileName();
+    page->findChild<QLabel*>("bandTitle")->setText(n);
+    auto label=page->findChild<QLabel*>("classes");QString html;
+    for(auto item:legend(n).split("  ",Qt::SkipEmptyParts))
+        html+="<span style='color:"+color(item.left(1).toInt()).name()+"'>■</span> "+item.toHtmlEscaped()+"　";
+    label->setText(html);label->setVisible(!html.isEmpty());
+    static_cast<View*>(page->findChild<QGraphicsView*>())->load(path);select(path);
 }
 }

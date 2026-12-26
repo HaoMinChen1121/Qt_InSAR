@@ -4,6 +4,10 @@
 #include "ApplicationController.h"
 #include "domain/Stage.h"
 #include "ui/RadarPreview.h"
+#include <QStatusBar>
+#include <qgscoordinatetransform.h>
+#include <qgsrasterdataprovider.h>
+#include <qgspalettedrasterrenderer.h>
 #include "WorkerManager.h"
 #include "mainwindow.h"
 #include "ui/LayerPanel.h"
@@ -273,7 +277,8 @@ void ApplicationController::wireConnections()
                 bool maps=qsar.productType=="Interferogram"||qsar.productType=="UnwrappedPhase"||qsar.productType=="GeocodedPhase";
                 if (!qsar.bands.isEmpty()) {
                     // 设置分组名
-                    mPendingGroupName = qsar.productType + " " + (maps?QFileInfo(f).dir().dirName():qsar.sourceMaster);
+                    mPendingGroupName = (qsar.productType=="Interferogram"?tr("干涉图"):qsar.productType=="GeocodedPhase"?tr("地理编码"):qsar.productType=="UnwrappedPhase"?tr("解缠"):qsar.productType=="RegisteredSLC"?tr("配准"):qsar.productType)
+                        +" · "+(maps?QFileInfo(f).dir().dirName():qsar.sourceMaster);
                     groupName = mPendingGroupName;
                     QgsProject::instance()->layerTreeRoot()->insertGroup(0, groupName);
                     // 检查是否有任何 band 标记为 visible (向后兼容旧 .qsar)
@@ -351,6 +356,7 @@ void ApplicationController::wireConnections()
                     // 通用栅格: QGIS 自动管理图层树
                     QgsProject::instance()->addMapLayer(layer);
                 }
+                if(newLayers.isEmpty())canvas->setProperty("sampleId",layer->id());
                 newLayers.append(layer);
                 if(isTerrain){
                     // Keep the native QGIS raster style independent of elevation metadata.
@@ -368,6 +374,16 @@ void ApplicationController::wireConnections()
                 else if(name.contains("_reason"))layerType=tr("排除原因");
                 else if(name.contains("_mask")||name.contains("_validity"))layerType=tr("掩膜");
                 else if(name.contains("_reliability"))layerType=tr("可靠等级");
+                auto classes=radarPreview::legend(name);
+                if(!groupName.isEmpty()&&name.startsWith("S1_")&&!classes.isEmpty()&&
+                   !name.contains("_conncomp")&&!name.contains("_components")&&!isTerrain){
+                    QgsPalettedRasterRenderer::ClassData palette;
+                    for(auto item:classes.split("  ",Qt::SkipEmptyParts)){
+                        int code=item.left(1).toInt();
+                        palette.append(QgsPalettedRasterRenderer::Class(code,radarPreview::color(code),item));
+                    }
+                    layer->setRenderer(new QgsPalettedRasterRenderer(layer->dataProvider(),1,palette));
+                }
                 bool visible=!hidden647.contains(path);
                 if(!visible)if(auto node=QgsProject::instance()->layerTreeRoot()->findLayer(layer->id()))
                     node->setItemVisibilityChecked(false);
@@ -462,7 +478,29 @@ void ApplicationController::wireConnections()
         auto path=layer->source();TerrainProfile p;
         if(terrain::configure(mMainWindow,path,p,false))loadTerrain(path);
     });
-    connect(layerPanel,&LayerPanel::layerSelectionChanged,this,[this](const QString& id){
+    connect(canvas,&QgsMapCanvas::xyCoordinates,this,[this,canvas](const QgsPointXY& p){
+        if(mShuttingDown)return;
+        auto mapCrs=canvas->mapSettings().destinationCrs();
+        QString msg=mapCrs.authid()+"  "+p.toString(5);
+        auto lyr=qobject_cast<QgsRasterLayer*>(QgsProject::instance()->mapLayer(canvas->property("sampleId").toString()));
+        try{
+            QgsCoordinateTransform ll(mapCrs,QgsCoordinateReferenceSystem("EPSG:4326"),QgsProject::instance());
+            msg+=tr("   经度 / 纬度 ")+ll.transform(p).toString(6);
+            if(lyr&&lyr->isValid()&&lyr->crs().isValid()&&!lyr->extent().isEmpty()){
+                QgsCoordinateTransform local(mapCrs,lyr->crs(),QgsProject::instance());
+                auto q=local.transform(p);auto r=lyr->extent();
+                int x=int(std::floor((q.x()-r.xMinimum())*lyr->width()/r.width()));
+                int y=int(std::floor((r.yMaximum()-q.y())*lyr->height()/r.height()));
+                if(x>=0&&x<lyr->width()&&y>=0&&y<lyr->height()){
+                    bool ok=false;auto val=lyr->dataProvider()->sample(q,1,&ok);
+                    msg+=tr("   %1   行 %2  列 %3   波段1 %4").arg(lyr->name()).arg(y+1).arg(x+1).arg(ok&&std::isfinite(val)?QString::number(val,'g',10):"NoData");
+                }
+            }
+        }catch(const QgsCsException&){}
+        mMainWindow->statusBar()->showMessage(msg,1200);
+    });
+    connect(layerPanel,&LayerPanel::layerSelectionChanged,this,[this,canvas](const QString& id){
+        canvas->setProperty("sampleId",id);
         auto layer=QgsProject::instance()->mapLayer(id);
         if(!layer)return;
         if(layer->customProperty("isTerrain").toBool()){
@@ -766,6 +804,7 @@ void ApplicationController::onFilterUnwrapRunRequested(const FilterUnwrapParams&
     mUnwrapBusy=true;mStopUnwrap=false;
     mPendingFilterBase = params.filter;
     mPendingFilterBase.inputProductId = params.inputProductId;
+    mPendingFilterBase.coherenceThreshold=params.unwrap.coherenceThreshold;
     mPendingFilterPols = pols;
     mPendingUnwrapParams = params.unwrap;
     runNextFilterUnwrap();

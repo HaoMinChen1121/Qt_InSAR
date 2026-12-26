@@ -92,6 +92,9 @@ inline QString run(const QString& path,const std::function<void(int)>& tick,bool
     }
     int counts[7]={},overPi=0,changed=0;
     double sum=0,l1=0,l2=0,peak=0;
+    std::vector<unsigned char> anomalous(interpolate?w*h:0);
+    std::vector<int> histogram(65537);
+    int peakIndex=-1,overHalf=0,overOne=0,overTwo=0;
     int valid=0,blended=0;
     std::vector<int> idx(w);std::vector<short> dx(w),dy(w);
     std::vector<float> row(w);std::vector<unsigned> codes(w);
@@ -128,6 +131,11 @@ inline QString run(const QString& path,const std::function<void(int)>& tick,bool
                 if(!flags[x])continue;
                 const double d=double(row[x])-phase[idx[x]-1];
                 diff[x]=float(d);sum+=d;l1+=std::abs(d);l2+=d*d;
+                double mag=std::abs(d);
+                ++histogram[int(std::min(65536.,mag*10000))];
+                if(peakIndex<0||mag>peak)peakIndex=y*w+x;
+                overHalf+=mag>.5;overOne+=mag>1.;overTwo+=mag>2.;
+                anomalous[y*w+x]=mag>1.;
                 peak=std::max(peak,std::abs(d));overPi+=std::abs(d)>3.141592653589793;changed+=d!=0;
             }
             check(delta->GetRasterBand(1)->RasterIO(GF_Write,0,y,w,1,diff.data(),w,1,GDT_Float32,0,0)==CE_None &&
@@ -151,6 +159,38 @@ inline QString run(const QString& path,const std::function<void(int)>& tick,bool
         comparison={{"reference","bilinear minus nearest, all valid pixels"},{"reasonCounts",reasons},
             {"fallbackPixels",valid-blended},{"interpolatedPercent",100.*blended/valid},{"changedPixels",changed},
             {"biasRad",sum/valid},{"maeRad",l1/valid},{"rmseRad",std::sqrt(l2/valid)},{"maxAbsRad",peak},{"overPi",overPi}};
+        for(double pc:{50.,90.,95.,99.,99.9}){
+            int target=int(std::ceil(valid*pc/100.));
+            for(int bin=0;bin<=65536;++bin)if((target-=histogram[bin])<=0){
+                comparison[pc==99.9?QString("p999Rad"):QString("p%1Rad").arg(int(pc))]=bin/10000.;break;
+            }
+        }
+        comparison["histogramStepRad"]=.0001;comparison["histogramOverflow"]=histogram.back();
+        comparison["overHalfRad"]=overHalf;comparison["overOneRad"]=overOne;comparison["overTwoRad"]=overTwo;
+        comparison["maxRow1"]=peakIndex/w+1;comparison["maxColumn1"]=peakIndex%w+1;
+        int largest=0,clusters=0;
+        std::vector<int> queue;QJsonArray top;
+        for(int i=0;i<w*h;i++)if(anomalous[i]){
+            if(i%4096==0)tick(99);
+            ++clusters;anomalous[i]=0;queue.clear();queue.push_back(i);
+            int x0=i%w,x1=x0,y0=i/w,y1=y0;
+            for(size_t j=0;j<queue.size();j++){
+                int x=queue[j]%w,y=queue[j]/w;
+                x0=std::min(x0,x);x1=std::max(x1,x);y0=std::min(y0,y);y1=std::max(y1,y);
+                for(int v=std::max(y-1,0);v<=std::min(y+1,h-1);v++)
+                    for(int u=std::max(x-1,0);u<=std::min(x+1,w-1);u++){
+                        int k=v*w+u;if(anomalous[k]){anomalous[k]=0;queue.push_back(k);}
+                    }
+            }
+            int n=int(queue.size());largest=std::max(largest,n);
+            if(top.size()<20||n>top.last().toObject()["pixels"].toInt()){
+                int k=0;while(k<top.size()&&top.at(k).toObject()["pixels"].toInt()>=n)++k;
+                top.insert(k,QJsonObject{{"pixels",n},{"boundsColRow1",QJsonArray{x0+1,y0+1,x1+1,y1+1}}});
+                if(top.size()>20)top.removeLast();
+            }
+        }
+        comparison["clusterCount"]=clusters;comparison["largestCluster"]=largest;
+        comparison["clusterRule"]="abs(delta)>1 rad, 8-connected";comparison["topClusters"]=top;
     }
     stage::publish(QDir(dir.path()),"geocoded","GeocodedPhase",fi.absoluteFilePath(),false,bands,
         {{"comparison",comparison},{"width",w},{"height",h},{"validPixels",valid},{"interpolatedPixels",blended},{"polarization",pol},

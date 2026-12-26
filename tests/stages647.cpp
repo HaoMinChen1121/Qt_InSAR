@@ -23,6 +23,22 @@ int main(int argc,char** argv){
     auto product=QsarIO::read(path);
     stage::ensure(product.bands.size()>=4,"Missing bands");
     for(auto b:product.bands)stage::ensure(QFileInfo(b.file).isFile(),b.file);
+    if(QString(argv[2])=="filter"){
+        QTemporaryDir exportDir;
+        for(auto n:{"index","offset"}){
+            auto aux=root+"/geocoded/S1_VV_radar_"+n+".tif";
+            QDir().mkpath(QFileInfo(aux).absolutePath());
+            stage::ensure(QFile::copy(root+"/radar/S1_VV_coh.tif",aux),aux);
+        }
+        auto copy=QFileInfo(stage::portable(path,exportDir.path())).dir();
+        auto lookup=provenance::resolve(copy,stage::read(copy.filePath("filtered_quality.json")),"radarLookup");
+        stage::ensure(lookup==copy.filePath("S1_VV_radar_index.tif")&&copy.exists("S1_VV_radar_offset.tif"),lookup);
+    }
+    if(QString(argv[2])=="geo"){
+        QTemporaryDir exportDir;
+        auto copy=stage::portable(path,exportDir.path());
+        for(auto b:QsarIO::read(copy).bands)stage::ensure(QFileInfo(b.file).isFile(),b.file);
+    }
     qInfo()<<path<<stage::archive(path);
  }catch(std::exception& e){qWarning()<<e.what();return 1;}
 }

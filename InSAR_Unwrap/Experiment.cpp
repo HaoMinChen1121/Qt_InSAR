@@ -1,3 +1,4 @@
+#include "../Qt_InSAR/domain/PhaseScope.h"
 #include "Experiment.h"
 #include "../Qt_InSAR/domain/Provenance.h"
 #include "../Qt_InSAR/algorithms/QualityUnwrap.h"
@@ -117,6 +118,7 @@ static QString one(const Options& o,const std::atomic_bool& stop,bool radar=fals
     tick(5);
     Grid grid;grid.radar=radar;
     auto p=grid.load(o.phase),c=grid.load(o.coherence),v=radar&&(!production||o.validity.isEmpty())?Vec(p.size(),1):grid.load(o.validity);
+    auto scope=phaseScope::measure(p.data(),c.data(),v.data(),grid.w,grid.h,o.threshold);
     int waterSamples=0;double waterPower=0;
     int n=int(p.size()),land=0,excluded=0,eligible=0;
     if(radarMask)require(radarMask->size()==p.size(),"Radar dimensions changed");
@@ -277,6 +279,7 @@ static QString one(const Options& o,const std::atomic_bool& stop,bool radar=fals
             if(o.diagnostics)grid.save(file("radar_support.tif"),support.data(),GDT_Byte);
         }
         for(auto key:{"forestPixels","forestCoverage","forestRewrapRMSE","snaphuMinusForest","asf"})report.remove(key);
+        report["commonScope"]=scope;
         report["version"]=INSAR_VERSION;report["algorithm"]="SNAPHU";report["mapGrid"]=!radar;
         report["coherenceMin"]=o.threshold;report["regions"]=ids.size();report["kept"]=count;
         report["rewrapRmseRad"]=std::sqrt(ss/count);report["filter"]=o.filterHistory;
