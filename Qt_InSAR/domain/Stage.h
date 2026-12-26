@@ -39,6 +39,42 @@ inline void publish(QDir dir,QString name,QString kind,QString source,bool radar
     provenance::stamp(dir,root,kind,source,radar);
     save(dir.filePath(name+".qsar"),root);
 }
+// Export just the selected stage, never recursively copy directories from a manifest.
+inline QString portable(QString product,QString dest){
+    QFileInfo info(product);
+    auto root=read(product);
+    auto kind=info.completeBaseName();
+    ensure(QStringList{"filtered","unwrapped","geocoded"}.contains(kind)&&root["format"].toString()=="QSAR-1.0","Unsupported product");
+    auto quality=kind=="unwrapped"?QString("unwrap_quality.json"):kind+"_quality.json";
+    auto report=read(info.dir().filePath(quality));
+    auto bands=root["bands"].toArray();
+    ensure(!bands.isEmpty()&&!report.isEmpty(),"Incomplete metadata");
+    QTemporaryDir out(QDir(dest).filePath("QSAR_"+kind+"_XXXXXX"));
+    ensure(out.isValid(),"Cannot create destination");
+    auto copy=[&](QFileInfo from){
+        ensure(from.isFile()&&!from.isSymLink()&&QFile::copy(from.absoluteFilePath(),out.filePath(from.fileName()))&&
+               QFileInfo(out.filePath(from.fileName())).size()==from.size(),from.absoluteFilePath());
+    };
+    for(auto b:bands){
+        auto n=b.toObject()["file"].toString();
+        ensure(n==QFileInfo(n).fileName()&&!n.contains(':')&&n.endsWith(".tif",Qt::CaseInsensitive),"Expected local TIFF");
+        copy(QFileInfo(info.dir(),n));
+    }
+    for(auto obj:{&report,&root}){
+        obj->remove("sourceRelative");obj->remove("sourceProductRelative");
+        obj->insert("copiedFrom",info.absoluteFilePath());
+    }
+    if(!report["mapGrid"].toBool()&&!report["radarLookup"].toString().isEmpty()){
+        auto lut=provenance::resolve(info.dir(),report,"radarLookup");
+        ensure(lut.endsWith("_radar_index.tif"),"Unexpected lookup name");
+        copy(QFileInfo(lut));
+        report["radarLookupRelative"]=QFileInfo(lut).fileName();
+        auto off=lut.left(lut.size()-9)+"offset.tif";
+        if(QFileInfo::exists(off))copy(QFileInfo(off));
+    }
+    auto path=out.filePath(info.fileName());
+    save(out.filePath(quality),report);save(path,root);out.setAutoRemove(false);return path;
+}
 inline QString archive(QString product,QStringList additional={}){
     QStringList roots{QFileInfo(product).absolutePath()};
     for(const auto& p:additional)roots<<QFileInfo(p).absolutePath();

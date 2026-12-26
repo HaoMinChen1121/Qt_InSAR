@@ -16,6 +16,23 @@ inline QString resolve(QDir here,const QJsonObject& data,QString key){
     }
     return data[key].toString();
 }
+inline QStringList trace(QDir dir,QJsonObject data){
+    QStringList seen;
+    for(int i=0;i<10;++i){
+        auto key=data["source"].toString().isEmpty()?"sourceProduct":"source";
+        auto path=resolve(dir,data,key);if(path.isEmpty())break;
+        QFileInfo info(path);
+        if(seen.contains(path))break;
+        if(!info.isFile()){seen<<QString("缺失 · ")+path;break;}
+        seen<<path;
+        dir=info.dir();
+        if(path.endsWith("_unw_phase.tif"))path=dir.filePath("unwrap_quality.json");
+        else if(!path.endsWith(".qsar",Qt::CaseInsensitive))break;
+        QFile f(path);if(f.size()>8388608||!f.open(QIODevice::ReadOnly))break;
+        data=QJsonDocument::fromJson(f.readAll()).object();
+    }
+    return seen;
+}
 inline void stamp(QDir dir,QJsonObject& data,QString type,QString source,bool radar){
     data["version"]=INSAR_VERSION;data["softwareVersion"]=INSAR_VERSION;
     data["productType"]=type;data["coordinateDomain"]=type=="Interferogram"?"mixed":radar?"radar":"map";

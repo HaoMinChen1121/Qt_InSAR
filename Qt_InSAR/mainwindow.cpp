@@ -1,4 +1,8 @@
 #include <QTabWidget>
+#include <QApplication>
+#include <QClipboard>
+#include <QMenu>
+#include "ui/RadarPreview.h"
 #include <QTreeWidget>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -67,7 +71,7 @@ MainWindow::~MainWindow() = default;
 
 void MainWindow::initUI()
 {
-    setWindowTitle(QStringLiteral("InSAR数据处理系统[*]"));
+    setWindowTitle(QStringLiteral("InSAR数据处理系统  V" INSAR_VERSION "[*]"));
     setWindowModified(true);
     setWindowIcon(QIcon(":/icon/icon/InSar.svg"));
 
@@ -207,7 +211,9 @@ void MainWindow::initOverviewPanel()
 
     mOverviewWidget = new OverviewWidget(mOverviewDock);
     mOverviewWidget->setMainCanvas(mMapCanvasWidget->mapCanvas());
-    mOverviewDock->setWidget(mOverviewWidget);
+    auto stack=new QStackedWidget(mOverviewDock);
+    stack->setObjectName("overviewStack");stack->addWidget(mOverviewWidget);
+    mOverviewDock->setWidget(stack);
 
     addDockWidget(Qt::LeftDockWidgetArea, mOverviewDock);
 
@@ -244,7 +250,20 @@ void MainWindow::initSarMetadataPanel()
     mPhaseDock->setObjectName("PhaseMetadataDock");
     mPhaseInfo=new QTreeWidget(mPhaseDock);
     mPhaseInfo->setHeaderLabels({"属性","值"});
-    mPhaseInfo->setRootIsDecorated(false);
+    mPhaseInfo->setRootIsDecorated(true);
+    mPhaseInfo->setIndentation(13);
+    mPhaseInfo->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(mPhaseInfo,&QTreeWidget::customContextMenuRequested,this,[this](QPoint p){
+        auto item=mPhaseInfo->itemAt(p);if(!item)return;
+        QMenu menu;auto copy=menu.addAction(tr("复制属性值"));auto all=menu.addAction(tr("复制全部属性"));
+        auto choice=menu.exec(mPhaseInfo->viewport()->mapToGlobal(p));
+        if(choice==copy)QApplication::clipboard()->setText(item->text(1));
+        if(choice==all){
+            QStringList lines;
+            for(QTreeWidgetItemIterator it(mPhaseInfo);*it;++it)lines<<(*it)->text(0)+"\t"+(*it)->text(1);
+            QApplication::clipboard()->setText(lines.join("\n"));
+        }
+    });
     mPhaseInfo->setColumnWidth(0,142);
     mPhaseInfo->setAlternatingRowColors(true);
     mPhaseDock->setWidget(mPhaseInfo);
@@ -281,20 +300,45 @@ bool MainWindow::showPhaseMetadata(const QString& path){
     }
     if(doc.isEmpty())return false;
     mPhaseInfo->clear();
+    QTreeWidgetItem* group=nullptr;
+    auto section=[&](QString title,bool expanded=true){
+        group=new QTreeWidgetItem(mPhaseInfo,QStringList{title});
+        group->setFirstColumnSpanned(true);group->setExpanded(expanded);
+        group->setBackground(0,QColor("#dbeaf4"));
+    };
+    section(tr("产品信息"));
     auto add=[&](QString k,QJsonValue v){
         if(v.isUndefined()||v.isNull())return;
         auto value=v.isDouble()?QString::number(v.toDouble(),'g',8):v.toString();
         if(value.isEmpty())value=QStringLiteral("未记录");
-        auto row=new QTreeWidgetItem(mPhaseInfo,{k,value});
+        auto row=new QTreeWidgetItem(group,{k,value});
         row->setToolTip(1,value);
     };
-    add("产品",filtered?"雷达滤波":geo?"地理编码":unwrap?"解缠相位":"干涉图");add("极化",pol);add("版本",doc["version"]);
+    add("产品",filtered?"雷达滤波":geo?"地理编码":unwrap?"解缠相位":"干涉图");add("极化",pol);add("产品生成版本",doc["version"]);add("软件版本",INSAR_VERSION);
     add("文件",file.fileName());
+    auto keyLegend=radarPreview::legend(file.fileName());
+    if(!keyLegend.isEmpty()){
+        section(tr("类别图例"));
+        for(auto t:keyLegend.split("  ",Qt::SkipEmptyParts)){
+            add(t.left(1),t.mid(1));
+            if(!file.fileName().contains("_conncomp")&&!file.fileName().contains("_components")){
+                auto row=group->child(group->childCount()-1);
+                row->setBackground(0,radarPreview::color(t.left(1).toInt()));row->setForeground(0,Qt::white);
+            }
+        }
+    }
+    section(tr("来源和处理历史"),false);
     add("来源",doc["source"]);add("生成时间 UTC",doc["created"]);
     for(auto step:doc["processingHistory"].toArray()){
         auto s=step.toObject();
         add("处理历史",s["stage"].toString()+" · "+s["version"].toString()+" · "+s["directory"].toString()+" · "+s["created"].toString());
     }
+    if(doc["processingHistory"].toArray().size()<2){
+        for(const auto& p:provenance::trace(folder,doc))add("来源回溯",p);
+    }
+    section(tr("处理参数与质量"));
+    auto scope=doc["commonScope"].toObject();
+    add("统一阈值",scope["threshold"]);add("统一合格像元",scope["pixels"]);add("统一残差点",scope["residues"]);
     if(filtered||geo){
         auto qa=doc["filterQuality"].toObject();
         add("共同有效像元",qa["commonPixels"]);add("滤波前残差点",qa["residuesBefore"]);
@@ -303,6 +347,8 @@ bool MainWindow::showPhaseMetadata(const QString& path){
         auto cmp=doc["comparison"].toObject();
         add("插值比例 (%)",cmp["interpolatedPercent"]);add("回退像元",cmp["fallbackPixels"]);
         add("相对最近邻 RMSE (rad)",cmp["rmseRad"]);add("差值超过 π",cmp["overPi"]);
+        add("P99 |差值| (rad)",cmp["p99Rad"]);add("异常簇数",cmp["clusterCount"]);add("最大簇像元",cmp["largestCluster"]);
+        section(tr("网格与算法"));
         add("宽度",doc["width"]);add("高度",doc["height"]);add("滤波",doc["filter"]);
         add("α",doc["filterAlpha"]);add("FFT",doc["filterWindow"]);add("插值方法",doc["method"]);
         add("有效像元",doc["validPixels"]);add("插值像元",doc["interpolatedPixels"]);
@@ -338,7 +384,7 @@ bool MainWindow::showPhaseMetadata(const QString& path){
         add("加密后 RMS (rad)",audit["adaptiveAfter"].toObject()["rmseRad"]);
         add("加密后最大值 (rad)",audit["adaptiveAfter"].toObject()["maxAbsRad"]);
     }
-    add("质量报告",report.fileName());
+    section(tr("文件路径"),false);add("数据",file.absoluteFilePath());add("质量报告",report.fileName());
     mPhaseDock->show();mPhaseDock->raise();return true;
 }
 
@@ -759,6 +805,16 @@ void MainWindow::createCategoryFilterUnwrap(SARibbonCategory* page)
         try{QMessageBox::information(this,tr("质量包已生成"),stage::archive(files.first(),files));}
         catch(const std::exception& e){QMessageBox::warning(this,tr("导出失败"),QString::fromUtf8(e.what()));}
     });
+    auto transfer=createAction(tr("复制产品"),":/icon/icon/save.svg","portable649");
+    pnlInput->addSmallAction(transfer);
+    connect(transfer,&QAction::triggered,this,[this](){
+        auto f=QFileDialog::getOpenFileName(this,tr("选择要复制的产品"),{},tr("产品 (filtered.qsar unwrapped.qsar geocoded.qsar)"));
+        if(f.isEmpty())return;
+        auto dest=QFileDialog::getExistingDirectory(this,tr("选择目标位置（复制当前阶段、报告和雷达定位表）"));
+        if(dest.isEmpty())return;
+        try{QMessageBox::information(this,tr("复制完成"),stage::portable(f,dest));}
+        catch(const std::exception& e){QMessageBox::warning(this,tr("复制失败"),QString::fromUtf8(e.what()));}
+    });
     auto cleanup=createAction(tr("清理成果"),":/icon/icon/folder-stats.svg","cleanup648");
     pnlInput->addSmallAction(cleanup);
     connect(cleanup,&QAction::triggered,this,[this](){
@@ -781,7 +837,13 @@ void MainWindow::createCategoryFilterUnwrap(SARibbonCategory* page)
             }
         }
         if(paths.isEmpty()){QMessageBox::information(this,tr("清理"),tr("没有可清理的缓存，或目录包含其他文件。"));return;}
-        if(QMessageBox::warning(this,tr("移至回收站"),tr("请确认产品已从图层移除、无任务或工程引用。目录将整组移至回收站。继续？\n%1").arg(paths.join("\n")),QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+        qint64 bytes=0;
+        for(auto path:paths){
+            if(QFileInfo(path).isDir()){
+                for(auto e:QDir(path).entryInfoList(QDir::Files|QDir::Hidden))bytes+=e.size();
+            }else bytes+=QFileInfo(path).size();
+        }
+        if(QMessageBox::warning(this,tr("移至回收站 · %1 MiB").arg(bytes/1048576.,0,'f',2),tr("请确认产品已从图层移除、无任务或工程引用。目录将整组移至回收站。继续？\n%1").arg(paths.join("\n")),QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
         for(auto path:paths)if(!QFile::moveToTrash(path)){
             QMessageBox::warning(this,tr("无法移至回收站"),path);return;
         }

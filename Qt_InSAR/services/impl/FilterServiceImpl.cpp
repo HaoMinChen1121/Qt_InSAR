@@ -1,3 +1,4 @@
+#include "domain/PhaseScope.h"
 #include "FilterServiceImpl.h"
 #include "domain/Stage.h"
 
@@ -123,9 +124,23 @@ void FilterServiceImpl::execute(){
             qa["cellEdgeRmsAfterRad"]=std::sqrt(grad1/edges);
             if(before)qa["residueReductionPercent"]=100.*(before-after)/before;
         }
+        auto readGrid=[&](QString key){
+            std::vector<float> values(w*h,1.f);
+            auto path=dir.filePath(prefix+key+".tif");
+            if(!QFileInfo::exists(path)&&key=="validity")return values;
+            DS d(static_cast<GDALDataset*>(GDALOpen(path.toUtf8(),GA_ReadOnly)),GDALClose);
+            check(d&&d->GetRasterCount()==1&&d->GetRasterXSize()==w&&d->GetRasterYSize()==h&&
+                d->GetRasterBand(1)->RasterIO(GF_Read,0,0,w,h,values.data(),w,h,GDT_Float32,0,0)==CE_None);
+            return values;
+        };
+        auto coherence=readGrid("coh"),validity=readGrid("validity");
+        auto scope=phaseScope::measure(phase.data(),coherence.data(),validity.data(),w,h,mParams.coherenceThreshold);
+        for(int i=0;i<w*h;i++)if(phase[i]!=-9999)phase[i]=std::arg(raw[i]);
+        auto pre=phaseScope::measure(phase.data(),coherence.data(),validity.data(),w,h,mParams.coherenceThreshold);
+        scope["residuesBefore"]=pre["residues"].toInt();
         stage::publish(QDir(dir.path()),"filtered","FilteredPhase",mParams.inputProductId,true,bands,
             {{"polarization",pol},{"width",w},{"height",h},{"filter","Goldstein"},
-             {"filterQuality",qa},{"filterAlpha",mParams.goldsteinAlpha},{"filterWindow",mParams.goldsteinWindowSize},
+             {"commonScope",scope},{"filterQuality",qa},{"filterAlpha",mParams.goldsteinAlpha},{"filterWindow",mParams.goldsteinWindowSize},
              {"radarLookup",parent.filePath("geocoded/"+prefix+"radar_index.tif")},{"unit","rad"}});
         check(true);
         dir.setAutoRemove(false);

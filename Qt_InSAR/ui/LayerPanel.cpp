@@ -151,7 +151,8 @@ void LayerPanel::registerRadar(QString product,QStringList paths,bool activate){
         if(top->data(0,RadarRole).toString()==product){delete top;break;}
     }
     auto group=new QTreeWidgetItem;
-    group->setText(1,QFileInfo(product).dir().dirName());group->setText(2,tr("雷达"));
+    auto productName=QFileInfo(product).fileName();
+    group->setText(1,(productName=="filtered.qsar"?tr("滤波"):productName=="unwrapped.qsar"?tr("解缠"):tr("干涉图"))+" · "+QFileInfo(product).dir().dirName().right(6));group->setText(2,tr("雷达"));
     group->setToolTip(1,product);group->setData(0,RadarRole,product);
     group->setFlags(Qt::ItemIsEnabled|Qt::ItemIsSelectable);
     group->setBackground(1,QColor("#d9efed"));
@@ -165,6 +166,10 @@ void LayerPanel::registerRadar(QString product,QStringList paths,bool activate){
             n.contains("mask")||n.contains("validity")?tr("掩膜"):
             n.contains("_coh")?tr("相干性"):n.contains("_corr")?tr("集中度"):tr("相位"));
         item->setData(0,RadarRole,path);item->setFlags(Qt::ItemIsEnabled|Qt::ItemIsSelectable);
+    }
+    for(int i=0;i<group->childCount();++i){
+        auto b=group->child(i);
+        b->setText(1,b->text(1).section('_',1,1)+" "+(b->text(1).contains("filtered")?tr("滤波"):QString())+b->text(2));
     }
     group->setExpanded(activate);
     if(activate)mTree->setCurrentItem(group->child(0));
@@ -354,7 +359,16 @@ void LayerPanel::onLayerLoaded(const QString& id, const QString& name,
     auto* item = new QTreeWidgetItem();
     item->setCheckState(0, visible?Qt::Checked:Qt::Unchecked);
     item->setText(1, name);
+    item->setToolTip(1,name);
     item->setText(2, type);
+    if(!groupName.isEmpty()&&name.startsWith("S1_")){
+        QString label=type;
+        if(name.contains("_color"))label=tr("彩色干涉图");
+        else if(name.contains("_corr"))label=tr("集中度");
+        else if(name.contains("_unw_phase"))label=tr("解缠相位");
+        else if(name.contains("_wrapped_phase"))label=tr("缠绕相位");
+        item->setText(1,name.section('_',1,1)+" "+label);
+    }
     item->setData(0, Qt::UserRole, id);
     item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
 
