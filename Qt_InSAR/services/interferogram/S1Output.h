@@ -258,7 +258,7 @@ inline QJsonObject process(std::vector<Scene> scenes,const QString& pol,const QS
         {"geotransform",QJsonArray{map.gt[0],map.gt[1],0,map.gt[3],0,map.gt[5]}},
         {"validMapPixels",valid},{"meanRadarCoherence",products.mean},{"validRadarCells",products.valid}};
     record["radarLookup"]=geo+"_radar_index.tif";
-    record["version"]="6.4.3";
+    record["version"]="6.4.4";
     record["referenceChecks"]=ref.audit();
     if(ref.terrain){
         record["adaptiveTopo"]=QJsonObject{{"before",geo+"_topo_before_rad.tif"},

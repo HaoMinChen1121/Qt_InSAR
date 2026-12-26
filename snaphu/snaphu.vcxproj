@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" ToolsVersion="17.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{2EBD242F-3665-4B9A-8E4E-CCBA951DFDC3}</ProjectGuid>
+    <Keyword>Win32Proj</Keyword>
+    <WindowsTargetPlatformVersion Condition="'$(Configuration)|$(Platform)' == 'Debug|x64'">10.0</WindowsTargetPlatformVersion>
+    <WindowsTargetPlatformVersion Condition="'$(Configuration)|$(Platform)' == 'Release|x64'">10.0</WindowsTargetPlatformVersion>
+    <QtMsBuild Condition="'$(QtMsBuild)'=='' OR !Exists('$(QtMsBuild)\qt.targets')">$(MSBuildProjectDirectory)\QtMsBuild</QtMsBuild>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <PlatformToolset>v143</PlatformToolset>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Release|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <PlatformToolset>v143</PlatformToolset>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+
+  <PropertyGroup>
+    <OutDir>$(SolutionDir)x64\$(Configuration)\</OutDir>
+    <IntDir>$(ProjectDir)obj\$(Configuration)\</IntDir>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(DisableCS2)'=='true'"><ClCompile><PreprocessorDefinitions>NO_CS2;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile></ItemDefinitionGroup>
+  <ItemDefinitionGroup><ClCompile><LanguageStandard_C>stdc17</LanguageStandard_C><PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;_CRT_NONSTDC_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions><Optimization>MaxSpeed</Optimization></ClCompile><Link><SubSystem>Console</SubSystem><StackReserveSize>16777216</StackReserveSize></Link></ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="..\third_party\snaphu-v2.0.7\src\snaphu_cost.c" />
+    <ClCompile Include="..\third_party\snaphu-v2.0.7\src\snaphu_io.c" />
+    <ClCompile Include="..\third_party\snaphu-v2.0.7\src\snaphu_cs2.c" />
+    <ClCompile Include="..\third_party\snaphu-v2.0.7\src\snaphu_solver.c" />
+    <ClCompile Include="..\third_party\snaphu-v2.0.7\src\snaphu_tile.c" />
+    <ClCompile Include="..\third_party\snaphu-v2.0.7\src\snaphu_util.c" />
+    <ClCompile Include="..\third_party\snaphu-v2.0.7\src\snaphu.c" />
+    <ClInclude Include="..\third_party\snaphu-v2.0.7\src\snaphu.h" />
+    <ClInclude Include="..\third_party\snaphu-v2.0.7\src\snaphu_cs2types.h" />
+    <ClInclude Include="..\third_party\snaphu-v2.0.7\src\wincompat.h" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>
