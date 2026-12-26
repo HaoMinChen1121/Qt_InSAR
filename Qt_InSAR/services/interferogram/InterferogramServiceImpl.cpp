@@ -1,3 +1,4 @@
+#include "domain/Version.h"
 #include "InterferogramServiceImpl.h"
 #include "PipelineContext.h"
 #include "steps/IfgGenerator.h"
@@ -316,7 +317,7 @@ void InterferogramServiceImpl::execute()
             s1ifg::check(!mCancelled,"Cancelled");
             qsar.stages<<"deburst"<<"merge"<<"geocode";
             auto& rec=qsar.history.last();
-            rec.softwareVersion="6.4.3";
+            rec.softwareVersion=INSAR_VERSION;
             rec.params.remove("phaseAlign");rec.params.remove("dcMode");rec.params.remove("seamDebug");
             rec.params.insert("demPath",mParams.demPath);
             rec.params.insert("goldsteinAlpha",0.6);

@@ -1,3 +1,4 @@
+#include "domain/Version.h"
 #include "QsarIO.h"
 
 #include <QFile>
@@ -10,7 +11,7 @@
 #include <QDebug>
 
 QString QsarIO::mLastError;
-const char* QsarIO::kSoftwareVersion = "2.0";
+const char* QsarIO::kSoftwareVersion = INSAR_VERSION;
 
 namespace {
 
@@ -76,6 +77,7 @@ bool QsarIO::write(const QString& filePath, const QsarProduct& product)
     root["schemaVersion"] = product.schemaVersion.isEmpty()
         ? QStringLiteral("2.0") : product.schemaVersion;
     root["productType"] = product.productType;
+    root["softwareVersion"]=INSAR_VERSION;
     root["created"] = product.created;
     root["sourceMaster"] = product.sourceMaster;
     root["sourceSlave"] = product.sourceSlave;

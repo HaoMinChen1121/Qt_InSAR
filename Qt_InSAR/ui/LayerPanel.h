@@ -31,7 +31,7 @@ signals:
 
 public slots:
     void onLayerLoaded(const QString& id, const QString& name, const QString& type,
-                       const QString& groupName = QString());
+                       const QString& groupName = QString(), bool visible=true);
     void onLayerRemoved(const QString& id);
     void onLayerError(const QString& errorMsg);
     void onAddLayer();

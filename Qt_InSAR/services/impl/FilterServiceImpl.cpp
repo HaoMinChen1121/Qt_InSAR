@@ -1,4 +1,5 @@
 #include "FilterServiceImpl.h"
+#include "domain/Stage.h"
 
 #include "domain/product/ProductManager.h"
 #include "domain/SarComplexTypes.h"
@@ -63,7 +64,7 @@ void FilterServiceImpl::execute(){
         }
         QString path=mParams.outputDir.isEmpty()?QFileInfo(mParams.inputProductId).absolutePath()+"/filter":mParams.outputDir;
         check(QDir().mkpath(path));
-        QTemporaryDir dir(path+"/filter_XXXXXX");check(dir.isValid());
+        QTemporaryDir dir(path+"/S1_FLT_XXXXXX");check(dir.isValid());
         QString base=dir.path()+"/S1_"+mParams.polarization+"_ifg_filtered";
         auto save=[&](QString file,GDALDataType type,void* data){
             auto driver=GetGDALDriverManager()->GetDriverByName("GTiff");check(driver!=nullptr);
@@ -76,8 +77,28 @@ void FilterServiceImpl::execute(){
         };
         if(mParams.saveComplex)save(base+".tif",GDT_CFloat32,filtered.data());
         save(base+"_phase.tif",GDT_Float32,phase.data());
+        const QString pol=mParams.polarization,prefix="S1_"+pol+"_";
+        const auto parent=QFileInfo(mParams.inputProductId).absoluteDir();
+        QJsonArray bands;
+        auto add=[&](QString file,QString type,bool visible=false){
+            bands.append(stage::band(file,pol,type,w,h,visible));
+        };
+        add(prefix+"ifg_filtered_phase.tif","phase",true);
+        if(mParams.saveComplex)add(prefix+"ifg_filtered.tif","complex");
+        for(QString key:QStringList{"coh","corr","validity"}){
+            QString file=prefix+key+".tif",source=parent.filePath("radar/"+file);
+            if(!QFileInfo(source).isFile()&&key!="coh")continue;
+            stage::ensure(QFile::copy(source,dir.filePath(file)),source);
+            add(file,key=="coh"?"coherence":key=="corr"?"phase_concentration":"validity");
+        }
+        check(true);
+        stage::publish(QDir(dir.path()),"filtered","FilteredPhase",mParams.inputProductId,true,bands,
+            {{"polarization",pol},{"width",w},{"height",h},{"filter","Goldstein"},
+             {"filterAlpha",mParams.goldsteinAlpha},{"filterWindow",mParams.goldsteinWindowSize},
+             {"radarLookup",parent.filePath("geocoded/"+prefix+"radar_index.tif")},{"unit","rad"}});
+        check(true);
         dir.setAutoRemove(false);
-        output=base+"_phase.tif";
+        output=dir.filePath("filtered.qsar");
     }catch(const std::exception& e){emit errorOccurred(QString::fromUtf8(e.what()));}
     mRunning=false;
     emit finished(!output.isEmpty(),output);

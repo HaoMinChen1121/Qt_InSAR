@@ -1,3 +1,4 @@
+#include "domain/Version.h"
 #include <QJsonArray>
 #pragma once
 #include "QualityUnwrap.h"
@@ -159,7 +160,7 @@ inline QString run(const UnwrappingParams& p,const Progress& progress){
     info["localEdges"]=allEdges;
     info["localCycleCandidates"]=allCandidates;
     info["belowMinimum"]=r.eligible-r.independentKept;
-    info["version"]="6.4.3";
+    info["version"]=INSAR_VERSION;
     info["minimumRegionSize"]=p.minRegionSize;
     info["reasonCounts"]=causes;
     info["cycleCandidateEdges"]=candidates;

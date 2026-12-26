@@ -27,6 +27,8 @@
 #include "ui/Interferogram/InterferogramDialog.h"
 #include "ui/BurstExtract/BurstExtractDialog.h"
 #include "ui/Filter/FilterUnwrappingDialog.h"
+#include "domain/Stage.h"
+#include <QCheckBox>
 #include "ui/Geocoding/GeocodingDialog.h"
 #include "ui/Deformation/DeformationDialog.h"
 #include "ui/SlcMetadataDialog.h"
@@ -235,7 +237,7 @@ void MainWindow::initSarMetadataPanel()
     mTerrainDock->setWidget(mTerrainPanel);
     addDockWidget(Qt::RightDockWidgetArea,mTerrainDock);
     tabifyDockWidget(mSarMetadataDock,mTerrainDock);
-    mPhaseDock=new QDockWidget(QStringLiteral("干涉与解缠元数据"),this);
+    mPhaseDock=new QDockWidget(QStringLiteral("处理产品元数据"),this);
     mPhaseDock->setObjectName("PhaseMetadataDock");
     mPhaseInfo=new QTreeWidget(mPhaseDock);
     mPhaseInfo->setHeaderLabels({"属性","值"});
@@ -259,13 +261,14 @@ bool MainWindow::showPhaseMetadata(const QString& path){
     const QFileInfo file(path);
     if(!file.fileName().startsWith("S1_"))return false;
     auto folder=file.dir();
+    const bool filtered=folder.exists("filtered_quality.json"),geo=folder.exists("geocoded_quality.json");
     const bool unwrap=folder.exists("unwrap_quality.json");
-    if(!unwrap && !folder.exists("ifg_geometry.json"))folder.cdUp();
-    QFile report(folder.filePath(unwrap?"unwrap_quality.json":"ifg_geometry.json"));
+    if(!filtered&&!geo&&!unwrap && !folder.exists("ifg_geometry.json"))folder.cdUp();
+    QFile report(folder.filePath(filtered?"filtered_quality.json":geo?"geocoded_quality.json":unwrap?"unwrap_quality.json":"ifg_geometry.json"));
     if(!report.open(QIODevice::ReadOnly))return false;
     auto doc=QJsonDocument::fromJson(report.readAll()).object();
     const auto pol=file.fileName().section('_',1,1);
-    if(!unwrap){
+    if(!unwrap&&!geo&&!filtered){
         QJsonObject selected;
         for(auto item:doc["products"].toArray())
             if(item.toObject()["polarization"].toString()==pol)selected=item.toObject();
@@ -274,18 +277,29 @@ bool MainWindow::showPhaseMetadata(const QString& path){
     if(doc.isEmpty())return false;
     mPhaseInfo->clear();
     auto add=[&](QString k,QJsonValue v){
+        if(v.isUndefined()||v.isNull())return;
         auto value=v.isDouble()?QString::number(v.toDouble(),'g',8):v.toString();
         if(value.isEmpty())value=QStringLiteral("未记录");
         auto row=new QTreeWidgetItem(mPhaseInfo,{k,value});
         row->setToolTip(1,value);
     };
-    add("产品",unwrap?"解缠相位":"干涉图");add("极化",pol);add("版本",doc["version"]);
+    add("产品",filtered?"雷达滤波":geo?"地理编码":unwrap?"解缠相位":"干涉图");add("极化",pol);add("版本",doc["version"]);
     add("文件",file.fileName());
-    if(unwrap){
+    add("来源",doc["source"]);add("生成时间 UTC",doc["created"]);
+    if(filtered||geo){
+        add("宽度",doc["width"]);add("高度",doc["height"]);add("滤波",doc["filter"]);
+        add("α",doc["filterAlpha"]);add("FFT",doc["filterWindow"]);add("插值方法",doc["method"]);
+        add("有效像元",doc["validPixels"]);add("插值像元",doc["interpolatedPixels"]);
+        add("坐标系",doc["crs"]);add("定位索引",doc["radarLookup"]);
+    }else if(unwrap){
+        add("水体",doc["waterPixels"]);add("未知",doc["unknownPixels"]);add("掩膜",doc["validityMode"]);
+        add("水域估计视数（诊断）",doc["looksEstimate"]);add("耗时 (ms)",doc["elapsedMs"]);
+        add("正残差点",doc["positiveResidues"]);add("负残差点",doc["negativeResidues"]);
+        add("改进次数",doc["network"].toObject()["completedImprovements"]);
         if(doc.contains("algorithm")){
             add("算法",doc["algorithm"]);add("初始化",doc["init"]);add("代价模型",doc["costModel"]);
             add("假设独立视数",doc["looksAssumed"]);add("滤波",doc["filter"]);
-            add("可靠覆盖率 (%)",100*doc["snaphuCoverage"].toDouble());add("排除像元",doc["excludedPixels"]);
+            if(doc.contains("snaphuCoverage"))add("可靠覆盖率 (%)",100*doc["snaphuCoverage"].toDouble());add("排除像元",doc["excludedPixels"]);
             add("终止代价",doc["network"].toObject()["finalCost"]);
         }
         add("坐标",doc["mapGrid"].toBool()?"地图":"雷达");
@@ -298,6 +312,7 @@ bool MainWindow::showPhaseMetadata(const QString& path){
         if(doc.contains("cycleClusters"))add("全部候选簇",doc["cycleClusters"].toArray().size());
         if(doc.contains("localOutput"))add("局部相位说明","每域独立零点，禁止直接跨域比较");
     }else{
+        add("滤波",doc["filter"]);add("α",doc["filterAlpha"]);add("FFT",doc["filterWindow"]);
         add("EPSG",doc["epsg"]);add("距离向多视",doc["rangeLooks"]);add("方位向多视",doc["azimuthLooks"]);
         add("垂直基线 (m)",doc["perpendicularM"]);add("相位参考",doc["phaseReference"]);
         add("地图相干性均值",doc["meanMapCoherence"]);add("相位集中度均值",doc["meanMapCorr"]);
@@ -619,6 +634,8 @@ void MainWindow::createCategoryInterferogram(SARibbonCategory* page)
     mIfgAzSpin->setPrefix(QStringLiteral("Az: "));
     pnlIfg->addSmallWidget(mIfgAzSpin);
 
+    auto prefilter=new QCheckBox(tr("生成时用 Goldstein"),this);
+    prefilter->setChecked(true);pnlIfg->addSmallWidget(prefilter);
     SARibbonPanel* pnlFlat = page->addPanel(QStringLiteral("平地效应"));
     QComboBox* refCombo = new QComboBox(this);
     refCombo->addItems({QStringLiteral("椭球面"), QStringLiteral("外部 DEM"), QStringLiteral("不补偿")});
@@ -642,7 +659,8 @@ void MainWindow::createCategoryInterferogram(SARibbonCategory* page)
     QAction* actExecIfg = createAction(QStringLiteral("生成干涉图"),
                                         ":/icon/icon/folder-cog.svg", "actExecIfg");
     pnlExec->addLargeAction(actExecIfg);
-    connect(actExecIfg, &QAction::triggered, this, [this]() {
+    connect(actExecIfg, &QAction::triggered, this, [this,prefilter]() {
+        mIfgParams.prefilter=prefilter->isChecked();
         mIfgParams.rangeLooks = mIfgRgSpin->value();
         mIfgParams.azimuthLooks = mIfgAzSpin->value();
         if (mIfgParams.masterQsarPath.isEmpty() || mIfgParams.slaveQsarPath.isEmpty()) {
@@ -675,17 +693,21 @@ void MainWindow::createCategoryFilterUnwrap(SARibbonCategory* page)
 {
     // ── Panel 1: 输入产品 (Product 驱动: 选干涉产品 qsar) ──
     SARibbonPanel* pnlInput = page->addPanel(QStringLiteral("输入产品"));
-    QAction* actPickIfg = createAction(QStringLiteral("干涉产品\n(点击选择)"),
+    QAction* actPickIfg = createAction(QStringLiteral("干涉或滤波\n选择产品"),
                                         ":/icon/icon/folder-stats.svg", "actPickIfg");
     pnlInput->addLargeAction(actPickIfg);
     connect(actPickIfg, &QAction::triggered, this, [this]() {
         const QString path = QFileDialog::getOpenFileName(
-            this, QStringLiteral("选择干涉图产品 (qsar)"),
+            this, QStringLiteral("选择干涉图或滤波产品 (qsar)"),
             QString(), QStringLiteral("QSAR 产品 (*.qsar)"));
         if (path.isEmpty()) return;
+        auto kind=stage::read(path)["productType"].toString();
+        if(kind!="Interferogram"&&kind!="FilteredPhase"){QMessageBox::warning(this,tr("输入"),tr("请选择干涉或滤波产品"));return;}
+        if(kind=="FilteredPhase")mUnwrapMethodCombo->setCurrentIndex(1);
+        mFilterProductLabel->setToolTip(path);
         mFilterUnwrapParams.inputProductId = path;
         mFilterProductLabel->setText(
-            QStringLiteral("输入: %1").arg(QFileInfo(path).fileName()));
+            QStringLiteral("输入: %1").arg(QFileInfo(path).dir().dirName()));
         // 从产品自描述刷新极化列表 (Product 驱动, 不硬编码; 默认全部极化)
         if (mAppController) {
             if(!mAppController->productManager()->registerProduct(path))return;
@@ -709,6 +731,14 @@ void MainWindow::createCategoryFilterUnwrap(SARibbonCategory* page)
     pnlInput->addSmallWidget(mFilterPolCombo);
 
     // ── Panel 2: 雷达网格滤波 ──
+    auto exportQA=createAction(tr("导出质量包"),":/icon/icon/folder-stats.svg","exportQA647");
+    pnlInput->addSmallAction(exportQA);
+    connect(exportQA,&QAction::triggered,this,[this](){
+        auto f=QFileDialog::getOpenFileName(this,tr("选择任务产品或质量报告"),{},tr("成果 (*.qsar *.json)"));
+        if(f.isEmpty())return;
+        try{QMessageBox::information(this,tr("质量包已生成"),stage::archive(f));}
+        catch(const std::exception& e){QMessageBox::warning(this,tr("导出失败"),QString::fromUtf8(e.what()));}
+    });
     SARibbonPanel* pnlFilt = page->addPanel(QStringLiteral("滤波"));
     mFilterMethodCombo = new QComboBox(this);
     mFilterMethodCombo->addItems({QStringLiteral("Goldstein")});
@@ -727,7 +757,7 @@ void MainWindow::createCategoryFilterUnwrap(SARibbonCategory* page)
     // ── Panel 3: 质量引导解缠 ──
     SARibbonPanel* pnlUnwrap = page->addPanel(QStringLiteral("相位解缠"));
     mUnwrapMethodCombo = new QComboBox(this);
-    mUnwrapMethodCombo->addItems({QStringLiteral("地图 · 已滤波"), QStringLiteral("雷达 · 已滤波"),QStringLiteral("雷达 · 重新滤波并解缠"),QStringLiteral("雷达 · 仅滤波")});
+    mUnwrapMethodCombo->addItems({QStringLiteral("地图 · 复用产品相位"), QStringLiteral("雷达 · 已滤波"),QStringLiteral("雷达 · 重新滤波并解缠"),QStringLiteral("雷达 · 仅滤波")});
     pnlUnwrap->addSmallWidget(mUnwrapMethodCombo);
     mSolver646=new QComboBox(this);
     mSolver646->addItems({"SNAPHU · DEFO","质量引导"});
@@ -763,7 +793,7 @@ void MainWindow::createCategoryFilterUnwrap(SARibbonCategory* page)
         }
         if (p.inputProductId.isEmpty()) {
             QMessageBox::warning(this, QStringLiteral("提示"),
-                QStringLiteral("请先选择干涉图产品 (qsar)"));
+                QStringLiteral("请先选择干涉图或滤波产品 (qsar)"));
             return;
         }
         mMonitorPanel->appendLog(QStringLiteral("滤波与解缠已启动..."), "#4A90D9");
@@ -818,10 +848,12 @@ void MainWindow::createCategoryGeocoding(SARibbonCategory* page)
     auto run=createAction(QStringLiteral("雷达解缠相位\n地理编码"),":/icon/icon/folder-cog.svg","actExecGeo");
     panel->addLargeAction(run);
     panel->addSmallWidget(new QLabel(QStringLiteral("沿用父干涉产品的轨道、地形与 UTM 网格"),this));
-    panel->addSmallWidget(new QLabel(QStringLiteral("最近邻采样，保留无效区，输出 GeoTIFF"),this));
-    connect(run,&QAction::triggered,this,[this](){
+    panel->addSmallWidget(new QLabel(QStringLiteral("分类波段最近邻 · 输出多波段 QSAR"),this));
+    auto smooth=new QCheckBox(tr("同连通域双线性插值（需新版偏移表）"),this);
+    panel->addSmallWidget(smooth);
+    connect(run,&QAction::triggered,this,[this,smooth](){
         auto path=QFileDialog::getOpenFileName(this,tr("选择雷达网格解缠相位"),{},tr("解缠相位 (*_unw_phase.tif)"));
-        if(mAppController && !path.isEmpty())mAppController->geocodeRadar(path);
+        if(mAppController && !path.isEmpty())mAppController->geocodeRadar(path,smooth->isChecked());
     });
 }
 

@@ -294,7 +294,7 @@ QTreeWidgetItem* LayerPanel::ensureGroup(const QString& groupName)
 
 // ── 图层加载 ──
 void LayerPanel::onLayerLoaded(const QString& id, const QString& name,
-                               const QString& type, const QString& groupName)
+                               const QString& type, const QString& groupName,bool visible)
 {
     // 检查重复
     for (int i = 0; i < mTree->topLevelItemCount(); ++i) {
@@ -306,7 +306,7 @@ void LayerPanel::onLayerLoaded(const QString& id, const QString& name,
     }
 
     auto* item = new QTreeWidgetItem();
-    item->setCheckState(0, Qt::Checked);
+    item->setCheckState(0, visible?Qt::Checked:Qt::Unchecked);
     item->setText(1, name);
     item->setText(2, type);
     item->setData(0, Qt::UserRole, id);

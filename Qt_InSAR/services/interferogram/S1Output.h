@@ -1,3 +1,4 @@
+#include "domain/Version.h"
 #pragma once
 #include "S1Radar.h"
 #include "algorithms/GoldsteinFilter.h"
@@ -54,6 +55,8 @@ inline int geocode(const Grid& g,Map& map,const Products& data,const std::vector
     std::vector<unsigned char> reason(w);
     auto lookup=create(base+"_radar_index.tif",w,h,GDT_Int32,&map);
     check(lookup->SetMetadataItem("RADAR_SHAPE",QString("%1x%2").arg(g.w).arg(g.h).toUtf8().constData())==CE_None,"Cannot write lookup dimensions");
+    auto offset=create(base+"_radar_offset.tif",w,h,GDT_Int16,&map,2);
+    std::vector<short> ox(w),oy(w);
     std::vector<int> index(w);
     auto coh=create(base+"_coherence.tif",w,h,GDT_Float32,&map);
     auto phase=create(base+"_wrapped_phase.tif",w,h,GDT_Float32,&map);
@@ -87,6 +90,7 @@ inline int geocode(const Grid& g,Map& map,const Products& data,const std::vector
         check(map.toEarth.ptr->Transform(w,x.data(),y.data(),z.data()),"UTM to ECEF failed");
         for(int i=0;i<w;++i) {
             double t=g.seconds(g.h*g.ay*0.5),r=0;
+            ox[i]=oy[i]=0;
             Pixel v;
             if(!have[i]){++stats.demMissing;reason[i]=2;}
             else if(!g.master.locate({x[i],y[i],z[i]},t,r)){++stats.projectionFailed;reason[i]=3;}
@@ -96,7 +100,9 @@ inline int geocode(const Grid& g,Map& map,const Products& data,const std::vector
                 else {
                     v=interpolate(g,data,filtered,u,row);
                     if(v.coherence<0){++stats.noSupport;reason[i]=5;}
-                    else {index[i]=1+int(row+.5)*g.w+int(u+.5);
+                    else {ox[i]=short(std::lround((u-int(u+.5))*32768));
+                        oy[i]=short(std::lround((row-int(row+.5))*32768));
+                        index[i]=1+int(row+.5)*g.w+int(u+.5);
                         reason[i]=1;stats.cohSum+=v.coherence;stats.corrSum+=v.concentration;}
                 }
             }
@@ -122,6 +128,8 @@ inline int geocode(const Grid& g,Map& map,const Products& data,const std::vector
             write(prior.get(),j,1,oldRow.data(),GDT_Float32);
             write(remaining.get(),j,1,newRow.data(),GDT_Float32);
         }
+        write(offset.get(),j,1,ox.data(),GDT_Int16,1);
+        write(offset.get(),j,1,oy.data(),GDT_Int16,2);
         write(lookup.get(),j,1,index.data(),GDT_Int32);
         write(mask.get(),j,1,reason.data(),GDT_Byte);
         write(coh.get(),j,1,c.data(),GDT_Float32);write(phase.get(),j,1,p.data(),GDT_Float32);
@@ -130,7 +138,7 @@ inline int geocode(const Grid& g,Map& map,const Products& data,const std::vector
     }
     check(valid>0,"Empty geocoded output. Check DEM coverage, orbit and time");
     if(ref.terrain){finish(prior);finish(remaining);}
-    finish(lookup);finish(mask);finish(coh);finish(phase);finish(concentration);if(color)finish(rgb);
+    finish(offset);finish(lookup);finish(mask);finish(coh);finish(phase);finish(concentration);if(color)finish(rgb);
     return valid;
 }
 inline void saveReport(const QString& file,const QJsonObject& root) {
@@ -226,11 +234,11 @@ inline QJsonObject process(std::vector<Scene> scenes,const QString& pol,const QS
             if(products.ifg[i]!=Z{})phase[i]=std::arg(products.ifg[i]);
         raster(radar+"_phase.tif",phase.data(),GDT_Float32);
     }
-    auto filtered=sar::goldsteinFilter(products.ifg.data(),g.w,g.h,0.6,32,5,4096);
+    auto filtered=params.prefilter?sar::goldsteinFilter(products.ifg.data(),g.w,g.h,0.6,32,5,4096):products.ifg;
     check(filtered.size()==products.ifg.size(),"Goldstein filter failed");
     { std::vector<float> ph(filtered.size(),-9999.f);
       for(size_t i=0;i<ph.size();++i)if(products.ifg[i]!=Z{} && filtered[i]!=Z{})ph[i]=std::arg(filtered[i]);
-      raster(radar+"_filtered_phase.tif",ph.data(),GDT_Float32);
+      if(params.prefilter)raster(radar+"_filtered_phase.tif",ph.data(),GDT_Float32);
       std::vector<unsigned char> validNative(ph.size());
       for(size_t i=0;i<ph.size();++i)
           validNative[i]=products.ifg[i]!=Z{} && products.coh[i]>=0 && products.coh[i]<=1;
@@ -252,6 +260,7 @@ inline QJsonObject process(std::vector<Scene> scenes,const QString& pol,const QS
     band(radar+"_ifg.tif","complex",false,false);
     if(params.enableVisualization)band(geo+"_color.tif","phase_color",show);
     band(geo+"_corr.tif","phase_concentration",show);
+    band(geo+"_validity.tif","validity",false);
     band(geo+"_wrapped_phase.tif","phase",false);
     band(geo+"_coherence.tif","coherence",false);
 
@@ -265,7 +274,9 @@ inline QJsonObject process(std::vector<Scene> scenes,const QString& pol,const QS
         {"geotransform",QJsonArray{map.gt[0],map.gt[1],0,map.gt[3],0,map.gt[5]}},
         {"validMapPixels",valid},{"meanRadarCoherence",products.mean},{"validRadarCells",products.valid}};
     record["radarLookup"]=geo+"_radar_index.tif";
-    record["version"]="6.4.5";
+    if(!params.prefilter){record["filter"]="none";record.remove("filterAlpha");record.remove("filterWindow");}
+    record["offsetScale"]=32768;record["radarOffset"]=geo+"_radar_offset.tif";
+    record["version"]=INSAR_VERSION;
     record["referenceChecks"]=ref.audit();
     if(ref.terrain){
         record["adaptiveTopo"]=QJsonObject{{"before",geo+"_topo_before_rad.tif"},

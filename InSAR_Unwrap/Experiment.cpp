@@ -1,4 +1,5 @@
 #include "Experiment.h"
+#include "../Qt_InSAR/domain/Version.h"
 #include "../Qt_InSAR/algorithms/QualityUnwrap.h"
 #include <QtCore>
 #include <gdal_priv.h>
@@ -110,11 +111,13 @@ static QString one(const Options& o,const std::atomic_bool& stop,bool radar=fals
     GDALAllRegister();
     auto check=[&]{require(!stop.load(),"Cancelled");};
     require(o.threshold>=0&&o.threshold<=1&&!o.output.isEmpty(),"Invalid settings");
+    QElapsedTimer timer;timer.start();
     const bool production=!o.productPol.isEmpty();
     auto tick=[&](int pct){check();if(o.progress)o.progress(pct);};
     tick(5);
     Grid grid;grid.radar=radar;
     auto p=grid.load(o.phase),c=grid.load(o.coherence),v=radar&&(!production||o.validity.isEmpty())?Vec(p.size(),1):grid.load(o.validity);
+    int waterSamples=0;double waterPower=0;
     int n=int(p.size()),land=0,excluded=0,eligible=0;
     if(radarMask)require(radarMask->size()==p.size(),"Radar dimensions changed");
     QJsonObject projection;
@@ -145,6 +148,10 @@ static QString one(const Options& o,const std::atomic_bool& stop,bool radar=fals
         require(mask[i]==0||mask[i]==1||mask[i]==-9999,"Expected 1 land, 0 water");
         bool valid=v[i]==1&&std::abs(p[i])<=3.141594&&c[i]>=0&&c[i]<=1;
         reason[i]=!valid?1:mask[i]==0?2:mask[i]!=1?3:4;
+        // Independent external water selection only. Avoid selecting by coherence.
+        if(production&&valid&&mask[i]==0&&!radarMask&&i%grid.w%5==0&&(i/grid.w)%5==0){
+            ++waterSamples;waterPower+=double(c[i])*c[i];
+        }
         excluded+=valid&&mask[i]!=1;
         valid=valid&&mask[i]==1;land+=valid;
         use[i]=valid&&c[i]>0&&c[i]>=o.threshold;eligible+=use[i];
@@ -270,7 +277,7 @@ static QString one(const Options& o,const std::atomic_bool& stop,bool radar=fals
             if(o.diagnostics)grid.save(file("radar_support.tif"),support.data(),GDT_Byte);
         }
         for(auto key:{"forestPixels","forestCoverage","forestRewrapRMSE","snaphuMinusForest","asf"})report.remove(key);
-        report["version"]="6.4.6";report["algorithm"]="SNAPHU";report["mapGrid"]=!radar;
+        report["version"]=INSAR_VERSION;report["algorithm"]="SNAPHU";report["mapGrid"]=!radar;
         report["coherenceMin"]=o.threshold;report["regions"]=ids.size();report["kept"]=count;
         report["rewrapRmseRad"]=std::sqrt(ss/count);report["filter"]=o.filterHistory;
         report["minimumPixels"]=o.minimumPixels;report["source"]=o.source;
@@ -281,6 +288,18 @@ static QString one(const Options& o,const std::atomic_bool& stop,bool radar=fals
         for(int i=0;i<n;i++){valid[i]=cc[i]!=0;++hist[reason[i]];}
         for(int k:hist)counts.append(k);
         report["reasonCounts"]=counts;
+        report["validInputPixels"]=land+excluded;
+        report["waterPixels"]=hist[2];report["unknownPixels"]=hist[3];
+        if(!o.water.isEmpty())report["landPixels"]=land;
+        report.remove("land");
+        report["coverageBasis"]=o.water.isEmpty()?"valid input":"land mask";
+        report["looksWaterSamples"]=waterSamples;
+        if(waterSamples>=100&&waterPower>0){
+            report["looksEstimate"]=waterSamples/waterPower;
+            report["looksMethod"]="1/mean(coherence^2), assumes decorrelated water; diagnostic only";
+        }
+        report["created"]=QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+        report["elapsedMs"]=timer.elapsed();
         QString prefix="S1_"+o.productPol+"_";
         report["output"]=prefix+"unw_phase.tif";report["radarLookup"]=o.lookup;
         report["polarization"]=o.productPol;report["unit"]="rad";
@@ -305,7 +324,7 @@ static QString one(const Options& o,const std::atomic_bool& stop,bool radar=fals
         tick(95);
         auto json=QJsonDocument(report).toJson();
         writeFile(file("unwrap_quality.json"),json.data(),json.size());
-        QJsonObject product{{"format","QSAR-1.0"},{"schemaVersion","2.0"},{"productType","UnwrappedPhase"},
+        QJsonObject product{{"format","QSAR-1.0"},{"schemaVersion","2.0"},{"productType","UnwrappedPhase"},{"softwareVersion",INSAR_VERSION},
             {"sourceMaster",QFileInfo(o.source).dir().dirName()},{"sourceProduct",o.source},
             {"created",QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},{"bands",bands},
             {"radar",radar},{"report","unwrap_quality.json"}};

@@ -11,7 +11,7 @@ void GeocodingServiceImpl::execute(){
         output=radarGeo::run(mParams.radarPhase,[this](int percent){
             if(cancelled)throw std::runtime_error("Cancelled");
             emit progressChanged(percent,QStringLiteral("解缠相位地理编码"));
-        });
+        },mParams.method=="component");
     }catch(const std::exception& e){emit errorOccurred(QString::fromUtf8(e.what()));}
     mRunning=false;emit finished(!output.isEmpty(),output);
 }
