@@ -1,3 +1,4 @@
+#include <QTabWidget>
 #include <QTreeWidget>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -161,7 +162,9 @@ void MainWindow::initUI()
 void MainWindow::initMapCanvas()
 {
     mMapCanvasWidget = new MapCanvasWidget(this);
-    setCentralWidget(mMapCanvasWidget);
+    auto tabs648=new QTabWidget(this);
+    tabs648->addTab(mMapCanvasWidget,tr("地图"));
+    setCentralWidget(tabs648);
 
     connect(mMapCanvasWidget, &MapCanvasWidget::canvasExtentChanged,
             this, [this](const QgsRectangle& /*extent*/) {
@@ -272,6 +275,8 @@ bool MainWindow::showPhaseMetadata(const QString& path){
         QJsonObject selected;
         for(auto item:doc["products"].toArray())
             if(item.toObject()["polarization"].toString()==pol)selected=item.toObject();
+        for(QString key:QStringList{"processingHistory","created","source","version"})
+            if(doc.contains(key))selected[key]=doc.value(key);
         doc=selected;
     }
     if(doc.isEmpty())return false;
@@ -286,7 +291,18 @@ bool MainWindow::showPhaseMetadata(const QString& path){
     add("产品",filtered?"雷达滤波":geo?"地理编码":unwrap?"解缠相位":"干涉图");add("极化",pol);add("版本",doc["version"]);
     add("文件",file.fileName());
     add("来源",doc["source"]);add("生成时间 UTC",doc["created"]);
+    for(auto step:doc["processingHistory"].toArray()){
+        auto s=step.toObject();
+        add("处理历史",s["stage"].toString()+" · "+s["version"].toString()+" · "+s["directory"].toString()+" · "+s["created"].toString());
+    }
     if(filtered||geo){
+        auto qa=doc["filterQuality"].toObject();
+        add("共同有效像元",qa["commonPixels"]);add("滤波前残差点",qa["residuesBefore"]);
+        add("滤波后残差点",qa["residuesAfter"]);add("残差减少 (%)",qa["residueReductionPercent"]);
+        add("相位变化 RMS (rad)",qa["wrappedChangeRmseRad"]);
+        auto cmp=doc["comparison"].toObject();
+        add("插值比例 (%)",cmp["interpolatedPercent"]);add("回退像元",cmp["fallbackPixels"]);
+        add("相对最近邻 RMSE (rad)",cmp["rmseRad"]);add("差值超过 π",cmp["overPi"]);
         add("宽度",doc["width"]);add("高度",doc["height"]);add("滤波",doc["filter"]);
         add("α",doc["filterAlpha"]);add("FFT",doc["filterWindow"]);add("插值方法",doc["method"]);
         add("有效像元",doc["validPixels"]);add("插值像元",doc["interpolatedPixels"]);
@@ -734,10 +750,42 @@ void MainWindow::createCategoryFilterUnwrap(SARibbonCategory* page)
     auto exportQA=createAction(tr("导出质量包"),":/icon/icon/folder-stats.svg","exportQA647");
     pnlInput->addSmallAction(exportQA);
     connect(exportQA,&QAction::triggered,this,[this](){
-        auto f=QFileDialog::getOpenFileName(this,tr("选择任务产品或质量报告"),{},tr("成果 (*.qsar *.json)"));
-        if(f.isEmpty())return;
-        try{QMessageBox::information(this,tr("质量包已生成"),stage::archive(f));}
+        QStringList files;
+        do{
+            auto f=QFileDialog::getOpenFileName(this,tr("选择任务产品或质量报告"),{},tr("成果 (*.qsar *.json)"));
+            if(f.isEmpty())return;
+            files<<f;
+        }while(QMessageBox::question(this,tr("整合质量报告"),tr("继续添加另一个阶段或对照组？选择否立即导出。"),QMessageBox::Yes|QMessageBox::No,QMessageBox::No)==QMessageBox::Yes);
+        try{QMessageBox::information(this,tr("质量包已生成"),stage::archive(files.first(),files));}
         catch(const std::exception& e){QMessageBox::warning(this,tr("导出失败"),QString::fromUtf8(e.what()));}
+    });
+    auto cleanup=createAction(tr("清理成果"),":/icon/icon/folder-stats.svg","cleanup648");
+    pnlInput->addSmallAction(cleanup);
+    connect(cleanup,&QAction::triggered,this,[this](){
+        auto f=QFileDialog::getOpenFileName(this,tr("选择未使用的地理编码成果或已完成的解缠产品"),{},tr("产品 (geocoded.qsar unwrapped.qsar)"));
+        if(f.isEmpty())return;
+        QFileInfo info(f);QDir dir=info.dir();auto root=stage::read(f);
+        QStringList paths;
+        if(!info.isSymLink()&&!QFileInfo(dir.absolutePath()).isSymLink()&&root["format"].toString()=="QSAR-1.0"){
+            if(info.fileName()=="geocoded.qsar"&&dir.dirName().startsWith("S1_GEO_")&&root["productType"].toString()=="GeocodedPhase"){
+                QStringList allow{"geocoded.qsar","geocoded_quality.json"};
+                for(auto b:root["bands"].toArray())allow<<b.toObject()["file"].toString();
+                bool ok=true;
+                for(auto e:dir.entryInfoList(QDir::NoDotAndDotDot|QDir::AllEntries|QDir::Hidden|QDir::System))
+                    if(!e.isFile()||e.isSymLink()||!allow.contains(e.fileName()))ok=false;
+                if(ok)paths<<dir.absolutePath();
+            }else if(info.fileName()=="unwrapped.qsar"&&dir.dirName().startsWith("S1_UNW_")&&dir.exists("unwrap_quality.json")){
+                for(auto n:{"phase.bin","mask.bin","corr.bin","cc.bin","result.bin"}){
+                    QFileInfo e(dir.filePath(n));if(e.isFile()&&!e.isSymLink())paths<<e.absoluteFilePath();
+                }
+            }
+        }
+        if(paths.isEmpty()){QMessageBox::information(this,tr("清理"),tr("没有可清理的缓存，或目录包含其他文件。"));return;}
+        if(QMessageBox::warning(this,tr("移至回收站"),tr("请确认产品已从图层移除、无任务或工程引用。目录将整组移至回收站。继续？\n%1").arg(paths.join("\n")),QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+        for(auto path:paths)if(!QFile::moveToTrash(path)){
+            QMessageBox::warning(this,tr("无法移至回收站"),path);return;
+        }
+        QMessageBox::information(this,tr("清理"),tr("已移至回收站。"));
     });
     SARibbonPanel* pnlFilt = page->addPanel(QStringLiteral("滤波"));
     mFilterMethodCombo = new QComboBox(this);

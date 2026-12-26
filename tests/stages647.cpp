@@ -9,7 +9,8 @@ int main(int argc,char** argv){
  if(argc!=3)return 2;
  try{
     QString root=argv[1],path;
-    if(QString(argv[2])=="geo"){
+    if(QString(argv[2])=="nearest"){path=radarGeo::run(root,[](int){},false);}
+    else if(QString(argv[2])=="geo"){
         path=radarGeo::run(root,[](int){},true);
     }else{
         FilterServiceImpl service;FilterParams p;

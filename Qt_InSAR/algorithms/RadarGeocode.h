@@ -26,7 +26,7 @@ inline QString run(const QString& path,const std::function<void(int)>& tick,bool
     auto q=QJsonDocument::fromJson(report.readAll()).object();
     check(q["mapGrid"].isBool() && !q["mapGrid"].toBool() && q["output"].toString()==fi.fileName(),
           "Select the radar-grid unwrapped phase");
-    auto lutPath=q["radarLookup"].toString();
+    auto lutPath=provenance::resolve(fi.dir(),q,"radarLookup");
     check(!lutPath.isEmpty() && QFileInfo(lutPath).isFile(),"Missing parent radar lookup");
     using DS=std::unique_ptr<GDALDataset,decltype(&GDALClose)>;
     auto read=[](QString f){return DS(static_cast<GDALDataset*>(GDALOpen(f.toUtf8().constData(),GA_ReadOnly)),GDALClose);};
@@ -83,6 +83,15 @@ inline QString run(const QString& path,const std::function<void(int)>& tick,bool
     auto dst=output("unw_phase",GDT_Float32);
     int has=0;float nd=float(src->GetRasterBand(1)->GetNoDataValue(&has));
     auto good=[&](int k){return std::isfinite(phase[k])&&(!has||phase[k]!=nd)&&phase[k]!=-9999;};
+    DS delta(nullptr,GDALClose),reason(nullptr,GDALClose);
+    std::vector<unsigned char> flags(w);
+    std::vector<float> diff(w);
+    if(interpolate){
+        delta=output("interp_delta",GDT_Float32);reason=output("interp_reason",GDT_Byte);
+        add("interp_delta","phase");add("interp_reason","interpolationReason");
+    }
+    int counts[7]={},overPi=0,changed=0;
+    double sum=0,l1=0,l2=0,peak=0;
     int valid=0,blended=0;
     std::vector<int> idx(w);std::vector<short> dx(w),dy(w);
     std::vector<float> row(w);std::vector<unsigned> codes(w);
@@ -94,19 +103,35 @@ inline QString run(const QString& path,const std::function<void(int)>& tick,bool
             check(offsets->GetRasterBand(j)->RasterIO(GF_Read,0,y,w,1,j==1?dx.data():dy.data(),w,1,GDT_Int16,0,0)==CE_None,"Offset read failed");
         for(int x=0;x<w;++x){
             check(idx[x]>=0&&idx[x]<=rw*rh,"Lookup out of bounds");
-            int k=idx[x]-1;row[x]=-9999;
+            int k=idx[x]-1;row[x]=-9999;flags[x]=0;
             if(k<0||!good(k))continue;
             row[x]=phase[k];++valid;
             if(!interpolate)continue;
             const auto& cc=aux.front().data;
             int sx=dx[x]<0?-1:1,sy=dy[x]<0?-1:1;
             int u=k%rw+sx,v=k/rw+sy;
-            if(!cc[k]||u<0||v<0||u>=rw||v>=rh)continue;
+            if(!cc[k]){flags[x]=2;continue;}
+            if(u<0||v<0||u>=rw||v>=rh){flags[x]=3;continue;}
             int a=k+sx,b=k+sy*rw,c=b+sx;
-            if(cc[k]!=cc[a]||cc[k]!=cc[b]||cc[k]!=cc[c]||!good(a)||!good(b)||!good(c))continue;
+            if(!good(a)||!good(b)||!good(c)){flags[x]=4;continue;}
+            if(!cc[a]||!cc[b]||!cc[c]){flags[x]=5;continue;}
+            if(cc[k]!=cc[a]||cc[k]!=cc[b]||cc[k]!=cc[c]){flags[x]=6;continue;}
+            flags[x]=1;
             double f=std::abs(int(dx[x]))/32768.,g=std::abs(int(dy[x]))/32768.;
             check(f<=.5&&g<=.5,"Offset outside pixel");
             row[x]=float((1-g)*((1-f)*phase[k]+f*phase[a])+g*((1-f)*phase[b]+f*phase[c]));++blended;
+        }
+        if(interpolate){
+            for(int x=0;x<w;++x){
+                ++counts[flags[x]];
+                diff[x]=-9999;
+                if(!flags[x])continue;
+                const double d=double(row[x])-phase[idx[x]-1];
+                diff[x]=float(d);sum+=d;l1+=std::abs(d);l2+=d*d;
+                peak=std::max(peak,std::abs(d));overPi+=std::abs(d)>3.141592653589793;changed+=d!=0;
+            }
+            check(delta->GetRasterBand(1)->RasterIO(GF_Write,0,y,w,1,diff.data(),w,1,GDT_Float32,0,0)==CE_None &&
+                reason->GetRasterBand(1)->RasterIO(GF_Write,0,y,w,1,flags.data(),w,1,GDT_Byte,0,0)==CE_None,"Interpolation QA write failed");
         }
         check(dst->GetRasterBand(1)->RasterIO(GF_Write,0,y,w,1,row.data(),w,1,GDT_Float32,0,0)==CE_None,"Cannot write phase");
         for(auto& a:aux){
@@ -114,10 +139,21 @@ inline QString run(const QString& path,const std::function<void(int)>& tick,bool
             check(a.dst->GetRasterBand(1)->RasterIO(GF_Write,0,y,w,1,codes.data(),w,1,GDT_UInt32,0,0)==CE_None,"Cannot write quality");
         }
     }
-    dst.reset();aux.clear();
+    dst.reset();aux.clear();delta.reset();reason.reset();
     check(valid&&CPLGetLastErrorType()<CE_Failure,"Empty or incomplete output");
+    QJsonObject comparison;
+    if(interpolate){
+        QJsonObject reasons;
+        int i=0;
+        for(QString key:QStringList{"invalid","bilinear","centerUnlabelled","edge","invalidNeighbour","unlabelledNeighbour","differentComponent"}){
+            reasons[key]=counts[i++];
+        }
+        comparison={{"reference","bilinear minus nearest, all valid pixels"},{"reasonCounts",reasons},
+            {"fallbackPixels",valid-blended},{"interpolatedPercent",100.*blended/valid},{"changedPixels",changed},
+            {"biasRad",sum/valid},{"maeRad",l1/valid},{"rmseRad",std::sqrt(l2/valid)},{"maxAbsRad",peak},{"overPi",overPi}};
+    }
     stage::publish(QDir(dir.path()),"geocoded","GeocodedPhase",fi.absoluteFilePath(),false,bands,
-        {{"width",w},{"height",h},{"validPixels",valid},{"interpolatedPixels",blended},{"polarization",pol},
+        {{"comparison",comparison},{"width",w},{"height",h},{"validPixels",valid},{"interpolatedPixels",blended},{"polarization",pol},
          {"method",interpolate?"component bilinear + nearest fallback":"nearest"},{"qualityMethod","nearest"},
          {"radarLookup",lutPath},{"unit","rad"},{"crs",QString::fromUtf8(lut->GetProjectionRef())}});
     tick(100);dir.setAutoRemove(false);return dir.filePath("geocoded.qsar");

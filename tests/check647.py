@@ -38,3 +38,20 @@ with tempfile.TemporaryDirectory() as td:
     for z in zs:
         with zipfile.ZipFile(z) as f:assert not f.testzip() and len(f.namelist())==2
     print('PASS')
+    qa=json.loads((geo/'geocoded_quality.json').read_text())['comparison']
+    assert qa['reasonCounts']['differentComponent']==127 and qa['reasonCounts']['edge']==255
+    delta=gdal.Open(str(geo/'S1_VV_interp_delta_geo.tif')).ReadAsArray()
+    reasons=gdal.Open(str(geo/'S1_VV_interp_reason_geo.tif')).ReadAsArray()
+    assert np.all(reasons[:127,63]==6) and np.all(reasons[-1]==3)
+    assert np.all(delta[reasons==1]==.5) and np.all(delta[reasons!=1]==0)
+    assert abs(qa['rmseRad']-np.sqrt(np.mean(delta.astype(float)**2)))<1e-9
+    fq=json.loads(next(root.glob('S1_FLT*/filtered_quality.json')).read_text())
+    assert fq['filterQuality']['commonCells']>0 and fq['processingHistory']
+    (root/'unwrap_quality.json').write_text(json.dumps(dict(mapGrid=False,output=phase.name,radarLookup='missing.tif',radarLookupRelative=lut.name)))
+    subprocess.check_call([sys.argv[1],str(phase),'nearest'])
+    nearest=next(d for d in root.glob('S1_GEO*') if d!=geo)
+    for key in ['conncomp','reason','mask','reliability','unw_phase']:
+        file='S1_VV_'+key+'_geo.tif'
+        a,b=[gdal.Open(str(d/file)).ReadAsArray() for d in [nearest,geo]]
+        assert np.array_equal(b-a,delta) if key=='unw_phase' else np.array_equal(a,b)
+    print('V648 comparison, filter quality and relative lookup PASS')

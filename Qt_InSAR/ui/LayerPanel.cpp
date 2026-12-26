@@ -1,3 +1,5 @@
+#include <QFileInfo>
+#include <QDir>
 #include "LayerPanel.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -107,6 +109,9 @@ void LayerPanel::setupUI()
     connect(orderTimer, &QTimer::timeout, this, [this]() {
         emit layerOrderChanged(orderedLayerIds());
     });
+    connect(mTree,&QTreeWidget::itemClicked,this,[this](QTreeWidgetItem* item,int){
+        if(item->data(0,Qt::UserRole+48).isValid())emit radarActivated();
+    });
     connect(mTree, &QTreeWidget::itemChanged, this, &LayerPanel::onItemChanged);
     connect(mTree, &QTreeWidget::itemSelectionChanged, this, &LayerPanel::onItemSelectionChanged);
     connect(mTree, &QTreeWidget::customContextMenuRequested, this, &LayerPanel::onContextMenu);
@@ -137,11 +142,43 @@ void LayerPanel::onAddLayer()
 }
 
 // ── 移除图层（多选支持） ──
+namespace { constexpr int RadarRole=Qt::UserRole+48; }
+void LayerPanel::registerRadar(QString product,QStringList paths,bool activate){
+    paths.removeDuplicates();
+    if(paths.isEmpty())return;
+    for(int i=0;i<mTree->topLevelItemCount();++i){
+        auto top=mTree->topLevelItem(i);
+        if(top->data(0,RadarRole).toString()==product){delete top;break;}
+    }
+    auto group=new QTreeWidgetItem;
+    group->setText(1,QFileInfo(product).dir().dirName());group->setText(2,tr("雷达"));
+    group->setToolTip(1,product);group->setData(0,RadarRole,product);
+    group->setFlags(Qt::ItemIsEnabled|Qt::ItemIsSelectable);
+    group->setBackground(1,QColor("#d9efed"));
+    mTree->insertTopLevelItem(0,group);
+    for(auto path:paths){
+        auto item=new QTreeWidgetItem(group);
+        auto n=QFileInfo(path).fileName();
+        item->setText(1,n);item->setToolTip(1,path);
+        item->setText(2,n.contains("conncomp")||n.contains("components")?tr("连通域"):
+            n.contains("reliability")?tr("可靠性"):n.contains("reason")?tr("原因"):
+            n.contains("mask")||n.contains("validity")?tr("掩膜"):
+            n.contains("_coh")?tr("相干性"):n.contains("_corr")?tr("集中度"):tr("相位"));
+        item->setData(0,RadarRole,path);item->setFlags(Qt::ItemIsEnabled|Qt::ItemIsSelectable);
+    }
+    group->setExpanded(activate);
+    if(activate)mTree->setCurrentItem(group->child(0));
+}
 void LayerPanel::onRemoveLayer()
 {
     QList<QTreeWidgetItem*> selected = mTree->selectedItems();
     if (selected.isEmpty()) return;
 
+    if(selected.first()->data(0,RadarRole).isValid()){
+        auto item=selected.first();
+        delete (item->parent()?item->parent():item);
+        emit radarRemoved();return;
+    }
     QStringList ids;
     for (auto* item : selected) {
         QString id = item->data(0, Qt::UserRole).toString();
@@ -223,6 +260,9 @@ void LayerPanel::onItemSelectionChanged()
         auto item=mTree->currentItem();
         if(!item || !item->isSelected())item=sel.first();
         if(item->childCount())item=item->child(0);
+        if(item->data(0,RadarRole).isValid()){
+            emit radarSelected(item->data(0,RadarRole).toString());return;
+        }
         QString id=item->data(0,Qt::UserRole).toString();
         if (!id.isEmpty() && id != "__group__")
             emit layerSelectionChanged(id);
@@ -237,6 +277,12 @@ void LayerPanel::onContextMenu(const QPoint& pos)
     QString id = item->data(0, Qt::UserRole).toString();
 
     QMenu menu(this);
+    if(item->data(0,RadarRole).isValid()){
+        mTree->setCurrentItem(item);
+        auto remove=menu.addAction(tr("移除雷达产品（保留磁盘文件）"));
+        if(menu.exec(mTree->viewport()->mapToGlobal(pos))==remove)onRemoveLayer();
+        return;
+    }
     QAction* actZoom = menu.addAction(QStringLiteral("缩放到图层"));
     menu.addSeparator();
     QAction* actRemove = nullptr;
@@ -279,7 +325,7 @@ QTreeWidgetItem* LayerPanel::ensureGroup(const QString& groupName)
     auto* group = new QTreeWidgetItem();
     group->setCheckState(0, Qt::Checked);
     group->setText(1, groupName);
-    group->setText(2, QStringLiteral("产品"));
+    group->setText(2, QStringLiteral("地图"));
     group->setData(0, Qt::UserRole, "__group__");
     group->setFlags(group->flags() | Qt::ItemIsUserCheckable);
     QFont f = group->font(1);

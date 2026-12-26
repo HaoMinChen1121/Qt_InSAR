@@ -1,3 +1,4 @@
+#include "domain/Stage.h"
 #include "domain/Version.h"
 #include "InterferogramServiceImpl.h"
 #include "PipelineContext.h"
@@ -320,7 +321,8 @@ void InterferogramServiceImpl::execute()
             rec.softwareVersion=INSAR_VERSION;
             rec.params.remove("phaseAlign");rec.params.remove("dcMode");rec.params.remove("seamDebug");
             rec.params.insert("demPath",mParams.demPath);
-            rec.params.insert("goldsteinAlpha",0.6);
+            rec.params.insert("prefilter",mParams.prefilter);
+            if(mParams.prefilter)rec.params.insert("goldsteinAlpha",0.6);
             rec.params.insert("coherenceWindow",5);
             meta.quality.detailFile="ifg_geometry.json";
             s1ifg::saveReport(run.path()+"/"+meta.quality.detailFile,{{"products",results}});
@@ -328,6 +330,19 @@ void InterferogramServiceImpl::execute()
             if(prefix.isEmpty())prefix="interferogram";
             auto path=run.path()+"/"+prefix+".qsar";
             s1ifg::check(QsarIO::write(path,qsar),"Cannot save interferogram QSAR");
+            auto manifest=stage::read(path);
+            auto report=stage::read(run.filePath("ifg_geometry.json"));
+            s1ifg::check(!manifest.isEmpty()&&!report.isEmpty(),"Cannot read product metadata");
+            for(auto obj:{&manifest,&report}){
+                provenance::stamp(QDir(run.path()),*obj,"Interferogram",mParams.slaveQsarPath,false);
+                obj->insert("masterSource",mParams.masterQsarPath);
+                obj->insert("masterRelative",QDir(run.path()).relativeFilePath(mParams.masterQsarPath));
+                obj->insert("secondarySource",mParams.slaveQsarPath);
+                obj->insert("secondaryRelative",QDir(run.path()).relativeFilePath(mParams.slaveQsarPath));
+            }
+            manifest["report"]="ifg_geometry.json";
+            stage::save(run.filePath("ifg_geometry.json"),report);
+            stage::save(path,manifest);
             run.setAutoRemove(false);
             mRunning=false;
             emit progressChanged(100,QStringLiteral("IW 干涉与地理编码完成"));

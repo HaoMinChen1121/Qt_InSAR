@@ -232,7 +232,15 @@ void ApplicationController::wireConnections()
     LayerPanel* layerPanel = mMainWindow->layerPanel();
     QgsMapCanvas* canvas = mMainWindow->mapCanvasWidget()->mapCanvas();
 
-    // 图层加载
+    auto tabs=qobject_cast<QTabWidget*>(mMainWindow->centralWidget());
+    connect(layerPanel,&LayerPanel::radarSelected,this,[this,tabs](QString p){
+        if(!tabs||mShuttingDown)return;
+        radarPreview::open(tabs,{p},[this](QString path){mMainWindow->showPhaseMetadata(path);});
+    });
+    connect(layerPanel,&LayerPanel::radarActivated,this,[tabs](){if(tabs&&tabs->count()>1)tabs->setCurrentIndex(1);});
+    connect(layerPanel,&LayerPanel::radarRemoved,this,[tabs](){if(tabs)radarPreview::clear(tabs);});
+    connect(layerPanel,&LayerPanel::layerSelectionChanged,this,[tabs](QString){if(tabs)tabs->setCurrentIndex(0);});
+    connect(layerPanel,&LayerPanel::layerVisibilityChanged,this,[tabs](QString,bool on){if(tabs&&on)tabs->setCurrentIndex(0);});
     connect(layerPanel, &LayerPanel::layerAddRequested, this,
         [this, canvas, layerPanel, monitor](const QStringList& files) {
         if (mShuttingDown) return;
@@ -247,8 +255,20 @@ void ApplicationController::wireConnections()
                 if(root["radar"].toBool()){
                     QStringList paths;
                     for(const auto& b:qsar.bands)if(b.layerType!="complex")paths<<b.file;
-                    radarPreview::open(mMainWindow,paths,[this](QString p){mMainWindow->showPhaseMetadata(p);});
+                    layerPanel->registerRadar(f,paths,true);
                     continue;
+                }
+                if(auto tabs=qobject_cast<QTabWidget*>(mMainWindow->centralWidget()))tabs->setCurrentIndex(0);
+                if(qsar.productType=="Interferogram"){
+                    QStringList radar;
+                    for(const auto& b:qsar.bands)if(!b.ifgFile.isEmpty()){
+                        auto dir=QFileInfo(b.file).dir();
+                        for(auto suffix:QStringList{"phase","filtered_phase","coh","corr","validity"}){
+                            auto path=dir.filePath("S1_"+b.polarization+"_"+suffix+".tif");
+                            if(QFileInfo(path).isFile())radar<<path;
+                        }
+                    }
+                    layerPanel->registerRadar(f,radar,false);
                 }
                 bool maps=qsar.productType=="Interferogram"||qsar.productType=="UnwrappedPhase"||qsar.productType=="GeocodedPhase";
                 if (!qsar.bands.isEmpty()) {
@@ -343,6 +363,8 @@ void ApplicationController::wireConnections()
                 else if (name.contains("_coh") || name.contains("_corr")) layerType = QStringLiteral("相干性");
                 if(isTerrain)layerType=profile.kind;
                 if(name.contains("_conncomp"))layerType=tr("连通域");
+                else if(name.contains("_interp_reason"))layerType=tr("插值分类");
+                else if(name.contains("_interp_delta"))layerType=tr("插值差值");
                 else if(name.contains("_reason"))layerType=tr("排除原因");
                 else if(name.contains("_mask")||name.contains("_validity"))layerType=tr("掩膜");
                 else if(name.contains("_reliability"))layerType=tr("可靠等级");
@@ -792,7 +814,7 @@ void ApplicationController::runNextFilterUnwrap()
         p.phasePath=base+"ifg_filtered_phase.tif";p.coherencePath=base+"coh.tif";
         p.concentrationPath=base+"corr.tif";
         p.validity=QFileInfo(base+"validity.tif").isFile()?base+"validity.tif":QString();
-        p.radarLookup=stage::read(dir.filePath("filtered_quality.json"))["radarLookup"].toString();
+        p.radarLookup=provenance::resolve(dir,stage::read(dir.filePath("filtered_quality.json")),"radarLookup");
     }
     auto monitor646=mMainWindow->processingMonitorPanel();
     monitor646->appendLog(p.polarization+" "+p.filterHistory,"#4A90D9");
