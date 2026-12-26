@@ -21,6 +21,11 @@ with tempfile.TemporaryDirectory() as tmp:
             assert r.returncode==1,r;return
         assert r.returncode==0,r.stderr
         d=Path(r.stdout.decode().strip()).parent
+        ref=gdal.Open(str(d/'S1_VV_los_reference.tif'))
+        rb=ref.GetRasterBand(1)
+        assert rb.GetStatistics(True,False)==[1,1,1,0]
+        assert rb.GetNoDataValue()==0
+        assert np.count_nonzero(rb.ReadAsArray())==json.loads((d/'displacement_quality.json').read_text())['referencePixels']
         return json.loads((d/'displacement_quality.json').read_text()),gdal.Open(str(d/'S1_VV_los_disp_mm.tif')).ReadAsArray()
     a=np.array([[0,2,2*np.pi,4,6,7,8,np.nan]])
     for i,data in enumerate([a,[[1,1,1,1,0,1,1,1]],[[5,5,5,4,5,1,4,5]],[[1,1,1,2,1,1,0,1]]]):raster(i,np.array(data))
@@ -47,7 +52,16 @@ with tempfile.TemporaryDirectory() as tmp:
     np.testing.assert_allclose([q['referenceStdMm'],q['referenceMadMm']],[b.std(),np.median(abs(b))],atol=1e-6)
     print('Plane and ROI statistics PASS')
     print('Sign, units, reverse pair, median, quality, disconnected ROI, grid PASS')
-    if len(sys.argv)==4:
+    if '--sparse' in sys.argv:
+        a=np.ones((2891,3663),dtype=np.uint8)
+        mask=a.copy()
+        mask[1099:1102,849:879]=0
+        mask[1102,849:852]=0
+        for i,data in enumerate([a,mask,a*5,a]):raster(i,data)
+        q,b=run((849,1099,30,30))
+        assert q['referencePixels']==807
+        print('Sparse ROI 807 / 10589733 PASS')
+    elif len(sys.argv)==4:
         ds=gdal.Open(sys.argv[2]);a=ds.ReadAsArray()
         georef=ds.GetGeoTransform();sr=ds.GetSpatialRef().Clone()
         for i,data in enumerate([a,a!=0,np.full_like(a,5),a!=0]):raster(i,data)

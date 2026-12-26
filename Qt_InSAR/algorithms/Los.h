@@ -212,6 +212,12 @@ inline QString run(const Options& o,std::function<bool(int)> progress=[](int){re
         for(size_t i=0;i<out.size();++i)
             ensure(out[i]->GetRasterBand(1)->RasterIO(GF_Write,0,y,w,1,rows[i].data(),w,1,GDT_Float64,0,0)==CE_None,"Write failed");
     }
+    // The reference mask contains only ones over a NoData background.
+    // Store exact statistics so readers need not sample a tiny ROI.
+    auto referenceBand=out.at(4)->GetRasterBand(1);
+    ensure(referenceBand->SetStatistics(1,1,1,0)==CE_None,"Cannot save reference statistics");
+    referenceBand->SetMetadataItem("STATISTICS_VALID_PERCENT",
+        QByteArray::number(100.0*refs.size()/(double(w)*h),'g',14).constData());
     out.clear();
     double limit=o.limit>0?o.limit:std::max({0.01,std::abs(quantile(sample,.02)),std::abs(quantile(sample,.98))});
     QJsonObject qa{{"observation",o.obs},{"polarization",pol},{"width",w},{"height",h},{"unit","mm"},
