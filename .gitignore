@@ -60,3 +60,7 @@ docs/
 
 # 3rd-party binaries (linked, not source)
 bin/
+
+# Local packaging and backup outputs
+dist/
+LocalBackup_*/
