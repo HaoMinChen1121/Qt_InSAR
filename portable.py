@@ -20,6 +20,41 @@ def dependencies(path):
     data = subprocess.check_output(['dumpbin','/nologo','/dependents',str(path)])
     return re.findall(r'(?im)^[ \t]+([^\\/: \t\r\n]+\.dll)[ \t]*\r?$',data.decode('latin1'))
 
+def copy_data(out):
+    proj=GIS/'share/proj'
+    if not (proj/'proj.db').is_file():
+        raise FileNotFoundError(proj/'proj.db')
+    shutil.copytree(proj,out/'share/proj')
+    markers=('gdalvrt.xsd','header.dxf','gdalmdiminfo_output.schema.json','GDALLogoColor.svg','pcs.csv')
+    def valid(d):
+        return any((d/m).is_file() for m in markers)
+    override=os.getenv('INSAR_GDAL_DATA')
+    if override:
+        src=Path(override)
+        if not valid(src): raise ValueError('Check INSAR_GDAL_DATA: '+str(src))
+    else:
+        src=next((d for d in [GIS/'apps/gdal/share/gdal',GIS/'share/gdal',QGIS/'share/gdal'] if valid(d)),None)
+        if not src:
+            found=set()
+            for folder,dirs,files in os.walk(GIS):
+                dirs[:]=[d for d in dirs if not d.lower().endswith('-dev') and d.lower() not in ('python','site-packages','cache','.git')]
+                if 'gdal' in Path(folder).name.lower() and valid(Path(folder)):
+                    found.add(Path(folder))
+            if len(found)>1:
+                raise RuntimeError('Set INSAR_GDAL_DATA to the matching directory: '+str(sorted(map(str,found))))
+            src=next(iter(found),None)
+    dst=out/'share/gdal'
+    if src:
+        print('GDAL data:',src)
+        shutil.copytree(src,dst)
+    else:
+        dst.mkdir()
+        msg=('WARNING: No external GDAL data detected under '+str(GIS)+
+             '. Embedded resources NOT verified. Test GeoTIFF and CRS on a clean machine. '
+             'If required, set INSAR_GDAL_DATA to the matching data directory and repack.')
+        print(msg)
+        (out/'GDAL_WARNING.txt').write_text(msg,encoding='utf8')
+
 def build(out):
     queue = []
     sources = {}
@@ -34,7 +69,7 @@ def build(out):
         queue.append(dst)
     def lookup(name):
         low=name.lower()
-        folders=[QT/'bin',GIS/'bin',QGIS/'bin',RIBBON,VCPKG]
+        folders=[QT/'bin',QGIS/'bin',GIS/'bin',RIBBON,VCPKG]
         if low.startswith('qt5'): folders=[QT/'bin',GIS/'bin']
         if low.startswith('qgis_'): folders=[QGIS/'bin']
         if low.startswith(('saribbon','qwk')): folders=[RIBBON]
@@ -46,9 +81,7 @@ def build(out):
         src=QGIS/folder
         if folder=='resources' or src.is_dir():
             shutil.copytree(src,out/'apps/qgis-ltr'/folder)
-    for folder in ['proj','gdal']:
-        shutil.copytree(GIS/'share'/folder,out/'share'/folder)
-    if not (out/'share/proj/proj.db').exists(): raise FileNotFoundError('proj.db')
+    copy_data(out)
     (out/'apps/qgis-ltr/plugins').mkdir(exist_ok=True)
     for file in (QGIS/'plugins').glob('*.dll'):
         if any(k in file.name.lower() for k in ['provider_gdal','provider_ogr','provider_wms','provider_delimitedtext']):
@@ -79,6 +112,7 @@ def build(out):
     if not any(k.startswith('libssl') for k in sources): print('WARNING: verify Qt TLS support before online use')
     (out/'qt.conf').write_text('[Paths]\nPrefix=.\nPlugins=plugins\n',encoding='ascii')
     (out/'qt-insar.portable').touch()
+    (out/'Console.cmd').write_bytes(b'@echo off\r\ncd /d "%~dp0"\r\nstart "" /wait Qt_InSAR.exe --console\r\npause\r\n')
     (out/'Verify.cmd').write_text('@echo off\nsetlocal\ncd /d "%~dp0"\nset "PATH=%CD%;%SystemRoot%\\System32;%SystemRoot%"\nstart "" /wait Qt_InSAR.exe\necho Exit %errorlevel%\npause\n',encoding='ascii')
     return sources
 
@@ -86,7 +120,7 @@ if __name__=='__main__':
     if os.name!='nt': raise SystemExit('Windows x64 required')
     parent=BASE/'dist'
     parent.mkdir(exist_ok=True)
-    target=parent/'Qt_InSAR_6.4.9.1_x64'
+    target=parent/'Qt_InSAR_6.4.9.2_x64'
     if target.exists(): raise FileExistsError('Rename existing output first: '+str(target))
     with tempfile.TemporaryDirectory(dir=parent) as temp:
         folder=Path(temp)/target.name

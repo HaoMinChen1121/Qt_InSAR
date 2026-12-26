@@ -1,0 +1,28 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <INSAR_GIS Condition="'$(INSAR_GIS)'==''">E:\GIS_QT</INSAR_GIS>
+    <INSAR_RIBBON Condition="'$(INSAR_RIBBON)'==''">F:\SARibbon\bin_qt5.15.13_MSVC_x64\bin</INSAR_RIBBON>
+    <INSAR_VCPKG Condition="'$(INSAR_VCPKG)'==''">F:\vcpkg\installed\x64-windows\bin</INSAR_VCPKG>
+    <InsarQgis>$(INSAR_GIS)\apps\qgis-ltr</InsarQgis>
+    <InsarQt>$(INSAR_GIS)\apps\Qt5</InsarQt>
+    <InsarQtKit Condition="'$(InsarQtKit)'==''">apps_Qt5</InsarQtKit>
+    <InsarConsole Condition="'$(InsarConsole)'==''">1</InsarConsole>
+    <InsarBins>$(InsarQt)\bin;$(InsarQgis)\bin;$(INSAR_GIS)\bin;$(INSAR_RIBBON);$(INSAR_VCPKG)</InsarBins>
+    <InsarDebugEnv>PATH=$(InsarBins);%PATH%&#x0D;&#x0A;INSAR_GIS=$(INSAR_GIS)&#x0A;INSAR_CONSOLE=$(InsarConsole)&#x0A;QGIS_PREFIX_PATH=$(InsarQgis)&#x0A;QT_PLUGIN_PATH=$(InsarQt)\plugins&#x0A;QT_QPA_PLATFORM_PLUGIN_PATH=$(InsarQt)\plugins\platforms</InsarDebugEnv>
+  </PropertyGroup>
+  <Target Name="InsarStageRibbon" AfterTargets="Build"
+          Condition="'$(MSBuildProjectName)'=='Qt_InSAR' and '$(Platform)'=='x64' and '$(DesignTimeBuild)'!='true'">
+    <Message Importance="high" Text="[InSAR] Ribbon source: $(INSAR_RIBBON)  Output: $(TargetDir)" />
+    <Error Condition="!Exists('$(INSAR_RIBBON)\SARibbonBar.dll')" Text="[InSAR] Missing $(INSAR_RIBBON)\SARibbonBar.dll. Check INSAR_RIBBON in InSARDependencies.props or the environment." />
+    <Error Condition="!Exists('$(InsarQgis)\bin\qgis_core.dll') Or !Exists('$(InsarQgis)\bin\qgis_gui.dll')" Text="Missing QGIS LTR DLLs under $(InsarQgis)\bin. Check INSAR_GIS." />
+    <ItemGroup>
+      <InsarRibbonRuntime Include="$(InsarQgis)\bin\qgis_core.dll;$(InsarQgis)\bin\qgis_gui.dll"/>
+      <InsarRibbonRuntime Include="$(InsarQgis)\bin\qgis_analysis.dll" Condition="Exists('$(InsarQgis)\bin\qgis_analysis.dll')"/>
+      <InsarRibbonRuntime Include="$(INSAR_RIBBON)\SARibbonBar.dll;$(INSAR_RIBBON)\QWK*.dll"/>
+    </ItemGroup>
+    <Copy SourceFiles="@(InsarRibbonRuntime)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true"/>
+    <Error Condition="!Exists('$(TargetDir)SARibbonBar.dll')" Text="[InSAR] Ribbon deployment failed: $(TargetDir)" />
+    <Message Importance="high" Text="[InSAR] QGIS LTR: $(InsarQgis)\bin to $(TargetDir)" />
+    <Message Importance="high" Text="[InSAR] Ready: $(TargetDir)SARibbonBar.dll" />
+  </Target>
+</Project>

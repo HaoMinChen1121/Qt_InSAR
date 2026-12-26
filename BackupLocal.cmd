@@ -1,0 +1,6 @@
+@echo off
+setlocal
+cd /d "%~dp0"
+powershell.exe -NoProfile -Command "$ErrorActionPreference='Stop';$dir=Join-Path (Get-Location) ('LocalBackup_'+(Get-Date -Format yyyyMMdd_HHmmss));New-Item -ItemType Directory -Path $dir|Out-Null;$envs=@{};foreach($scope in 'Process','User','Machine'){$m=@{};foreach($k in 'Path','QTDIR','QT_PLUGIN_PATH','QT_QPA_PLATFORM_PLUGIN_PATH','QGIS_PREFIX_PATH','QGIS_PLUGINPATH','GDAL_DATA','GDAL_DRIVER_PATH','PROJ_LIB','PROJ_DATA','INSAR_GIS','INSAR_RIBBON','INSAR_VCPKG','INSAR_GDAL_DATA','INSAR_CONSOLE'){$m[$k]=[Environment]::GetEnvironmentVariable($k,$scope)};$envs[$scope]=$m};$envs|ConvertTo-Json -Depth 4|Set-Content -Encoding UTF8 (Join-Path $dir 'environment.json');foreach($mask in '*.sln','*.cmd','*.props','portable.py','*\*.vcxproj*','Qt_InSAR\main.cpp','Qt_InSAR\domain\Version.h','dist\dll-sources.json'){Get-ChildItem -Path $mask -File -ErrorAction SilentlyContinue|ForEach-Object {$dest=Join-Path $dir ($_.FullName.Substring((Get-Location).Path.Length+1));[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dest))|Out-Null;Copy-Item -LiteralPath $_.FullName -Destination $dest}};Write-Host 'Saved:' $dir"
+if errorlevel 1 echo Backup failed. Keep the original folder.
+pause

@@ -35,13 +35,14 @@
   <ImportGroup Condition="Exists('$(QtMsBuild)\qt_defaults.props')">
     <Import Project="$(QtMsBuild)\qt_defaults.props" />
   </ImportGroup>
+  <Import Project="$(MSBuildThisFileDirectory)..\InSARDependencies.props" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|x64'" Label="QtSettings">
-    <QtInstall>apps_Qt5</QtInstall>
+    <QtInstall>$(InsarQtKit)</QtInstall>
     <QtModules>core;gui;widgets</QtModules>
     <QtBuildConfig>release</QtBuildConfig>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Release|x64'" Label="QtSettings">
-    <QtInstall>apps_Qt5</QtInstall>
+    <QtInstall>$(InsarQtKit)</QtInstall>
     <QtModules>core;gui;widgets</QtModules>
     <QtBuildConfig>release</QtBuildConfig>
   </PropertyGroup>
@@ -60,10 +61,10 @@
   </ImportGroup>
   <PropertyGroup Label="UserMacros" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|x64'">
-    <LocalDebuggerEnvironment>PATH=F:\vcpkg\installed\x64-windows\bin;E:\GIS_QT\apps\Qt5\bin;E:\GIS_QT\bin;E:\GIS_QT\apps\qgis-ltr\bin;F:\SARibbon\bin_qt5.15.13_MSVC_x64\bin;$(LocalDebuggerEnvironment)</LocalDebuggerEnvironment>
+    <LocalDebuggerEnvironment>$(InsarDebugEnv)&#x0A;$(LocalDebuggerEnvironment)</LocalDebuggerEnvironment>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Release|x64'">
-    <LocalDebuggerEnvironment>PATH=F:\vcpkg\installed\x64-windows\bin;E:\GIS_QT\apps\Qt5\bin;E:\GIS_QT\bin;E:\GIS_QT\apps\qgis-ltr\bin;F:\SARibbon\bin_qt5.15.13_MSVC_x64\bin;$(LocalDebuggerEnvironment)</LocalDebuggerEnvironment>
+    <LocalDebuggerEnvironment>$(InsarDebugEnv)&#x0A;$(LocalDebuggerEnvironment)</LocalDebuggerEnvironment>
   </PropertyGroup>
   <PropertyGroup>
     <OutDir>$(SolutionDir)x64\$(Configuration)\</OutDir>
@@ -73,7 +74,7 @@
     <ClCompile>
       <LanguageStandard>stdcpp17</LanguageStandard>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
-      <AdditionalIncludeDirectories>$(ProjectDir)..\InSAR_Unwrap;E:\GIS_QT\include;$(ProjectDir)..\Qt_InSAR;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\InSAR_Unwrap;$(INSAR_GIS)\include;$(ProjectDir)..\Qt_InSAR;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
       <ExceptionHandling>Sync</ExceptionHandling>
     </ClCompile>
