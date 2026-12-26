@@ -57,6 +57,7 @@ struct Reference {
     std::vector<float> before,after;
     std::vector<unsigned char> spacing;
     PhaseCheck controlBefore,controlAfter;
+    int retries=0,overTolerance=0,missingTests=0;
     int refined=0,dense=0,failed=0;
     static int stepFor(double e){return e>.30?1:e>.10?4:e>.03?8:32;}
     int segment(int x,int y)const{
@@ -81,31 +82,52 @@ struct Reference {
             for(int i=0;i<w-1;++i){
                 const size_t k=size_t(j)*w+i;
                 const int x=i*dx,y=j*dy;
-                double center=solve(x+16,y+4);
-                double e=std::abs(sample(topo,x+16,y+4)-center);
-                if(!std::isfinite(e)){++failed;continue;}
-                // Compare on a separate interior point, never used to choose the step.
-                double truth=solve(x+11,y+3);
-                double original=sample(topo,x+11,y+3);
-                int step=stepFor(e);
-                spacing[k]=dx;
-                if(step<dx){
-                    const size_t start=nodes.size();
-                    bool ok=true;
-                    const int sy=std::max(1,step/4);
-                    for(int v=0;v<=dy && ok;v+=sy)for(int u=0;u<=dx;u+=step){
-                        double z=(u==16 && v==4)?center:solve(x+u,y+v);
-                        if(!std::isfinite(z)){ok=false;break;}
-                        nodes.push_back(z);
+                // Keep (11,3) out of all selection decisions.
+                constexpr int px[]={16,7,25},py[]={4,2,6};
+                double exact[3];
+                for(int z=0;z<3;++z)exact[z]=solve(x+px[z],y+py[z]);
+                auto error=[&](){
+                    double maxError=0;
+                    for(int z=0;z<3;++z){
+                        double diff=sample(topo,x+px[z],y+py[z])-exact[z];
+                        if(!std::isfinite(diff))return double(NAN);
+                        maxError=std::max(maxError,std::abs(diff));
                     }
-                    if(ok){
-                        tiles[k]={step,start};spacing[k]=step;++refined;
-                        if(step==1)++dense;
-                    }else{nodes.resize(start);++failed;}
+                    return maxError;
+                };
+                double e=error();
+                double truth=solve(x+11,y+3),original=sample(topo,x+11,y+3);
+                spacing[k]=dx;
+                if(!std::isfinite(e)){++failed;}
+                else if(e>.03){
+                    const size_t start=nodes.size();
+                    // Bounded refinement. Discard rejected nodes before retrying.
+                    for(int step=stepFor(e);;step=step==8?4:1){
+                        bool ok=true;
+                        int sy=std::max(1,step/4);
+                        for(int v=0;v<=dy && ok;v+=sy)for(int u=0;u<=dx;u+=step){
+                            double z=(u==16 && v==4)?exact[0]:solve(x+u,y+v);
+                            if(!std::isfinite(z)){ok=false;break;}
+                            nodes.push_back(z);
+                        }
+                        tiles[k]={step,start};
+                        double residual=ok?error():double(NAN);
+                        if(residual<=.03){
+                            spacing[k]=step;++refined;
+                            if(step==1)++dense;
+                            break;
+                        }
+                        tiles[k]={};nodes.resize(start);
+                        if(!ok||step==1){++failed;break;}
+                        ++retries;
+                    }
                 }
-                if(std::isfinite(truth+original)){
+                double finalValue=sample(topo,x+11,y+3);
+                if(!std::isfinite(truth+original+finalValue))++missingTests;
+                else{
                     before[k]=float(std::abs(original-truth));
-                    after[k]=float(std::abs(sample(topo,x+11,y+3)-truth));
+                    after[k]=float(std::abs(finalValue-truth));
+                    if(after[k]>.03)++overTolerance;
                     controlBefore.add(before[k]);controlAfter.add(after[k]);
                 }
             }
@@ -154,6 +176,7 @@ struct Reference {
             }
         }
         return {{"adaptiveBefore",controlBefore.json()},{"adaptiveAfter",controlAfter.json()},
+                {"retryCount",retries},{"validationOver003",overTolerance},{"missingTests",missingTests},
                 {"refinedCells",refined},{"directCells",dense},{"failedRefinements",failed},
                 {"attempted",attempted},{"flatBisection",planeCheck.json()},{"topoBisection",heightCheck.json()},{"flatInterpolation",f.json()},{"topoInterpolation",h.json()},
                 {"flatRotation",planeRotation.json()},{"topoRotation",reliefRotation.json()}};

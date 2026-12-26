@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="..\third_party"><UniqueIdentifier>{7E4A9C21-5B3F-4D18-A6E2-9C1D0F3B8A47}</UniqueIdentifier></Filter>
+    <Filter Include="..\third_party\snaphu-v2.0.7"><UniqueIdentifier>{B3D6F081-2C4E-49A7-8F15-6E0A7C2D9B31}</UniqueIdentifier></Filter>
+    <Filter Include="..\third_party\snaphu-v2.0.7\src"><UniqueIdentifier>{E9C2A754-1D68-4B3F-9A02-5F7E1C6D3A89}</UniqueIdentifier></Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\third_party\snaphu-v2.0.7\src\snaphu_cost.c"><Filter>..\third_party\snaphu-v2.0.7\src</Filter></ClCompile>
+    <ClCompile Include="..\third_party\snaphu-v2.0.7\src\snaphu_io.c"><Filter>..\third_party\snaphu-v2.0.7\src</Filter></ClCompile>
+    <ClCompile Include="..\third_party\snaphu-v2.0.7\src\snaphu_cs2.c"><Filter>..\third_party\snaphu-v2.0.7\src</Filter></ClCompile>
+    <ClCompile Include="..\third_party\snaphu-v2.0.7\src\snaphu_solver.c"><Filter>..\third_party\snaphu-v2.0.7\src</Filter></ClCompile>
+    <ClCompile Include="..\third_party\snaphu-v2.0.7\src\snaphu_tile.c"><Filter>..\third_party\snaphu-v2.0.7\src</Filter></ClCompile>
+    <ClCompile Include="..\third_party\snaphu-v2.0.7\src\snaphu_util.c"><Filter>..\third_party\snaphu-v2.0.7\src</Filter></ClCompile>
+    <ClCompile Include="..\third_party\snaphu-v2.0.7\src\snaphu.c"><Filter>..\third_party\snaphu-v2.0.7\src</Filter></ClCompile>
+    <ClInclude Include="..\third_party\snaphu-v2.0.7\src\snaphu.h"><Filter>..\third_party\snaphu-v2.0.7\src</Filter></ClInclude>
+    <ClInclude Include="..\third_party\snaphu-v2.0.7\src\snaphu_cs2types.h"><Filter>..\third_party\snaphu-v2.0.7\src</Filter></ClInclude>
+    <ClInclude Include="..\third_party\snaphu-v2.0.7\src\wincompat.h"><Filter>..\third_party\snaphu-v2.0.7\src</Filter></ClInclude>
+  </ItemGroup>
+</Project>
