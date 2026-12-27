@@ -1,3 +1,5 @@
+#include "domain/Stage.h"
+#include <QMessageBox>
 #include <QStyle>
 #include <QShortcut>
 #include <QSignalBlocker>
@@ -168,6 +170,30 @@ void LayerPanel::registerRadar(QString product,QStringList paths,bool activate){
     group->setFlags(Qt::ItemIsEnabled|Qt::ItemIsSelectable);
     group->setBackground(1,QColor("#d9efed"));
     mTree->insertTopLevelItem(0,group);
+    if(productName=="burst.qsar"){
+        auto dir=QFileInfo(product).dir();
+        QMap<QString,QTreeWidgetItem*> nodes;
+        for(QString stem:QStringList{"subset","joint"})
+            if(dir.exists(stem+"_amplitude.vrt")){
+                paths.prepend(dir.filePath(stem+"_validity.vrt"));
+                paths.prepend(dir.filePath(stem+"_amplitude.vrt"));
+            }
+        for(auto path:paths){
+            QString stem=QFileInfo(path).completeBaseName().section('_',0,-2);
+            if(!nodes.contains(stem)){
+                auto node=new QTreeWidgetItem(group);
+                node->setText(1,stem=="subset"?tr("连续子集"):stem=="joint"?tr("联合预览 · 非连续或时序未核实"):stem.section('_',-3).replace("_"," "));
+                node->setData(0,RadarRole,path);node->setToolTip(1,stem);
+                nodes.insert(stem,node);
+            }
+            auto item=new QTreeWidgetItem(nodes[stem]);
+            item->setText(1,path.contains("_validity.")?tr("有效掩膜"):tr("幅度 / 复数"));
+            item->setData(0,RadarRole,path);item->setToolTip(1,path);
+        }
+        group->setExpanded(activate);group->child(0)->setExpanded(activate);
+        if(activate)mTree->setCurrentItem(group->child(0)->child(0));
+        return;
+    }
     for(auto path:paths){
         auto item=new QTreeWidgetItem(group);
         auto n=QFileInfo(path).fileName();
@@ -193,7 +219,8 @@ void LayerPanel::onRemoveLayer()
 
     if(selected.first()->data(0,RadarRole).isValid()){
         auto item=selected.first();
-        delete (item->parent()?item->parent():item);
+        while(item->parent())item=item->parent();
+        delete item;
         emit radarRemoved();return;
     }
     QStringList ids;
@@ -340,7 +367,7 @@ void LayerPanel::onItemSelectionChanged()
         auto item=mTree->currentItem();
         if(!item || !item->isSelected())item=sel.first();
         if(item->childCount()){
-            if(item->data(0,RadarRole).isValid())item=item->child(0);
+            if(item->data(0,RadarRole).isValid()){while(item->childCount())item=item->child(0);}
             else if(auto band=checkedBand(item))item=band;
             else {emit layerSelectionChanged({});return;}
         }
@@ -363,8 +390,16 @@ void LayerPanel::onContextMenu(const QPoint& pos)
     QMenu menu(this);
     if(item->data(0,RadarRole).isValid()){
         mTree->setCurrentItem(item);
+        auto root=item;while(root->parent())root=root->parent();
+        auto product=root->data(0,RadarRole).toString();
+        QAction* exportAction=product.endsWith("burst.qsar")?menu.addAction(tr("导出 Burst 质量包")):nullptr;
         auto remove=menu.addAction(tr("移除雷达产品（保留磁盘文件）"));
-        if(menu.exec(mTree->viewport()->mapToGlobal(pos))==remove)onRemoveLayer();
+        auto choice=menu.exec(mTree->viewport()->mapToGlobal(pos));
+        if(choice==remove)onRemoveLayer();
+        else if(exportAction&&choice==exportAction){
+            try{QMessageBox::information(this,tr("质量包已生成"),stage::archive(product));}
+            catch(const std::exception& e){QMessageBox::warning(this,tr("导出失败"),QString::fromUtf8(e.what()));}
+        }
         return;
     }
     mTree->setCurrentItem(item);
@@ -503,4 +538,11 @@ void LayerPanel::focusTerrain(const QString& id,const QString& kind){
         item->setText(2,kind);mTree->setCurrentItem(item);
         emit layerSelectionChanged(id);return;
     }
+}
+
+void LayerPanel::focusBurst(QString path){
+    for(QTreeWidgetItemIterator it(mTree);*it;++it)
+        if(!(*it)->childCount()&&(*it)->data(0,RadarRole).toString()==path){
+            mTree->setCurrentItem(*it);mTree->scrollToItem(*it);emit radarActivated();return;
+        }
 }

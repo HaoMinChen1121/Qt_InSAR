@@ -109,7 +109,7 @@ inline void swathGeometry(SarSensorInfo& s,const SlcAnnotation& a){
     if(a.azimuthFrequency>0)s.prf=a.azimuthFrequency;
 }
 inline QString publish(const Band& b,const QVector<int>& sel,QString source,QString dest,QString role,
-                       std::function<bool()> stop,std::function<void(int)> progress){
+                       std::function<bool()> stop,std::function<void(int)> progress,QString reference={}){
     auto safe=[](QString s){return QRegularExpression("^[a-zA-Z0-9_-]{1,48}$").match(s).hasMatch();};
     ensure(safe(role)&&safe(b.swath)&&safe(b.pol),"角色、条带或极化名称无效");
     ensure(!sel.isEmpty()&&QDir().mkpath(dest),"请选择 Burst 和可写目录");
@@ -118,13 +118,37 @@ inline QString publish(const Band& b,const QVector<int>& sel,QString source,QStr
     if(!b.xml.isEmpty())ensure(QFile::copy(b.xml,dir.filePath("annotation.xml")),"无法保存原始 XML");
     QJsonArray bands,items,features;
     auto sensor=b.sensorInfo;swathGeometry(sensor,b.ann);
-    int done=0;
+    QDir other=QFileInfo(reference).dir();
+    QJsonArray previous;
+    if(!reference.isEmpty()){
+        auto report=stage::read(other.filePath("burst_quality.json"));
+        auto kind=report["sourceKind"].toString();
+        ensure(((kind=="SAFE"&&b.source=="single_tiff")||(kind=="single_tiff"&&b.source=="SAFE"))&&
+            report["swath"]==b.swath&&report["polarization"]==b.pol,"对照需选择另一来源的同条带同极化 burst.qsar");
+        previous=report["bursts"].toArray();
+    }
+    int done=0,total=0,width=0;
+    bool continuous=sel.size()>1;
+    QJsonArray offsets,times;
     for(int index:sel){
         ensure(!stop(),"已取消");ensure(index>=0&&index<b.bursts.size(),"Burst 索引越界");
         auto i=b.bursts[index];BurstView view;
         ensure(view.open(b.rasterPath,i),"无法读取指定 Burst");
         int w=view.width(),h=view.height();
         ensure((!i.samples||i.samples==w)&&(view.sourceDataType()=="CInt16"||view.sourceDataType()=="CFloat32"),"复数格式或宽度不匹配");
+        ensure(!width||width==w,"联合预览要求相同宽度");
+        width=w;
+        int overlap=0;
+        if(done){
+            auto prev=b.bursts.at(sel[done-1]);
+            ensure(index>sel[done-1],"Burst 序号必须递增");
+            auto tSub=[&](int j){return b.ann.burstList.value(j).subMsUs;};
+            auto us=prev.azimuthTime.msecsTo(i.azimuthTime)*1000+tSub(index)-tSub(sel[done-1]);
+            if(i.index!=prev.index+1||i.firstLine!=prev.firstLine+prev.lines||prev.lines!=h||
+               !prev.azimuthTime.isValid()||!i.azimuthTime.isValid()||us<=0||!(b.ann.azimuthTimeInterval>0))continuous=false;
+            else overlap=qBound(0,h-qRound(us/(1e6*b.ann.azimuthTimeInterval)),h);
+        }
+        offsets.append(total);times.append(i.azimuthTime.toString(Qt::ISODateWithMs));
         QStorageInfo storage(tmp.path());
         ensure(!storage.isValid()||storage.bytesAvailable()>qint64(w)*h*13+1048576,"磁盘空间不足");
         auto base=BurstExtractor::makeBaseName(role,b.swath,b.pol,i.index,b.date);
@@ -145,6 +169,26 @@ inline QString publish(const Band& b,const QVector<int>& sel,QString source,QStr
         DS valid(driver->Create(dir.filePath(mask).toUtf8(),w,h,1,GDT_Byte,nullptr),GDALClose);
         ensure(intensity&&valid,"辅助波段创建失败");
         intensity->GetRasterBand(1)->SetNoDataValue(NAN);
+        DS refIQ(nullptr,GDALClose),refMask(nullptr,GDALClose);
+        if(!reference.isEmpty()){
+            QString stem;
+            for(auto entry:previous){
+                auto obj=entry.toObject();
+                if(obj["burstNumber"].toInt()==i.index+1&&obj["firstLine0"].toInt(-1)==i.firstLine&&
+                   obj["azimuthSubMsUs"].toInt()==t.subMsUs)stem=obj["name"].toString();
+            }
+            ensure(QRegularExpression("^[a-zA-Z0-9_-]+$").match(stem).hasMatch(),"缺少对应 Burst");
+            auto old=stage::read(other.filePath(stem+".json"))["burst"].toObject();
+            auto current=meta["burst"].toObject();
+            ensure(old.contains("azimuthTime")&&old["azimuthTime"]==current["azimuthTime"]&&old["absoluteId"]==current["absoluteId"],"对照时间或编号不一致");
+            auto openRef=[&](QString suffix,GDALDataType type){
+                DS r(static_cast<GDALDataset*>(GDALOpen(other.filePath(stem+suffix).toUtf8(),GA_ReadOnly)),GDALClose);
+                ensure(r&&r->GetRasterXSize()==w&&r->GetRasterYSize()==h&&r->GetRasterCount()==1&&
+                       r->GetRasterBand(1)->GetRasterDataType()==type,"对照栅格格式或尺寸不一致");
+                return r;
+            };
+            refIQ=openRef(".tif",GDT_CFloat32);refMask=openRef("_validity.tif",GDT_Byte);
+        }
         qint64 count=0;
         for(int y=0;y<h;y+=64){
             ensure(!stop(),"已取消");
@@ -162,6 +206,13 @@ inline QString publish(const Band& b,const QVector<int>& sel,QString source,QStr
                     count+=ok[k];mag[k]=ok[k]?a:NAN;
                 }
             }
+            if(refIQ){
+                QVector<quint8> flags(w*n);
+                ensure(refIQ->GetRasterBand(1)->RasterIO(GF_Read,0,y,w,n,dst.data(),w,n,GDT_CFloat32,0,0)==CE_None&&
+                    !std::memcmp(src.constData(),dst.constData(),size_t(w)*n*sizeof(std::complex<float>))&&
+                    refMask->GetRasterBand(1)->RasterIO(GF_Read,0,y,w,n,flags.data(),w,n,GDT_Byte,0,0)==CE_None&&flags==ok,
+                    QString("跨来源 I/Q 或掩膜不一致 %1 行块 %2").arg(base).arg(y+1));
+            }
             ensure(intensity->GetRasterBand(1)->RasterIO(GF_Write,0,y,w,n,mag.data(),w,n,GDT_Float32,0,0)==CE_None&&
                 valid->GetRasterBand(1)->RasterIO(GF_Write,0,y,w,n,ok.data(),w,n,GDT_Byte,0,0)==CE_None,"辅助波段写入失败");
             progress(int(100.*(done+double(y+n)/h)/sel.size()));
@@ -173,12 +224,24 @@ inline QString publish(const Band& b,const QVector<int>& sel,QString source,QStr
           {"verifiedComplexPixels",double(w)*h},{"maskSource",exact?"annotation":"finite_nonzero_estimate"},
           {"footprintAvailable",!poly.isEmpty()},{"azimuthTimeInterval",b.ann.azimuthTimeInterval},
           {"slantRangeTime",b.ann.slantRangeTime},{"azimuthSubMsUs",t.subMsUs}};
+        info["stackFirstLine0"]=total;info["lines"]=h;info["samples"]=w;
+        info["overlapPreviousRowsEstimate"]=overlap;info["azimuthTime"]=times.last();
+        info["absoluteId"]=meta["burst"].toObject()["absoluteId"];
+        info["metadata"]=base+".json";total+=h;
+        if(refIQ)info["crossCheckedPixels"]=double(w)*h;
         if(!poly.isEmpty())features.append(QJsonObject{{"type","Feature"},{"properties",info},
             {"geometry",QJsonObject{{"type","Polygon"},{"coordinates",polygonCoordinates(poly)}}}});
         QJsonArray fm;
         for(auto f:b.ann.azimuthFmRates){
             QJsonArray coeff;for(double c:f.polynomial)coeff.append(c);
             fm.append(QJsonObject{{"time",f.azimuthTime.toString(Qt::ISODateWithMs)},{"t0",f.t0},{"coeff",coeff}});
+        }
+        if(exact){
+            QJsonArray first,last;
+            for(int row=0;row<h;++row){
+                first.append(t.firstValidSample[row]);last.append(t.lastValidSample[row]);
+            }
+            meta["firstValidSample"]=first;meta["lastValidSample"]=last;
         }
         meta["fmRates"]=fm;meta["extraction"]=info;meta["swath"]=b.swath;meta["polarization"]=b.pol;
         stage::save(side,meta);items.append(info);
@@ -190,13 +253,36 @@ inline QString publish(const Band& b,const QVector<int>& sel,QString source,QStr
     stage::save(dir.filePath("burst_footprints.geojson"),{{"type","FeatureCollection"},{"features",features}});
     ensure(!stop(),"已取消");
     auto name="S1_BURST_"+dir.dirName().right(6);
-    stage::publish(dir,"burst","BurstSLC",source,true,bands,{{"bursts",items},{"swath",b.swath},{"polarization",b.pol},{"sourceKind",b.source},{"directory",name}});
+    QJsonObject stack{{"continuous",continuous},{"burstCount",done},{"width",width},{"height",total},
+        {"burstStartLines0",offsets},{"azimuthTimes",times},{"debursted",false},{"bursts",items},
+        {"swath",b.swath},{"polarization",b.pol},{"source",source},{"crossCheck",reference}};
+    if(done>1){
+        auto vrt=[&](QString suffix,QString type){
+            QString xml=QString("<VRTDataset rasterXSize='%1' rasterYSize='%2'><VRTRasterBand dataType='%3' band='1'>").arg(width).arg(total).arg(type);
+            if(type=="Float32")xml+="<NoDataValue>nan</NoDataValue>";
+            for(auto item:items){
+                auto o=item.toObject();
+                xml+=QString("<SimpleSource><SourceFilename relativeToVRT='1'>%1.tif</SourceFilename><SourceBand>1</SourceBand>"
+                    "<SrcRect xOff='0' yOff='0' xSize='%2' ySize='%3'/><DstRect xOff='0' yOff='%4' xSize='%2' ySize='%3'/></SimpleSource>")
+                    .arg((o["name"].toString()+suffix).toHtmlEscaped()).arg(width).arg(o["lines"].toInt()).arg(o["stackFirstLine0"].toInt());
+            }
+            QByteArray bytes=(xml+"</VRTRasterBand></VRTDataset>").toUtf8();
+            auto file=(continuous?QString("subset"):QString("joint"))+suffix+".vrt";
+            QSaveFile f(dir.filePath(file));
+            ensure(f.open(QIODevice::WriteOnly)&&f.write(bytes)==bytes.size()&&f.commit(),"联合栅格写入失败");
+            return file;
+        };
+        stack["complex"]=vrt("","CFloat32");stack["amplitude"]=vrt("_amplitude","Float32");
+        stack["validity"]=vrt("_validity","Byte");
+        stage::save(dir.filePath(continuous?"subset.json":"joint.json"),stack);
+    }
+    stage::publish(dir,"burst","BurstSLC",source,true,bands,{{"stack",stack},{"bursts",items},{"swath",b.swath},{"polarization",b.pol},{"sourceKind",b.source},{"directory",name}});
     auto target=QDir(dest).absoluteFilePath(name);
     for(auto json:{"burst.qsar","burst_quality.json"}){
         auto path=dir.filePath(json);auto doc=stage::read(path);auto history=doc["processingHistory"].toArray();
         ensure(!history.isEmpty(),"处理历史缺失");
         auto last=history.last().toObject();last["directory"]=name;history.replace(history.size()-1,last);
-        doc["processingHistory"]=history;stage::save(path,doc);
+        doc["stack"]=stack;doc["processingHistory"]=history;stage::save(path,doc);
     }
     ensure(!stop(),"已取消");
     ensure(QDir().rename(tmp.path(),target),"无法发布产品目录");

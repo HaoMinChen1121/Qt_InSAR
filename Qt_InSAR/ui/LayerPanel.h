@@ -13,6 +13,7 @@ class LayerPanel : public QWidget
 {
     Q_OBJECT
 public:
+    void focusBurst(QString path);
     void registerRadar(QString product,QStringList paths,bool activate);
 
     explicit LayerPanel(QWidget* parent = nullptr);

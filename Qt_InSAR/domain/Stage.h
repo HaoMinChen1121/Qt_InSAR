@@ -103,7 +103,7 @@ inline QString archive(QString product,QStringList additional={}){
     for(int i=0;i<roots.size()&&ok;++i){
     QDir selected(roots[i]);
     auto prefix=roots.size()==1?QString():QString("%1_%2/").arg(i+1).arg(selected.dirName());
-    for(auto entry:selected.entryInfoList({"*.json","*.qsar","*.conf","*.log","*.csv"},QDir::Files|QDir::NoSymLinks)){
+    for(auto entry:selected.entryInfoList({"*.json","*.geojson","*.qsar","*.conf","*.log","*.csv"},QDir::Files|QDir::NoSymLinks)){
         QFile f(entry.filePath());
         if(entry.size()>32*1024*1024||!f.open(QIODevice::ReadOnly)){ok=false;break;}
         auto data=f.readAll();

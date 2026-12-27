@@ -66,6 +66,9 @@ public:
     RegistrationParams collectRegParams() const;
 
 private:
+    QList<QgsRubberBand*> burstFrames;
+    QStringList burstFiles;
+    bool eventFilter(QObject*,QEvent*) override;
     class QgsRubberBand* losFrame=nullptr;
     class LosLegend* losLegend=nullptr;
     void resetLosView();

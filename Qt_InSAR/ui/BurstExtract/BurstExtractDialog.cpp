@@ -165,6 +165,14 @@ BurstExtractDialog::BurstExtractDialog(QWidget* parent)
         fOut->addRow(QStringLiteral("输出目录"), hOut);
         mAutoLoad = new QCheckBox(QStringLiteral("完成后自动加载幅度与掩膜"));
         mAutoLoad->setChecked(true);fOut->addRow(QString(), mAutoLoad);
+        auto compare=new QPushButton("选择对照 burst.qsar");
+        auto ref=new QLineEdit;ref->setObjectName("crossCheck");
+        ref->setReadOnly(true);ref->setClearButtonEnabled(true);
+        connect(compare,&QPushButton::clicked,this,[this,ref]{
+            ref->setText(QFileDialog::getOpenFileName(this,"选择另一来源产品，取消则清空",{},"Burst (burst.qsar)"));
+        });
+        fOut->addRow(compare,ref);
+        fOut->addRow(new QLabel("连续多选自动生成子集，间隔多选仅联合预览。可选 SAFE ↔ 单 TIFF 逐像元对照。"));
         v1->addWidget(grpOut);
 
         auto* grpInfo = new QGroupBox(QStringLiteral("说明"));
@@ -561,12 +569,12 @@ void BurstExtractDialog::startExtract()
         QFutureWatcher<QString> watcher;std::atomic<bool> stop{false};QString error;
         connect(&progress,&QProgressDialog::canceled,&progress,[&]{stop=true;});
         connect(&watcher,&QFutureWatcher<QString>::finished,&progress,&QDialog::accept);
-        auto src=loadedPath;
+        auto src=loadedPath;auto reference=findChild<QLineEdit*>("crossCheck")->text();
         setRunning(true);
         watcher.setFuture(QtConcurrent::run([&]()->QString{
             try{return burstpack::publish(b,sel,src,outDir,role,[&]{return stop.load();},[&](int v){
                 QMetaObject::invokeMethod(&progress,"setValue",Qt::QueuedConnection,Q_ARG(int,v));
-            });}catch(const std::exception& e){error=QString::fromUtf8(e.what());return {};}
+            },reference);}catch(const std::exception& e){error=QString::fromUtf8(e.what());return {};}
         }));
         progress.exec();watcher.waitForFinished();setRunning(false);
         auto path=watcher.result();

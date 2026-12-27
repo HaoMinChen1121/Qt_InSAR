@@ -16,6 +16,9 @@
 #include <QTimer>
 #include <gdal_priv.h>
 #include <memory>
+#include <complex>
+#include <QMenu>
+#include <QJsonArray>
 #include <cmath>
 #include <vector>
 #include <algorithm>
@@ -55,6 +58,11 @@ struct Eye:QWidget{
 };
 class View:public QGraphicsView{
     DS ds{nullptr,GDALClose};
+    DS iq{nullptr,GDALClose};
+    QString current;
+    int mode=0;
+    double ratio=1;
+    QJsonArray stackRows;
     QCache<QString,QImage> tiles{65536};
     int w=0,h=0,has=0;double nd=0,lo=0,hi=1;
     QString key,legendText;
@@ -68,11 +76,27 @@ class View:public QGraphicsView{
     QImage sample(int x,int y,int nx,int ny,int a,int b,bool init=false){
         std::vector<double> data(a*b);
         if(ds->GetRasterBand(1)->RasterIO(GF_Read,x,y,nx,ny,data.data(),a,b,GDT_Float64,0,0)!=CE_None)return {};
+        if(iq&&mode){
+            std::vector<std::complex<float>> z;
+            if(mode>=3){
+                z.resize(a*b);
+                if(iq->GetRasterBand(1)->RasterIO(GF_Read,x,y,nx,ny,z.data(),a,b,GDT_CFloat32,0,0)!=CE_None)return {};
+            }
+            for(int j=0;j<a*b;++j){
+                auto& v=data[j];if(!good(v))continue;
+                if(mode==1)v=std::log1p(v);
+                else if(mode==2)v=v>0?20*std::log10(v):NAN;
+                else if(mode==3)v=z[j].real();
+                else if(mode==4)v=z[j].imag();
+                else v=v>0?std::arg(z[j]):NAN;
+            }
+        }
         if(init){
             std::vector<double> s;
             for(auto v:data)if(good(v))s.push_back(v);
             if(!s.empty()){std::sort(s.begin(),s.end());lo=s[s.size()/50];hi=s[s.size()*49/50];}
         }
+        if(iq&&mode==5){lo=-3.14159265;hi=3.14159265;}
         QImage im(a,b,QImage::Format_ARGB32);
         for(int i=0;i<a*b;i++){
             auto v=data[i];QRgb pixel=0;
@@ -105,20 +129,56 @@ class View:public QGraphicsView{
         scale(target/s,target/s);
     }
 public:
-    QPushButton* boxing=nullptr;
+    QPushButton *boxing=nullptr,*aspect=nullptr,*modes=nullptr,*overlap=nullptr;
+    void controls(QHBoxLayout* row){
+        aspect=new QPushButton("按采样间距");aspect->setCheckable(true);
+        modes=new QPushButton("线性幅度");
+        auto menu=new QMenu(modes);modes->setMenu(menu);
+        int idx=0;
+        for(QString label:QStringList{"线性幅度","ln(1+A)","幅度 dB","实部 I","虚部 Q","相位 rad"}){
+            int n=idx++;
+            connect(menu->addAction(label),&QAction::triggered,this,[this,label,n]{mode=n;modes->setText(label);load(current);});
+        }
+        overlap=new QPushButton("估计重叠区");overlap->setCheckable(true);
+        for(auto b:{aspect,modes,overlap})row->addWidget(b);
+        connect(aspect,&QPushButton::clicked,this,[this]{fit();});
+        connect(overlap,&QPushButton::clicked,this,[this]{viewport()->update();});
+    }
     View(QLabel* label,Eye* e):eye(e),status(label){
         setScene(new QGraphicsScene(this));setMouseTracking(true);setDragMode(ScrollHandDrag);
         setTransformationAnchor(AnchorUnderMouse);setResizeAnchor(AnchorViewCenter);
         setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         if(e)e->go=[this](QPointF p){centerOn(p.x()*w,p.y()*h);};
     }
-    void fit(){if(ds){full=true;fitInView(sceneRect(),Qt::KeepAspectRatio);}}
+    void fitRect(QRectF area){
+        if(area.isEmpty())return;
+        double r=aspect&&aspect->isChecked()?ratio:1.;
+        double k=std::min(std::max(1,viewport()->width()-4)/area.width(),
+                          std::max(1,viewport()->height()-4)/(area.height()*r));
+        setTransform(QTransform::fromScale(k,k*r));centerOn(area.center());
+    }
+    void fit(){if(ds){full=true;fitRect(sceneRect());}}
     void one(){if(ds){
         auto p=mapToScene(viewport()->rect()).boundingRect().center();
-        full=false;resetTransform();centerOn(p);
+        full=false;if(aspect)aspect->setChecked(false);resetTransform();centerOn(p);
     }}
     void step(double z){zoom(z);}
     void load(QString path){
+        current=path;iq.reset();ratio=1;stackRows=QJsonArray();
+        auto info=QFileInfo(path);auto folder=info.dir();
+        bool burst=folder.exists("burst.qsar");
+        if(burst){
+            auto stem=info.completeBaseName().section('_',0,-2);
+            auto obj=[&](QString f){QFile file(folder.filePath(f));if(!file.open(QIODevice::ReadOnly))return QJsonObject();return QJsonDocument::fromJson(file.readAll()).object();};
+            auto meta=obj(stem+".json");
+            stackRows=meta["bursts"].toArray();
+            if(!stackRows.isEmpty())meta=obj(stackRows.first().toObject()["metadata"].toString());
+            auto sensor=meta["sensor"].toObject();
+            auto dx=sensor["rangeSpacing"].toDouble(),dy=sensor["azimuthSpacing"].toDouble();
+            if(dx>0&&dy>0)ratio=dy/dx;
+            if(info.completeBaseName().endsWith("_amplitude"))iq=read(folder.filePath(stem+"."+info.suffix()));
+        }
+        if(aspect){aspect->setVisible(burst);aspect->setEnabled(ratio!=1);modes->setVisible(bool(iq));overlap->setVisible(!stackRows.isEmpty());}
         auto next=read(path);
         if(!next||next->GetRasterCount()!=1||GDALDataTypeIsComplex(next->GetRasterBand(1)->GetRasterDataType())){
             tiles.clear();ds.reset();key.clear();if(eye){eye->image={};eye->update();}
@@ -146,7 +206,7 @@ public:
 protected:
     void drawBackground(QPainter* p,const QRectF& r)override{
         p->fillRect(r,Qt::white);if(!ds)return;
-        int stride=1;while(stride<1024&&stride*transform().m11()<.5)stride*=2;
+        int stride=1;while(stride<1024&&stride*std::max(transform().m11(),transform().m22())<.5)stride*=2;
         int span=stride*256;auto t=r.intersected(sceneRect());
         for(int y=int(t.top())/span*span;y<t.bottom();y+=span)
         for(int x=int(t.left())/span*span;x<t.right();x+=span){
@@ -159,6 +219,16 @@ protected:
                 im=new QImage(tile);tiles.insert(id,im,1+int(tile.sizeInBytes()/1024));
             }
             p->drawImage(QRectF(x,y,nx,ny),*im);
+        }
+        if(overlap&&overlap->isChecked()){
+            p->save();p->setPen(QPen(QColor("#fc9000"),0));
+            for(auto item:stackRows){
+                auto o=item.toObject();int n=o["overlapPreviousRowsEstimate"].toInt(),y=o["stackFirstLine0"].toInt();
+                if(!y)continue;
+                if(n)p->fillRect(QRectF(0,y-n,w,2*n),QColor(255,167,0,65));
+                p->drawLine(0,y,w,y);
+            }
+            p->restore();
         }
         if(eye){
             auto a=mapToScene(viewport()->rect()).boundingRect().intersected(sceneRect());
@@ -176,7 +246,7 @@ protected:
         if(box.isVisible()){
             box.hide();boxing->setChecked(false);
             auto a=mapToScene(box.geometry()).boundingRect().intersected(sceneRect());
-            if(box.width()>5&&box.height()>5&&!a.isEmpty()){full=false;fitInView(a,Qt::KeepAspectRatio);}
+            if(box.width()>5&&box.height()>5&&!a.isEmpty()){full=false;fitRect(a);}
             return;
         }
         QGraphicsView::mouseReleaseEvent(e);
@@ -189,6 +259,12 @@ protected:
         double v=0;
         bool ok=ds->GetRasterBand(1)->RasterIO(GF_Read,x,y,1,1,&v,1,1,GDT_Float64,0,0)==CE_None;
         QString text=QString("行 %1  列 %2    值 %3    %4%").arg(y+1).arg(x+1).arg(ok&&good(v)?QString::number(v,'g',10):"NoData").arg(transform().m11()*100,0,'f',1);
+        if(iq){
+            std::complex<float> z;
+            if(ok&&good(v)&&iq->GetRasterBand(1)->RasterIO(GF_Read,x,y,1,1,&z,1,1,GDT_CFloat32,0,0)==CE_None)
+                text+=QString("   I %1   Q %2   A %3   相位 %4 rad").arg(z.real(),0,'g',9).arg(z.imag(),0,'g',9).arg(v).arg(v>0?QString::number(std::arg(z)):"—");
+            status->setText(text);return;
+        }
         int k=reverse.empty()?-1:reverse[y*w+x];
         if(k>=0){
             double a=k%mw+.5,b=k/mw+.5;
@@ -217,7 +293,7 @@ inline void open(QTabWidget* tabs,QStringList paths,std::function<void(QString)>
             QObject::connect(page,&QObject::destroyed,eye,&QObject::deleteLater);
             QObject::connect(tabs,&QTabWidget::currentChanged,eye,[stack,eye](int i){stack->setCurrentWidget(i==1?static_cast<QWidget*>(eye):stack->widget(0));});
         }
-        auto view=new View(status,eye);layout->addWidget(view,1);
+        auto view=new View(status,eye);view->controls(bar);layout->addWidget(view,1);
         auto labels=new QLabel;labels->setObjectName("classes");labels->setWordWrap(true);
         layout->addWidget(labels);layout->addWidget(status);
         for(QString s:QStringList{"−","+","框选","1:1","全景"}){

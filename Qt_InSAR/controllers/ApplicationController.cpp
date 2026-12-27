@@ -245,7 +245,7 @@ void ApplicationController::wireConnections()
         radarPreview::open(tabs,{p},[this](QString path){mMainWindow->showPhaseMetadata(path);});
     });
     connect(layerPanel,&LayerPanel::radarActivated,this,[tabs](){if(tabs&&tabs->count()>1)tabs->setCurrentIndex(1);});
-    connect(layerPanel,&LayerPanel::radarRemoved,this,[tabs](){if(tabs)radarPreview::clear(tabs);});
+    connect(layerPanel,&LayerPanel::radarRemoved,this,[this,tabs](){mMainWindow->clearPhaseMetadata();if(tabs)radarPreview::clear(tabs);});
     connect(layerPanel,&LayerPanel::layerSelectionChanged,this,[tabs](QString){if(tabs)tabs->setCurrentIndex(0);});
     connect(layerPanel,&LayerPanel::layerVisibilityChanged,this,[tabs](QString,bool on){if(tabs&&on)tabs->setCurrentIndex(0);});
     connect(layerPanel, &LayerPanel::layerAddRequested, this,
