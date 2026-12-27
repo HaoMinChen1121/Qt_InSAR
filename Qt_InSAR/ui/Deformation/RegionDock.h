@@ -1,5 +1,8 @@
 #pragma once
 #include "PointDock.h"
+#include <QTabBar>
+#include <QScrollArea>
+#include <QSignalBlocker>
 #include "RegionPlot.h"
 #include <QtConcurrent/QtConcurrentRun>
 #include <QFutureWatcher>
@@ -47,6 +50,7 @@ class Regions : public QDockWidget {
     }
     void stop() {
         mode = 0;
+        clearGraphics();
         vertices.clear();
         band->reset(Qgis::GeometryType::Polygon);
         if (canvas->mapTool() == tool) {
@@ -56,14 +60,182 @@ class Regions : public QDockWidget {
                 canvas->unsetMapTool(tool);
         }
     }
+    QTabBar *tabs = new QTabBar;
+    QVector<QgsRubberBand *> outlines;
+    QVector<QGraphicsSimpleTextItem *> names;
+    QVector<QgsGeometry> shapes;
+    QGraphicsPixmapItem *pixels = nullptr;
+    QPointF origin, dx, dy;
+    void clearPixels() {
+        delete pixels;
+        pixels = nullptr;
+        plot->first = plot->last = -1;
+        plot->update();
+    }
+    void clearGraphics() {
+        clearPixels();
+        qDeleteAll(outlines);
+        qDeleteAll(names);
+        outlines.clear();
+        names.clear();
+        shapes.clear();
+    }
+    void position() {
+        auto map = canvas->getCoordinateTransform();
+        auto screen = [&](QPointF a) {
+            auto t = map->transform(a.x(), a.y());
+            return QPointF(t.x(), t.y());
+        };
+        if (pixels) {
+            auto a = screen(origin), b = screen(origin + dx) - a, c = screen(origin + dy) - a;
+            pixels->setTransform(QTransform(b.x(), b.y(), c.x(), c.y(), a.x(), a.y()));
+        }
+        for (int i = 0; i < names.size(); ++i)
+            if (names[i]) {
+                auto a = shapes[i].boundingBox().center();
+                names[i]->setPos(screen({a.x(), a.y()}) + QPointF(4, -19));
+            }
+    }
     void highlight() {
-        band->reset(Qgis::GeometryType::Polygon);
-        int i = plot->index;
-        if (!isVisible() || i < 0 || i >= plot->data.size())
+        clearGraphics();
+        if (mode || !isVisible() || plot->data.isEmpty())
             return;
-        auto z = plot->data[i].zone;
-        if (!z.wkt.isEmpty())
-            band->setToGeometry(QgsGeometry::fromWkt(z.wkt), QgsCoordinateReferenceSystem::fromWkt(wkt));
+        band->reset(Qgis::GeometryType::Polygon);
+        guard([&] {
+            QgsCoordinateTransform trans(QgsCoordinateReferenceSystem::fromWkt(wkt),
+                                         canvas->mapSettings().destinationCrs(), QgsProject::instance());
+            for (int i = 0; i < plot->data.size(); ++i) {
+                auto z = plot->data[i].zone;
+                if (z.wkt.isEmpty()) {
+                    shapes << QgsGeometry();
+                    names << nullptr;
+                    continue;
+                }
+                auto g = QgsGeometry::fromWkt(z.wkt);
+                g.transform(trans);
+                shapes << g;
+                auto edge = new QgsRubberBand(canvas, Qgis::GeometryType::Polygon);
+                outlines << edge;
+                auto c = RegionPlot::color(i);
+                edge->setStrokeColor(c);
+                edge->setWidth(i == plot->index ? 4 : 2);
+                auto tag = canvas->scene()->addSimpleText(z.name);
+                names << tag;
+                tag->setBrush(c);
+                tag->setZValue(110);
+                auto f = tag->font();
+                f.setBold(true);
+                tag->setFont(f);
+                auto shadow = new QGraphicsDropShadowEffect;
+                shadow->setOffset(0);
+                shadow->setBlurRadius(4);
+                shadow->setColor(Qt::white);
+                tag->setGraphicsEffect(shadow);
+                c.setAlpha(i == plot->index ? 44 : 10);
+                edge->setFillColor(c);
+                edge->setToGeometry(g, static_cast<QgsVectorLayer *>(nullptr));
+            }
+            position();
+        });
+    }
+    bool eventFilter(QObject *obj, QEvent *ev) override {
+        if (obj == canvas->viewport() && isVisible() && !mode && !cancel &&
+            ev->type() == QEvent::MouseButtonPress) {
+            auto e = static_cast<QMouseEvent *>(ev);
+            if (e->button() == Qt::LeftButton && e->modifiers().testFlag(Qt::AltModifier)) {
+                auto pt = canvas->getCoordinateTransform()->toMapCoordinates(e->pos().x(), e->pos().y());
+                for (int i = shapes.size() - 1; i >= 0; --i)
+                    if (!shapes[i].isEmpty() && shapes[i].contains(&pt)) {
+                        table->selectRow(i);
+                        return true;
+                    }
+            }
+        }
+        return QDockWidget::eventFilter(obj, ev);
+    }
+    void mapBins(int a, int b) {
+        if (cancel || mode)
+            return;
+        clearPixels();
+        if (a < 0) {
+            describe();
+            return;
+        }
+        ensure(points->active().absolutePath() == path, "请选中当前统计的 LOS 产品");
+        ensure(canvas->mapSettings().destinationCrs() == QgsCoordinateReferenceSystem::fromWkt(wkt),
+               "分箱高亮需要地图与 LOS 坐标系一致");
+        struct ImageResult {
+            QImage image;
+            QString error;
+            int count = 0;
+            QPointF o, x, y;
+        };
+        auto watcher = new QFutureWatcher<ImageResult>(this);
+        auto flag = std::make_shared<std::atomic_bool>(false);
+        cancel = flag;
+        auto l = plot->limits;
+        auto k = plot->kind;
+        auto idx = plot->index;
+        auto z = plot->data[idx].zone;
+        controls->setEnabled(false);
+        status->setText("正在定位区间内像元…");
+        connect(watcher, &QFutureWatcher<ImageResult>::finished, this, [this, watcher, a, b, k, idx] {
+            auto result = watcher->result();
+            watcher->deleteLater();
+            controls->setEnabled(true);
+            bool skip = cancel->load() || !isVisible() || idx != plot->index || k != plot->kind;
+            cancel.reset();
+            if (skip) {
+                describe();
+                return;
+            }
+            if (!result.error.isEmpty()) {
+                status->setText(result.error);
+                return;
+            }
+            if (canvas->mapSettings().destinationCrs() != QgsCoordinateReferenceSystem::fromWkt(wkt)) {
+                describe();
+                return;
+            }
+            origin = result.o;
+            dx = result.x;
+            dy = result.y;
+            pixels = canvas->scene()->addPixmap(QPixmap::fromImage(result.image));
+            pixels->setZValue(30);
+            pixels->setAcceptedMouseButtons(Qt::NoButton);
+            position();
+            plot->first = a;
+            plot->last = b;
+            plot->update();
+            status->setText(QString("%1   [%2, %3%4 mm    %5 像元    %6 km²    右键图表清除")
+                                .arg(plot->data[idx].zone.name, num(plot->edge(a)), num(plot->edge(b + 1)),
+                                     b + 1 == plot->limits.bins ? "]" : ")")
+                                .arg(result.count)
+                                .arg(result.count * plot->data[idx].area, 0, 'f', 4));
+        });
+        watcher->setFuture(QtConcurrent::run([dir = QDir(path), z, l, k, a, b, flag] {
+            ImageResult result;
+            try {
+                Product p(dir);
+                ensure(qint64(p.w) * p.h < INT_MAX, "网格太大");
+                QVector<uchar> mask(p.w * p.h, 0);
+                auto r = analyzeRegion(p, z, l, *flag, k, a, b, &mask);
+                result.count = r.hitCount;
+                result.image = QImage(p.w, p.h, QImage::Format_ARGB32);
+                ensure(!result.image.isNull(), "内存不足");
+                for (int y = 0; y < p.h; y++) {
+                    auto dest = reinterpret_cast<QRgb *>(result.image.scanLine(y));
+                    for (int x = 0; x < p.w; x++)
+                        dest[x] = mask[y * p.w + x] ? qRgba(255, 174, 0, 220) : 0;
+                }
+                result.o = {p.gt[0], p.gt[3]};
+                result.x = {p.gt[1], p.gt[4]};
+                result.y = {p.gt[2], p.gt[5]};
+            } catch (const std::exception &e) {
+                result.error = QString::fromUtf8(e.what());
+            }
+            return result;
+        }));
     }
     void describe() {
         if (plot->index < 0 || plot->index >= plot->data.size()) {
@@ -75,29 +247,45 @@ class Regions : public QDockWidget {
                       "   配对 " + num(r.series[3].n);
         if (!r.metrics.isEmpty())
             msg += QString("   Bias %1   MAE %2   RMSE %3   |差| P95 %4 mm   超阈值 %5 km²")
-                       .arg(r.metrics[0], r.metrics[1], r.metrics[2], r.metrics[3], r.metrics[5]);
+                       .arg(r.metrics[0].toDouble(), 0, 'f', 4)
+                       .arg(r.metrics[1].toDouble(), 0, 'f', 4)
+                       .arg(r.metrics[2].toDouble(), 0, 'f', 4)
+                       .arg(r.metrics[3].toDouble(), 0, 'f', 4)
+                       .arg(r.metrics[5].toDouble(), 0, 'f', 4);
         status->setText(
             status->fontMetrics().elidedText(msg, Qt::ElideRight, qMax(400, status->width() - 12)));
         status->setToolTip(msg);
     }
     void refresh() {
         QSignalBlocker block(table);
+        const QVector<QVector<int>> groups = {{0, 3, 6, 7, 8, 17, 9, 16, 1, 2, 4, 5, 18},
+                                              {0, 9, 10, 11, 12, 7, 13, 14, 15, 16},
+                                              {0, 4, 19, 20, 21, 22, 23, 24},
+                                              {0, 3, 25, 26, 27, 28, 29, 30, 31}};
+        int group = tabs->currentIndex();
+        for (int j = 0; j < table->columnCount(); j++)
+            table->setColumnHidden(j, !groups[group].contains(j));
         table->setRowCount(plot->data.size());
         for (int i = 0; i < plot->data.size(); i++) {
             auto &r = plot->data[i];
-            auto row = regionRow(r, plot->kind);
+            auto row = regionRow(r, group == 2 ? 0 : group == 3 ? 3 : plot->kind);
             row.prepend(r.zone.name);
             for (int j = 0; j < row.size(); j++) {
                 auto cell = new QTableWidgetItem(row[j]);
                 cell->setToolTip(row[j]);
                 if (j > 0 && !row[j].isEmpty())
-                    cell->setText(QString::number(row[j].toDouble(), 'g', 8));
+                    cell->setText(j <= 3 || j == 29 ? row[j] : QString::number(row[j].toDouble(), 'f', 4));
+                if (j == 0)
+                    cell->setForeground(RegionPlot::color(i));
+                else
+                    cell->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
                 table->setItem(i, j, cell);
             }
         }
         if (!plot->data.isEmpty())
             table->selectRow(plot->index);
         table->resizeColumnsToContents();
+        table->horizontalHeader()->setStretchLastSection(true);
         plot->update();
         if (!mode) {
             highlight();
@@ -146,8 +334,11 @@ class Regions : public QDockWidget {
                     wkt = proj;
                     path = dir.absolutePath();
                     plot->limits = l;
+                    int oldSize = plot->data.size();
                     plot->data = result.data;
-                    plot->index = result.data.size() - 1;
+                    plot->index = oldSize == result.data.size()
+                                      ? qBound(0, plot->index, result.data.size() - 1)
+                                      : result.data.size() - 1;
                     refresh();
                 });
         watcher->setFuture(QtConcurrent::run([zs, l, dir, flag] {
@@ -253,12 +444,19 @@ class Regions : public QDockWidget {
         QSaveFile f(file);
         ensure(f.open(QIODevice::WriteOnly), "无法写入");
         if (png) {
-            QImage img(3000, 1600, QImage::Format_RGB32);
+            int height = 800 + (plot->overlay ? plot->data.size() * 28 : 0);
+            QImage img(3000, height * 2, QImage::Format_RGB32);
+            ensure(!img.isNull(), "导出图像内存不足");
+            img.fill(Qt::white);
             img.setDotsPerMeterX(11811);
             img.setDotsPerMeterY(11811);
             QPainter painter(&img);
             painter.scale(2, 2);
-            plot->renderChart(painter, {1500, 800});
+            painter.setPen(QColor("#253e55"));
+            painter.drawText(12, 22,
+                             QFileInfo(path).fileName() + "    LOS    " + plot->data[plot->index].zone.name);
+            painter.translate(0, 32);
+            plot->renderChart(painter, {1500, height - 32});
             painter.end();
             ensure(img.save(&f, "PNG"), "PNG 写入失败");
         } else {
@@ -297,7 +495,10 @@ class Regions : public QDockWidget {
         auto body = new QWidget;
         setWidget(body);
         auto layout = new QVBoxLayout(body);
-        layout->addWidget(controls);
+        auto scroll = new QScrollArea;
+        scroll->setWidgetResizable(true);
+        scroll->setFrameShape(QFrame::NoFrame);
+        layout->addWidget(scroll);
         auto top = new QVBoxLayout(controls);
         top->setContentsMargins(0, 0, 0, 0);
         auto row = new QHBoxLayout;
@@ -350,6 +551,17 @@ class Regions : public QDockWidget {
         button("恢复", [this] { restore(); });
         button("CSV", [this] { output(false); });
         button("PNG", [this] { output(true); });
+        button("最大化", [this] {
+            setFloating(true);
+            showMaximized();
+        });
+        button("停靠", [this] {
+            if (isFloating()) {
+                showNormal();
+                setFloating(false);
+                raise();
+            }
+        });
         button("退出", [this] { hide(); });
         row->addStretch();
         row = new QHBoxLayout;
@@ -378,11 +590,79 @@ class Regions : public QDockWidget {
         row->addWidget(filter);
         row->addStretch();
         apply({});
-        auto split = new QSplitter(Qt::Vertical);
+        row = new QHBoxLayout;
+        top->addLayout(row);
+        auto chart = new QComboBox;
+        chart->addItems({"频率 (%)", "频数", "累计分布 CDF", "箱线图"});
+        row->addWidget(chart);
+        connect(chart, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int n) {
+            clearPixels();
+            plot->style = n;
+            describe();
+        });
+        auto toggle = [&](QString label, bool *state) {
+            auto cb = new QCheckBox(label);
+            cb->setChecked(true);
+            row->addWidget(cb);
+            connect(cb, &QCheckBox::toggled, this, [this, state](bool on) {
+                *state = on;
+                plot->update();
+            });
+        };
+        toggle("零值线", &plot->zero);
+        toggle("均值线", &plot->mean);
+        toggle("中位数线", &plot->median);
+        button("推荐分箱", [this] {
+            ensure(!plot->data.isEmpty(), "请先计算区域");
+            double lower = 1e100, upper = -1e100;
+            int count = 0;
+            for (int i = 0; i < plot->data.size(); ++i)
+                if (plot->overlay || i == plot->index) {
+                    auto &s = plot->data[i].series[plot->kind];
+                    if (!s.n)
+                        continue;
+                    lower = qMin(lower, s.values[3].toDouble());
+                    upper = qMax(upper, s.values[10].toDouble());
+                    count = qMax(count, s.n);
+                }
+            ensure(count > 0, "没有样本");
+            double step = tick261(qMax(.01, upper - lower) / 10);
+            lo->setValue(std::floor(lower / step) * step - step);
+            hi->setValue(std::ceil(upper / step) * step + step);
+            bins->setValue(qBound(10, int(std::ceil(2 * std::cbrt(double(count)))), 256));
+            status->setText("已按极值和 Rice 规则推荐参数，点重算应用");
+        });
+        row->addWidget(new QLabel("拖动选箱，右键清除  ·  Alt + 单击地图选区"));
+        row->addStretch();
+        scroll->setWidget(controls);
+        scroll->setFixedHeight(top->sizeHint().height() + 20);
+        plot->select = [this](int a, int b) { guard([&] { mapBins(a, b); }); };
+        canvas->viewport()->installEventFilter(this);
+        connect(canvas, &QgsMapCanvas::extentsChanged, this, [this] { position(); });
+        connect(canvas, &QgsMapCanvas::destinationCrsChanged, this, [this] { highlight(); });
+
+        auto split = new QSplitter(Qt::Horizontal);
         layout->addWidget(split);
-        split->addWidget(table);
+        auto left = new QWidget;
+        auto area = new QVBoxLayout(left);
+        area->setContentsMargins(0, 0, 0, 0);
+        for (auto name : {"基础统计", "分位数", "本地面积", "ASF 对照"})
+            tabs->addTab(name);
+        area->addWidget(tabs);
+        area->addWidget(table);
+        split->addWidget(left);
+        split->setChildrenCollapsible(false);
+        connect(tabs, &QTabBar::currentChanged, this, [this](int) { refresh(); });
+        connect(table, &QTableWidget::cellDoubleClicked, this, [this](int i, int) {
+            if (i >= 0 && i < shapes.size() && !shapes[i].isEmpty()) {
+                auto rect = shapes[i].boundingBox();
+                rect.scale(1.5);
+                canvas->setExtent(rect);
+                canvas->refresh();
+            }
+        });
         split->addWidget(plot);
-        plot->setMinimumHeight(165);
+        plot->setMinimumSize(450, 245);
         auto h = regionFields();
         h.prepend("研究区");
         table->setColumnCount(h.size());
@@ -390,8 +670,9 @@ class Regions : public QDockWidget {
         table->setSelectionBehavior(QAbstractItemView::SelectRows);
         table->setSelectionMode(QAbstractItemView::SingleSelection);
         table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-        table->setMinimumHeight(65);
-        split->setSizes({95, 215});
+        table->verticalHeader()->setDefaultSectionSize(27);
+        table->setMinimumSize(360, 184);
+        split->setSizes({840, 1050});
         auto foot = new QHBoxLayout;
         layout->addLayout(foot);
         foot->addWidget(status, 1);

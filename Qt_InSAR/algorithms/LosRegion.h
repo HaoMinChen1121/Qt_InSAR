@@ -12,6 +12,7 @@ struct Limits {
     double zero = 2, limit = 2, lo = -40, hi = 40;
     bool filter = false;
 };
+inline QString regionNumber(double x) { return std::isfinite(x) ? QString::number(x, 'g', 17) : QString(); }
 struct Distribution {
     int n = 0, below = 0, above = 0;
     QVector<int> freq;
@@ -44,18 +45,19 @@ struct Distribution {
             return a[k] + (i - k) * (a[qMin(k + 1, n - 1)] - a[k]);
         };
         double median = pct(.5);
-        values << num(mean) << num(median) << num(std::sqrt(m2 / n));
+        values << regionNumber(mean) << regionNumber(median) << regionNumber(std::sqrt(m2 / n));
         for (double f : {0., .02, .05, .25, .75, .95, .98, 1.})
-            values << num(pct(f));
+            values << regionNumber(pct(f));
         for (auto &x : a)
             x = std::abs(x - median);
         std::sort(a.begin(), a.end());
-        values << num(pct(.5)) << num(100. * (n - below - above) / n);
+        values << regionNumber(pct(.5)) << regionNumber(100. * (n - below - above) / n);
     }
 };
 struct RegionResult {
     Zone zone;
     Distribution series[4];
+    int hitCount = 0;
     int total = 0, valid = 0, positive = 0, negative = 0, nearZero = 0, outliers = 0;
     double area = 0;
     QStringList metrics;
@@ -70,14 +72,14 @@ inline QStringList regionFields() {
 inline QStringList seriesNames() { return {"本地", "配对本地", "推算 ASF", "本地 − ASF"}; }
 inline QStringList regionRow(const RegionResult &r, int k) {
     auto &s = r.series[k];
-    QStringList row = {num(r.total), num(r.valid), num(s.n), num(s.n * r.area),
-                       num(r.total ? 100. * s.n / r.total : NAN)};
+    QStringList row = {regionNumber(r.total), regionNumber(r.valid), regionNumber(s.n),
+                       regionNumber(s.n * r.area), regionNumber(r.total ? 100. * s.n / r.total : NAN)};
     row += s.values;
     if (!k && s.n) {
         for (int v : {r.positive, r.negative, r.nearZero})
-            row << num(v * r.area);
+            row << regionNumber(v * r.area);
         for (int v : {r.positive, r.negative, r.nearZero})
-            row << num(100. * v / s.n);
+            row << regionNumber(100. * v / s.n);
     } else
         for (int i = 0; i < 6; i++)
             row << QString();
@@ -86,7 +88,9 @@ inline QStringList regionRow(const RegionResult &r, int k) {
         row << QString();
     return row;
 }
-inline RegionResult analyzeRegion(Product &p, Zone z, Limits l, const std::atomic_bool &cancel) {
+inline RegionResult analyzeRegion(Product &p, Zone z, Limits l, const std::atomic_bool &cancel,
+                                  int channel = -1, int from = 0, int to = 0,
+                                  QVector<uchar> *hits = nullptr) {
     ensure(l.lo < l.hi && l.bins >= 1 && l.bins <= 512 && l.zero >= 0 && l.limit >= 0 && l.grade >= 1 &&
                l.grade <= 5,
            "统计参数无效");
@@ -148,6 +152,23 @@ inline RegionResult analyzeRegion(Product &p, Zone z, Limits l, const std::atomi
                 ++r.valid;
                 if (l.filter && (v < l.lo || v > l.hi))
                     continue;
+                if (hits) {
+                    double value = v;
+                    if (channel) {
+                        if (!compare || !std::isfinite(buf[4][x]))
+                            continue;
+                        double d = buf[4][x];
+                        value = channel == 1 ? v + p.offset : channel == 2 ? v + p.offset - d : d;
+                    }
+                    if (value >= l.lo && value <= l.hi) {
+                        int binIndex = qBound(0, int((value - l.lo) / (l.hi - l.lo) * l.bins), l.bins - 1);
+                        if (binIndex >= from && binIndex <= to) {
+                            (*hits)[y * p.w + x] = 1;
+                            ++r.hitCount;
+                        }
+                    }
+                    continue;
+                }
                 a[0] << v;
                 if (v > l.zero)
                     ++r.positive;
@@ -177,9 +198,11 @@ inline RegionResult analyzeRegion(Product &p, Zone z, Limits l, const std::atomi
             std::sort(a[0].begin(), a[0].end());
             double j = .95 * (n - 1);
             int k = int(j);
-            r.metrics << num(sum / n) << num(absSum / n) << num(std::sqrt(squares / n))
-                      << num(a[0][k] + (j - k) * (a[0][qMin(k + 1, n - 1)] - a[0][k])) << num(r.outliers)
-                      << num(r.outliers * r.area) << num(100. * r.outliers / n);
+            r.metrics << regionNumber(sum / n) << regionNumber(absSum / n)
+                      << regionNumber(std::sqrt(squares / n))
+                      << regionNumber(a[0][k] + (j - k) * (a[0][qMin(k + 1, n - 1)] - a[0][k]))
+                      << regionNumber(r.outliers) << regionNumber(r.outliers * r.area)
+                      << regionNumber(100. * r.outliers / n);
         }
         r.series[i].compute(a[i], l);
         a[i].clear();
