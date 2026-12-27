@@ -68,6 +68,7 @@
     <ClInclude Include="algorithms\Los.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\LosProbe.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\LosProfile.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\ProfileStats.h"><Filter>algorithms</Filter></ClInclude>
   </ItemGroup>
   <!-- controllers -->
   <ItemGroup>

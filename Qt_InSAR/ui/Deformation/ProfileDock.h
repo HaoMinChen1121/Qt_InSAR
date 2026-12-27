@@ -5,6 +5,9 @@
 #include <QProgressDialog>
 #include <QSignalBlocker>
 #include <QBuffer>
+#include <QCheckBox>
+#include <QListWidget>
+#include <QDialogButtonBox>
 namespace losprobe {
 class Profiles:public QDockWidget{
     Dock* points;
@@ -30,6 +33,40 @@ class Profiles:public QDockWidget{
         return QgsCoordinateTransform(reverse?b:a,reverse?a:b,QgsProject::instance());
     }
     QString wkt;
+    QLabel* metrics=new QLabel;
+    QVector<QGraphicsSimpleTextItem*> tags;
+    void clearTags(){qDeleteAll(tags);tags.clear();}
+    void positions(){
+        if(tags.isEmpty())return;
+        auto tr=transform(wkt,true);auto map=canvas->getCoordinateTransform();
+        QPointF last;
+        for(int i=0;i<tags.size();i++){
+            auto s=plot->data.line.at(i);auto a=map->transform(tr.transform(s.x(),s.y()));QPointF pt(a.x(),a.y());
+            auto tag=tags.at(i);tag->setPos(pt.x()+4,pt.y()-22);
+            if(i){QLineF l(last,pt);auto arrow=tag->childItems().first();arrow->setPos((last+pt)*.5-tag->pos());arrow->setRotation(-l.angle());arrow->setVisible(l.length()>34);}
+            last=pt;
+        }
+    }
+    void compare(){
+        ensure(!plot->data.samples.isEmpty(),"先选择剖面");
+        QDialog dlg(this);dlg.setWindowTitle("同路径对照 · 最多四条附加曲线");
+        auto box=new QVBoxLayout(&dlg);auto options=new QListWidget;box->addWidget(options);
+        for(int j=0;j<profiles.size();++j){
+            auto& o=profiles[j];
+            if(j==list->currentIndex()||o.identity!=plot->data.identity||o.line!=plot->data.line)continue;
+            auto item=new QListWidgetItem(o.name+"  "+o.methodName()+QString("  间距 %1 m  全宽 %2 m").arg(o.step).arg(o.width),options);
+            item->setData(Qt::UserRole,j);item->setCheckState(Qt::Unchecked);
+            for(auto& prev:plot->others)if(prev.name==o.name)item->setCheckState(Qt::Checked);
+        }
+        ensure(options->count(),"请更改采样方式或带宽，点重算生成同路径剖面");
+        auto buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);box->addWidget(buttons);
+        connect(buttons,&QDialogButtonBox::accepted,&dlg,&QDialog::accept);connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject);
+        if(!dlg.exec())return;
+        QVector<Profile> chosen;
+        for(int j=0;j<options->count();++j)if(options->item(j)->checkState()==Qt::Checked)
+            chosen<<profiles.at(options->item(j)->data(Qt::UserRole).toInt());
+        ensure(chosen.size()<=4,"最多叠加四条附加剖面");plot->others=chosen;plot->update();
+    }
     void locate(int i){
         if(i<0||i>=plot->data.samples.size())return;
         auto s=plot->data.samples.at(i);plot->current=i;plot->update();
@@ -41,12 +78,22 @@ class Profiles:public QDockWidget{
     }
     void showLine(int i){
         pending.clear();drawing=false;line->reset(Qgis::GeometryType::Line);marker->reset(Qgis::GeometryType::Point);
-        plot->current=-1;plot->data=profiles.value(i);plot->update();summary->clear();detail->clear();
+        clearTags();metrics->clear();plot->assign(profiles.value(i));summary->clear();detail->clear();
         if(i<0||i>=profiles.size())return;
         auto& p=profiles[i];wkt=p.projection;
         auto tr=transform(wkt,true);
         for(auto q:p.line)line->addPoint(tr.transform(q.x(),q.y()));
-        line->show();
+        line->show();metrics->setText(plot->stats.label());
+        for(int j=0;j<p.line.size();++j){
+            auto tag=canvas->scene()->addSimpleText(j==0?"A":j==p.line.size()-1?"A′":"V"+QString::number(j));
+            tag->setBrush(QColor("#631a91"));auto font=tag->font();font.setBold(true);tag->setFont(font);tag->setZValue(990);
+            if(j){
+                QPolygonF polygon;polygon<<QPointF(8,0)<<QPointF(-6,-6)<<QPointF(-3,0)<<QPointF(-6,6);
+                auto arrow=new QGraphicsPolygonItem(polygon,tag);arrow->setBrush(QColor("#9422bd"));arrow->setPen(QPen(Qt::white));
+            }
+            tags<<tag;
+        }
+        positions();
         summary->setText(QString("%1   %2 km   本地有效 %3/%4 (%5%)   本地均值 %6 mm   一次趋势 %7 mm/km   ·   移动曲线光标或单击地图定位")
             .arg(QFileInfo(p.dir).fileName()).arg(p.samples.last().distance/1000,0,'f',3).arg(p.valid).arg(p.samples.size())
             .arg(100.*p.valid/p.samples.size(),0,'f',1).arg(p.mean,0,'f',3).arg(std::isfinite(p.slope)?QString::number(p.slope,'f',5):"—"));
@@ -80,7 +127,7 @@ class Profiles:public QDockWidget{
     void begin(){
         if(canvas->mapTool()!=tool){previous=canvas->mapTool();canvas->setMapTool(tool);}
         drawing=true;pending.clear();line->reset(Qgis::GeometryType::Line);marker->reset();
-        plot->data=Profile();plot->update();summary->clear();detail->setText("左键添加顶点，右键完成，Esc 取消。使用当前选中的可见 LOS 产品。");
+        clearTags();metrics->clear();plot->assign(Profile());summary->clear();detail->setText("左键添加顶点，右键完成，Esc 取消。使用当前选中的可见 LOS 产品。");
     }
     void click(QgsPointXY pt,Qt::MouseButton button){
         if(drawing){
@@ -90,7 +137,7 @@ class Profiles:public QDockWidget{
             auto q=transform(wkt).transform(pt);double best=1e300;int index=0;
             const auto& values=plot->data.samples;
             for(int i=0;i<values.size();++i){auto xy=values.at(i).xy;double d=std::hypot(xy.x()-q.x(),xy.y()-q.y());if(d<best){index=i;best=d;}}
-            locate(index);
+            plot->reveal(values.at(index).distance);locate(index);
         }
     }
     void write(QString ext,QByteArray bytes){
@@ -123,7 +170,7 @@ class Profiles:public QDockWidget{
         ensure(profiles.size()>old,"文件中没有当前产品的剖面");
     }
     void leave(){
-        drawing=false;pending.clear();line->hide();marker->hide();
+        clearTags();drawing=false;pending.clear();line->hide();marker->hide();
         if(canvas->mapTool()==tool){if(previous)canvas->setMapTool(previous.data());else canvas->unsetMapTool(tool);}
     }
 public:
@@ -147,14 +194,40 @@ public:
             append(p,prod);
         });
         button("删除",[this]{int i=list->currentIndex();if(i<0)return;QSignalBlocker b(list);profiles.removeAt(i);list->removeItem(i);showLine(list->currentIndex());});
+        button("折点",[this]{
+            auto& bends=plot->stats.bends;ensure(!bends.isEmpty(),"请先生成剖面");
+            QStringList names;
+            for(int j=0;j<bends.size();++j){
+                QString tag=j==0?"A":j==bends.size()-1?"A′":"V"+QString::number(j);
+                names<<tag+QString("    %1 km").arg(bends[j]/1000,0,'f',4);
+            }
+            bool ok=false;auto chosen=QInputDialog::getItem(this,"定位折点","跳至最近采样站",names,0,false,&ok);if(!ok)return;
+            double d=bends[names.indexOf(chosen)];
+            const auto& rows=plot->data.samples;int nearest=0;
+            for(int i=1;i<rows.size();++i)if(std::abs(rows[i].distance-d)<std::abs(rows[nearest].distance-d))nearest=i;
+            plot->reveal(rows[nearest].distance);locate(nearest);
+            auto q=rows[nearest].xy;canvas->setCenter(transform(wkt,true).transform(q.x(),q.y()));canvas->refresh();
+        });
+        button("叠加",[this]{compare();});button("全景",[this]{plot->reset();});
         button("保存",[this]{save();});button("恢复",[this]{restore();});
         button("CSV",[this]{ensure(!plot->data.samples.isEmpty(),"请选择剖面");write("csv",plot->data.exportCsv());});
         button("PNG",[this]{
-            ensure(!plot->data.samples.isEmpty(),"请选择剖面");QImage image(2400,1200,QImage::Format_RGB32);QPainter p(&image);p.scale(2,2);p.setFont(QFont("Microsoft YaHei",10));plot->draw(p,1200,600);p.end();
+            ensure(!plot->data.samples.isEmpty(),"请选择剖面");QImage image(3600,2100,QImage::Format_RGB32);image.setDotsPerMeterX(11811);image.setDotsPerMeterY(11811);
+            QPainter p(&image);p.scale(3,3);p.setFont(QFont("Microsoft YaHei",10));plot->draw(p,1200,700,true);p.end();
             QBuffer bytes;bytes.open(QIODevice::WriteOnly);ensure(image.save(&bytes,"PNG"),"PNG 编码失败");write("png",bytes.data());
         });
         button("退出",[this]{hide();});row->addStretch();
-        for(auto label:{summary,detail}){label->setTextFormat(Qt::PlainText);label->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);}
+        auto bar=new QHBoxLayout;layout->addLayout(bar);
+        auto toggle=[&](QString label,bool* value){
+            auto check=new QCheckBox(label);check->setChecked(*value);bar->addWidget(check);
+            connect(check,&QCheckBox::toggled,this,[this,value](bool on){*value=on;plot->update();});
+        };
+        toggle("趋势",&plot->trend);toggle("±σ",&plot->shade);toggle("异常",&plot->flags);
+        auto threshold=new QDoubleSpinBox;threshold->setRange(.01,100000);threshold->setValue(2);threshold->setSuffix(" mm");
+        bar->addWidget(threshold);bar->addWidget(metrics,1);
+        connect(threshold,QOverload<double>::of(&QDoubleSpinBox::valueChanged),this,[this](double d){plot->threshold=d;plot->update();});
+        connect(canvas,&QgsMapCanvas::extentsChanged,this,[this]{guard([this]{positions();});});
+        for(auto label:{summary,detail,metrics}){label->setTextFormat(Qt::PlainText);label->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);}
         layout->addWidget(summary);layout->addWidget(plot,1);layout->addWidget(detail);
         plot->locate=[this](int i){guard([&]{locate(i);});};
         connect(list,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[this](int i){guard([&]{showLine(i);});});

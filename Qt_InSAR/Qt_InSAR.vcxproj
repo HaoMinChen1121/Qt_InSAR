@@ -207,6 +207,7 @@
     <ClInclude Include="algorithms\Los.h" />
     <ClInclude Include="algorithms\LosProbe.h" />
     <ClInclude Include="algorithms\LosProfile.h" />
+    <ClInclude Include="algorithms\ProfileStats.h" />
     <ClInclude Include="ui\Deformation\LosDialog.h" />
     <ClInclude Include="ui\Deformation\PointDock.h" />
     <ClInclude Include="ui\Deformation\ProfileDock.h" />
