@@ -1,4 +1,6 @@
 #pragma once
+#include <QPainterPath>
+#include "domain/BurstOverlap.h"
 #include "domain/Provenance.h"
 #include <QGraphicsView>
 #include <QGraphicsScene>
@@ -41,11 +43,12 @@ inline QColor color(int k){
     return colors[unsigned(k)%7];
 }
 struct Eye:QWidget{
+    double stretch=1;
     QImage image;QRectF area,visible;std::function<void(QPointF)> go;
     void paintEvent(QPaintEvent*) override{
         QPainter p(this);p.fillRect(rect(),QColor("#eceff2"));
         if(image.isNull())return;
-        QSize size=image.size().scaled(this->size(),Qt::KeepAspectRatio);
+        QSize size=QSize(image.width(),qMax(1,qRound(image.height()*stretch))).scaled(this->size(),Qt::KeepAspectRatio);
         area=QRectF((width()-size.width())/2,(height()-size.height())/2,size.width(),size.height());
         p.drawImage(area,image);p.setPen(QPen(Qt::red,2));
         p.drawRect(QRectF(area.x()+visible.x()*area.width(),area.y()+visible.y()*area.height(),
@@ -62,7 +65,8 @@ class View:public QGraphicsView{
     QString current;
     int mode=0;
     double ratio=1;
-    QJsonArray stackRows;
+    QJsonArray stackRows,pairs;
+    QJsonObject single;
     QCache<QString,QImage> tiles{65536};
     int w=0,h=0,has=0;double nd=0,lo=0,hi=1;
     QString key,legendText;
@@ -76,7 +80,25 @@ class View:public QGraphicsView{
     QImage sample(int x,int y,int nx,int ny,int a,int b,bool init=false){
         std::vector<double> data(a*b);
         if(ds->GetRasterBand(1)->RasterIO(GF_Read,x,y,nx,ny,data.data(),a,b,GDT_Float64,0,0)!=CE_None)return {};
-        if(iq&&mode){
+        if(iq&&mode==6){
+            // Six native range cells per look group. Align to source column 0 across tiles.
+            int first=x-x%6,end=qMin(w,((x+nx+5)/6)*6);
+            std::vector<float> line(end-first);
+            for(int j=0;j<b;j++){
+                int row=y+int((j+.5)*ny/b);
+                if(ds->GetRasterBand(1)->RasterIO(GF_Read,first,row,end-first,1,line.data(),end-first,1,GDT_Float32,0,0)!=CE_None)return {};
+                for(int k=0;k<a;k++){
+                    int col=x+int((k+.5)*nx/a),start=col-col%6;
+                    double power=0;int count=0;
+                    if(!good(line[col-first])){data[j*a+k]=NAN;continue;}
+                    for(int i=start;i<qMin(start+6,end);i++){
+                        double val=line[i-first];
+                        if(good(val)){power+=val*val;++count;}
+                    }
+                    data[j*a+k]=count?std::sqrt(power/count):NAN;
+                }
+            }
+        }else if(iq&&mode){
             std::vector<std::complex<float>> z;
             if(mode>=3){
                 z.resize(a*b);
@@ -102,7 +124,7 @@ class View:public QGraphicsView{
             auto v=data[i];QRgb pixel=0;
             if(good(v)){
                 int g=hi>lo?int(255*std::clamp((v-lo)/(hi-lo),0.,1.)):125;
-                pixel=legendText.isEmpty()?qRgb(g,g,g):color(int(std::fmod(v,7.))).rgb();
+                pixel=iq&&mode==5?QColor::fromHsv((g*360/255)%360,215,232).rgb():legendText.isEmpty()?qRgb(g,g,g):color(int(std::fmod(v,7.))).rgb();
             }
             im.setPixel(i%a,i/a,pixel);
         }
@@ -131,15 +153,15 @@ class View:public QGraphicsView{
 public:
     QPushButton *boxing=nullptr,*aspect=nullptr,*modes=nullptr,*overlap=nullptr;
     void controls(QHBoxLayout* row){
-        aspect=new QPushButton("按采样间距");aspect->setCheckable(true);
+        aspect=new QPushButton("按采样间距");aspect->setCheckable(true);aspect->setChecked(true);
         modes=new QPushButton("线性幅度");
         auto menu=new QMenu(modes);modes->setMenu(menu);
         int idx=0;
-        for(QString label:QStringList{"线性幅度","ln(1+A)","幅度 dB","实部 I","虚部 Q","相位 rad"}){
+        for(QString label:QStringList{"线性幅度","ln(1+A)","幅度 dB","实部 I","虚部 Q","相位 rad","多视幅度 6×1"}){
             int n=idx++;
             connect(menu->addAction(label),&QAction::triggered,this,[this,label,n]{mode=n;modes->setText(label);load(current);});
         }
-        overlap=new QPushButton("估计重叠区");overlap->setCheckable(true);
+        overlap=new QPushButton("重叠区");overlap->setCheckable(true);overlap->setToolTip("橙色为时间重叠，绿色为逐行有效交集。上下分别标记两段匹配行。");
         for(auto b:{aspect,modes,overlap})row->addWidget(b);
         connect(aspect,&QPushButton::clicked,this,[this]{fit();});
         connect(overlap,&QPushButton::clicked,this,[this]{viewport()->update();});
@@ -164,6 +186,8 @@ public:
     }}
     void step(double z){zoom(z);}
     void load(QString path){
+        if(aspect&&QFileInfo(current).absolutePath()!=QFileInfo(path).absolutePath())aspect->setChecked(true);
+        pairs=QJsonArray();single=QJsonObject();
         current=path;iq.reset();ratio=1;stackRows=QJsonArray();
         auto info=QFileInfo(path);auto folder=info.dir();
         bool burst=folder.exists("burst.qsar");
@@ -172,6 +196,9 @@ public:
             auto obj=[&](QString f){QFile file(folder.filePath(f));if(!file.open(QIODevice::ReadOnly))return QJsonObject();return QJsonDocument::fromJson(file.readAll()).object();};
             auto meta=obj(stem+".json");
             stackRows=meta["bursts"].toArray();
+            pairs=meta["overlaps"].toArray();
+            if(pairs.isEmpty()&&stackRows.size()>1)pairs=burstOverlap::pairs(folder,stackRows);
+            if(stackRows.isEmpty())single=meta["extraction"].toObject();
             if(!stackRows.isEmpty())meta=obj(stackRows.first().toObject()["metadata"].toString());
             auto sensor=meta["sensor"].toObject();
             auto dx=sensor["rangeSpacing"].toDouble(),dy=sensor["azimuthSpacing"].toDouble();
@@ -205,7 +232,7 @@ public:
     }
 protected:
     void drawBackground(QPainter* p,const QRectF& r)override{
-        p->fillRect(r,Qt::white);if(!ds)return;
+        p->fillRect(r,QColor("#e6eaee"));if(!ds)return;
         int stride=1;while(stride<1024&&stride*std::max(transform().m11(),transform().m22())<.5)stride*=2;
         int span=stride*256;auto t=r.intersected(sceneRect());
         for(int y=int(t.top())/span*span;y<t.bottom();y+=span)
@@ -220,20 +247,56 @@ protected:
             }
             p->drawImage(QRectF(x,y,nx,ny),*im);
         }
-        if(overlap&&overlap->isChecked()){
-            p->save();p->setPen(QPen(QColor("#fc9000"),0));
-            for(auto item:stackRows){
-                auto o=item.toObject();int n=o["overlapPreviousRowsEstimate"].toInt(),y=o["stackFirstLine0"].toInt();
-                if(!y)continue;
-                if(n)p->fillRect(QRectF(0,y-n,w,2*n),QColor(255,167,0,65));
-                p->drawLine(0,y,w,y);
+        if(!stackRows.isEmpty()){
+            p->save();
+            for(int k=0;k<stackRows.size();++k){
+                auto o=stackRows.at(k).toObject();
+                int n=o["overlapPreviousRowsEstimate"].toInt(),y=o["stackFirstLine0"].toInt();
+                if(k&&n>0&&overlap&&overlap->isChecked()){
+                    p->fillRect(QRectF(0,y-n,w,2*n),QColor(255,157,0,93));
+                    if(k<=pairs.size()){
+                        int prev=stackRows.at(k-1).toObject()["stackFirstLine0"].toInt();
+                        QPainterPath mask;
+                        for(auto span:pairs.at(k-1).toObject()["spans0"].toArray()){
+                            auto a=span.toArray();if(a.size()!=4)continue;
+                            int l=a[2].toInt(),width=a[3].toInt()-l+1;
+                            mask.addRect(l,prev+a[0].toInt(),width,1);
+                            mask.addRect(l,y+a[1].toInt(),width,1);
+                        }
+                        p->fillPath(mask,QColor(0,193,133,153));
+                    }
+                }
+                p->setPen(QPen(QColor("#b46a00"),0,Qt::DashLine));
+                if(k)p->drawLine(0,y,w,y);
             }
             p->restore();
         }
         if(eye){
             auto a=mapToScene(viewport()->rect()).boundingRect().intersected(sceneRect());
+            eye->stretch=transform().m22()/transform().m11();
             eye->visible={a.x()/w,a.y()/h,a.width()/w,a.height()/h};eye->update();
         }
+    }
+    void drawForeground(QPainter* p,const QRectF&)override{
+        if(!ds||stackRows.isEmpty())return;
+        p->save();p->resetTransform();
+        int left=qMax(3,mapFromScene(0,0).x()+4);
+        for(auto row:stackRows){
+            auto o=row.toObject();
+            int top=mapFromScene(0,o["stackFirstLine0"].toInt()).y();
+            int height=qRound(o["lines"].toInt()*transform().m22());
+            if(height<22||top+height<24||top>viewport()->height())continue;
+            QRect rect(left,qMax(3,top+3),46,19);
+            p->fillRect(rect,QColor(22,43,65,210));p->setPen(Qt::white);
+            p->drawText(rect,Qt::AlignCenter,QString("B%1").arg(o["burstNumber"].toInt(),2,10,QChar('0')));
+        }
+        if(overlap&&overlap->isChecked()){
+            QRect box(6,viewport()->height()-28,222,24);
+            p->fillRect(box,QColor("#213245"));p->setPen(QColor("#ffbc52"));
+            p->drawText(box.adjusted(8,0,0,0),Qt::AlignVCenter,"■ 时间重叠");
+            p->setPen(QColor("#52efbf"));p->drawText(box.adjusted(110,0,0,0),Qt::AlignVCenter,"■ 有效交集");
+        }
+        p->restore();
     }
     void showEvent(QShowEvent* e)override{QGraphicsView::showEvent(e);if(full)fit();}
     void resizeEvent(QResizeEvent* e)override{QGraphicsView::resizeEvent(e);if(full)fit();}
@@ -259,6 +322,19 @@ protected:
         double v=0;
         bool ok=ds->GetRasterBand(1)->RasterIO(GF_Read,x,y,1,1,&v,1,1,GDT_Float64,0,0)==CE_None;
         QString text=QString("行 %1  列 %2    值 %3    %4%").arg(y+1).arg(x+1).arg(ok&&good(v)?QString::number(v,'g',10):"NoData").arg(transform().m11()*100,0,'f',1);
+        auto segment=single;int local=y;
+        for(auto row:stackRows){
+            auto o=row.toObject();int dy=y-o["stackFirstLine0"].toInt();
+            if(dy>=0&&dy<o["lines"].toInt()){segment=o;local=dy;break;}
+        }
+        if(!segment.isEmpty()){
+            text=QString("B%1  段行 %2  源行 %3  联合行 %4  列 %5  ")
+                .arg(segment["burstNumber"].toInt(),2,10,QChar('0')).arg(local+1)
+                .arg(segment["firstLine0"].toInt()+local+1)
+                .arg(segment.contains("stackFirstLine0")?QString::number(segment["stackFirstLine0"].toInt()+local+1):"—")
+                .arg(x+1)+(ok&&good(v)?(iq?QString("原幅度 %1"):QString("掩膜 %1")).arg(v):QString("NoData"));
+            if(!iq){status->setText(text);return;}
+        }
         if(iq){
             std::complex<float> z;
             if(ok&&good(v)&&iq->GetRasterBand(1)->RasterIO(GF_Read,x,y,1,1,&z,1,1,GDT_CFloat32,0,0)==CE_None)

@@ -265,8 +265,8 @@ void MainWindow::initSarMetadataPanel()
             QApplication::clipboard()->setText(lines.join("\n"));
         }
     });
-    mPhaseDock->setMinimumWidth(335);
-    mPhaseInfo->setColumnWidth(0,155);
+    mPhaseDock->setMinimumWidth(375);
+    mPhaseInfo->setColumnWidth(0,172);mPhaseInfo->setWordWrap(true);mPhaseInfo->setTextElideMode(Qt::ElideMiddle);
     mPhaseInfo->setAlternatingRowColors(true);
     mPhaseDock->setWidget(mPhaseInfo);
     addDockWidget(Qt::RightDockWidgetArea,mPhaseDock);
@@ -358,13 +358,24 @@ bool MainWindow::showPhaseMetadata(const QString& path){
         add("当前文件",file.fileName());add("产品 Burst 数",rows.size());
         add("地图定位","Alt + 左键选择覆盖区");
         if(joint)add("组织方式",stem=="subset"?"连续子集 · 保留重叠":"联合预览 · 不保证连续");
+        auto pairs=report["stack"].toObject()["overlaps"].toArray();
+        if(pairs.isEmpty()&&rows.size()>1)pairs=burstOverlap::pairs(dir,rows);
+        for(auto pair:pairs){
+            auto a=pair.toObject();
+            g=section(QString("重叠诊断 · B%1 / B%2").arg(a["previous"].toInt()).arg(a["current"].toInt()));
+            add("时间重叠 (行)",a["theoreticalRows"]);
+            if(a["available"].toBool()){
+                add("有效交集 (行)",a["validRows"]);add("匹配像元对",a["validPixels"]);
+                add("有效占比 (%)",QString::number(a["validPercent"].toDouble(),'f',3));
+            }else add("交集","无可比较行或缺少注释");
+        }
         for(auto item:rows){
             auto o=item.toObject();auto base=o["name"].toString();
             if(!joint&&stem!=base)continue;
             if(base!=QFileInfo(base).fileName())continue;
             auto meta=stage::read(dir.filePath(base+".json"));
             auto t=meta["burst"].toObject(),sensor=meta["sensor"].toObject();
-            g=section(base);
+            g=section(base);g->setExpanded(!joint||item==rows.first());
             add("卫星",sensor["missionId"]);add("轨道方向",sensor["orbitDirection"]);
             add("波长 (m)",sensor["wavelength"]);add("距离采样 (m)",sensor["rangeSpacing"]);
             add("方位采样 (m)",sensor["azimuthSpacing"]);add("绝对编号",t["absoluteId"]);
@@ -1140,6 +1151,7 @@ void MainWindow::createCategoryGeocoding(SARibbonCategory* page)
 // ========================================================================
 // 形变分析 (新增)
 // ========================================================================
+#include "ui/Deformation/ProfileDock.h"
 void MainWindow::createCategoryDeformation(SARibbonCategory* page)
 {
     auto panel=page->addPanel(tr("视线向相对位移"));
@@ -1147,6 +1159,25 @@ void MainWindow::createCategoryDeformation(SARibbonCategory* page)
     panel->addLargeAction(run);
     losLegend=new LosLegend;
     panel->addLargeWidget(losLegend);
+    auto dock=new losprobe::Dock(mMapCanvasWidget->mapCanvas(),this);
+    addDockWidget(Qt::BottomDockWidgetArea,dock);tabifyDockWidget(mMonitorDock,dock);dock->hide();
+    auto tools=page->addPanel(tr("空间查询与测量"));
+    auto profiles=new losprobe::Profiles(dock,mMapCanvasWidget->mapCanvas(),this);
+    addDockWidget(Qt::BottomDockWidgetArea,profiles);tabifyDockWidget(mMonitorDock,profiles);profiles->hide();
+    auto profileAction=createAction(tr("形变剖面"),":/icon/icon/folder-stats.svg","actLosProfile");
+    tools->addLargeAction(profileAction);
+    connect(profileAction,&QAction::triggered,this,[this,profiles]{if(auto t=qobject_cast<QTabWidget*>(centralWidget()))t->setCurrentIndex(0);profiles->start();});
+    int index=0;
+    for(QString label:QStringList{"点位查询","添加标注","距离测量","面积测量"}){
+        int mode=index++;
+        const QStringList icons={"folder-table","chinese-char","Align-Left","layout"};
+        auto act=createAction(label,":/icon/icon/"+icons.at(mode)+".svg",QString("actLosProbe%1").arg(mode));
+        tools->addSmallAction(act);
+        connect(act,&QAction::triggered,this,[this,dock,mode]{
+            if(auto tabs=qobject_cast<QTabWidget*>(centralWidget()))tabs->setCurrentIndex(0);
+            dock->start(mode);
+        });
+    }
     connect(run,&QAction::triggered,this,[this]{
         try{
             auto path=los::dialog(this);

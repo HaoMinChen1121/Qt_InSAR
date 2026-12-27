@@ -1,4 +1,5 @@
 #pragma once
+#include "domain/BurstOverlap.h"
 #include "BurstExtractor.h"
 #include "BurstView.h"
 #include "dataaccess/annotation/SlcAnnotationReader.h"
@@ -257,6 +258,8 @@ inline QString publish(const Band& b,const QVector<int>& sel,QString source,QStr
         {"burstStartLines0",offsets},{"azimuthTimes",times},{"debursted",false},{"bursts",items},
         {"swath",b.swath},{"polarization",b.pol},{"source",source},{"crossCheck",reference}};
     if(done>1){
+        stack["overlaps"]=burstOverlap::pairs(dir,items);
+        stage::save(dir.filePath("burst_overlap.json"),{{"method","nearest azimuth row, common range columns, inclusive zero-based spans"},{"pairs",stack["overlaps"]}});
         auto vrt=[&](QString suffix,QString type){
             QString xml=QString("<VRTDataset rasterXSize='%1' rasterYSize='%2'><VRTRasterBand dataType='%3' band='1'>").arg(width).arg(total).arg(type);
             if(type=="Float32")xml+="<NoDataValue>nan</NoDataValue>";

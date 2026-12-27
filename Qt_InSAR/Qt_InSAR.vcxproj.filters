@@ -66,6 +66,8 @@
     <ClInclude Include="algorithms\GoldsteinFilter.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\RangeSpectralFilter.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\Los.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\LosProbe.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\LosProfile.h"><Filter>algorithms</Filter></ClInclude>
   </ItemGroup>
   <!-- controllers -->
   <ItemGroup>
@@ -154,6 +156,7 @@
     <ClInclude Include="domain\Version.h"><Filter>domain</Filter></ClInclude>
     <ClInclude Include="domain\Stage.h"><Filter>domain</Filter></ClInclude>
     <ClInclude Include="domain\Provenance.h"><Filter>domain</Filter></ClInclude>
+    <ClInclude Include="domain\BurstOverlap.h"><Filter>domain</Filter></ClInclude>
     <ClInclude Include="domain\PhaseScope.h"><Filter>domain</Filter></ClInclude>
   </ItemGroup>
   <!-- domain\params -->
@@ -327,6 +330,9 @@
     <ClCompile Include="ui\Deformation\DeformationDialog.cpp"><Filter>ui\Deformation</Filter></ClCompile>
     <QtMoc Include="ui\Deformation\DeformationDialog.h"><Filter>ui\Deformation</Filter></QtMoc>
     <ClInclude Include="ui\Deformation\LosDialog.h"><Filter>ui\Deformation</Filter></ClInclude>
+    <ClInclude Include="ui\Deformation\PointDock.h"><Filter>ui\Deformation</Filter></ClInclude>
+    <ClInclude Include="ui\Deformation\ProfileDock.h"><Filter>ui\Deformation</Filter></ClInclude>
+    <ClInclude Include="ui\Deformation\ProfilePlot.h"><Filter>ui\Deformation</Filter></ClInclude>
   </ItemGroup>
   <!-- ui\Filter -->
   <ItemGroup>

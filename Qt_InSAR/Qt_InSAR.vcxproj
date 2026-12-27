@@ -205,7 +205,12 @@
     <QtMoc Include="services\IGeocodingService.h" />
     <QtMoc Include="services\registration\RegistrationServiceImpl.h" />
     <ClInclude Include="algorithms\Los.h" />
+    <ClInclude Include="algorithms\LosProbe.h" />
+    <ClInclude Include="algorithms\LosProfile.h" />
     <ClInclude Include="ui\Deformation\LosDialog.h" />
+    <ClInclude Include="ui\Deformation\PointDock.h" />
+    <ClInclude Include="ui\Deformation\ProfileDock.h" />
+    <ClInclude Include="ui\Deformation\ProfilePlot.h" />
     <ClInclude Include="algorithms\TerrainGrid.h" />
     <ClInclude Include="domain\terrain\TerrainProfile.h" />
     <ClInclude Include="ui\Terrain\TerrainDialog.h" />
@@ -348,6 +353,7 @@
     <ClInclude Include="domain\Version.h" />
     <ClInclude Include="domain\Stage.h" />
     <ClInclude Include="domain\Provenance.h" />
+    <ClInclude Include="domain\BurstOverlap.h" />
     <ClInclude Include="domain\PhaseScope.h" />
     <ClInclude Include="domain\params\FilterParams.h" />
     <ClInclude Include="domain\params\GeocodingParams.h" />
