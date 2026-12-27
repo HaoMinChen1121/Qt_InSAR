@@ -23,7 +23,7 @@ bool BurstView::open(const QString& rasterPath, const BurstInfo& burst)
         close();
         return false;
     }
-    if (mInfo.firstLine + mInfo.lines > mRasterHeight) {
+    if (qint64(mInfo.firstLine) + mInfo.lines > mRasterHeight) {
         qWarning() << "[BurstView] burst rows [" << mInfo.firstLine << ","
                    << (mInfo.firstLine + mInfo.lines) << ") exceed raster height"
                    << mRasterHeight;

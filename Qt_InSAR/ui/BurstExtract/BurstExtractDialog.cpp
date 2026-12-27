@@ -5,7 +5,31 @@
 #include "dataaccess/impl/BurstExtractor.h"
 #include "dataaccess/impl/QsarIO.h"
 
+#include <QGraphicsView>
+#include <QGraphicsPolygonItem>
+#include <QProgressDialog>
+#include <QFutureWatcher>
+#include <QWheelEvent>
+#include <QScrollBar>
+#include <atomic>
 #include <QVBoxLayout>
+class BurstMap final:public QGraphicsView {
+public:
+    std::function<void(int)> clicked;
+    BurstMap(){setScene(new QGraphicsScene(this));setRenderHint(QPainter::Antialiasing);
+        setDragMode(ScrollHandDrag);setTransformationAnchor(AnchorUnderMouse);
+        setBackgroundBrush(QColor("#eef3f6"));setMinimumWidth(310);}
+    void wheelEvent(QWheelEvent* e)override{
+        double k=e->angleDelta().y()>0?1.2:1./1.2;scale(k,k);e->accept();
+    }
+    void mousePressEvent(QMouseEvent* e)override{
+        auto item=itemAt(e->pos());
+        if(e->button()==Qt::LeftButton&&item&&item->data(0).isValid()){
+            clicked(item->data(0).toInt());e->accept();return;}
+        QGraphicsView::mousePressEvent(e);
+    }
+};
+
 #include <QHBoxLayout>
 #include <QFormLayout>
 #include <QGroupBox>
@@ -31,7 +55,7 @@ BurstExtractDialog::BurstExtractDialog(QWidget* parent)
     : QDialog(parent)
 {
     setWindowTitle(QStringLiteral("Burst 提取工具 (非破坏性)"));
-    resize(1400, 920);
+    resize(1140, 700);
     setMinimumSize(860, 600);
 
     QPushButton* btnBrowse = nullptr;
@@ -49,12 +73,18 @@ BurstExtractDialog::BurstExtractDialog(QWidget* parent)
         auto* grpSrc = new QGroupBox(QStringLiteral("数据源"));
         auto* fSrc = new QFormLayout(grpSrc);
         mSourceType = new QComboBox;
-        mSourceType->addItem(QStringLiteral("Sentinel-1 SAFE (ZIP 或 .SAFE 目录)"));
+        mSourceType->addItem(QStringLiteral("Sentinel-1 SAFE ZIP"));
         mSourceType->addItem(QStringLiteral("registered QSAR 产品 (.qsar)"));
+        mSourceType->addItems({"Sentinel-1 .SAFE 目录","单张 measurement TIFF + annotation XML"});
         fSrc->addRow(QStringLiteral("源类型"), mSourceType);
 
         auto* hPath = new QHBoxLayout;
         mSourcePath = new QLineEdit;
+        mSourcePath->setPlaceholderText("单 TIFF 可选 measurement 中的一张原始影像，自动匹配 annotation");
+        connect(mSourceType,qOverload<int>(&QComboBox::currentIndexChanged),this,[this]{
+            mSourcePath->clear();mBands.clear();mBurstTable->setRowCount(0);
+            map->scene()->clear();estimate->clear();mStatus->setText("请选择数据源");
+        });
         btnBrowse = new QPushButton(QStringLiteral("浏览..."));
         mLoadBtn = new QPushButton(QStringLiteral("载入 burst 列表"));
         hPath->addWidget(mSourcePath, 1);
@@ -85,7 +115,26 @@ BurstExtractDialog::BurstExtractDialog(QWidget* parent)
         mBurstTable->horizontalHeader()->setSectionResizeMode(5, QHeaderView::Stretch);
         mBurstTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
         mBurstTable->setSelectionBehavior(QAbstractItemView::SelectRows);
-        vBand->addWidget(mBurstTable, 1);
+        auto split=new QHBoxLayout;
+        auto spatial=new BurstMap;map=spatial;
+        spatial->clicked=[this](int row){
+            auto* it=mBurstTable->item(row,0);if(!it)return;
+            auto keys=QApplication::keyboardModifiers();
+            int anchor=mBurstTable->currentRow();
+            if(keys.testFlag(Qt::ShiftModifier)&&anchor>=0){
+                for(int j=qMin(anchor,row);j<=qMax(anchor,row);++j)mBurstTable->item(j,0)->setCheckState(Qt::Checked);
+            }else if(keys.testFlag(Qt::ControlModifier))it->setCheckState(it->checkState()==Qt::Checked?Qt::Unchecked:Qt::Checked);
+            else{clearBurstSelection();it->setCheckState(Qt::Checked);}
+            mBurstTable->setCurrentCell(row,1);mBurstTable->scrollToItem(it);
+        };
+        split->addWidget(mBurstTable,3);split->addWidget(map,2);vBand->addLayout(split,1);
+        auto fit=new QPushButton("覆盖全景");
+        connect(fit,&QPushButton::clicked,this,[this]{map->fitInView(map->sceneRect(),Qt::KeepAspectRatio);});
+        hBand->addWidget(fit);
+        estimate=new QLabel;vBand->addWidget(estimate);
+        vBand->addWidget(new QLabel("黄色为已选 · 单击单选 / Ctrl 切换 / Shift 连选 · 滚轮缩放，拖动空白平移"));
+        connect(mBurstTable,&QTableWidget::itemChanged,this,[this]{syncMap();});
+        connect(mBurstTable,&QTableWidget::currentCellChanged,this,[this]{syncMap();});
 
         auto* hSel = new QHBoxLayout;
         btnAll = new QPushButton(QStringLiteral("全选"));
@@ -114,16 +163,16 @@ BurstExtractDialog::BurstExtractDialog(QWidget* parent)
         hOut->addWidget(mOutputDir, 1);
         hOut->addWidget(btnOut);
         fOut->addRow(QStringLiteral("输出目录"), hOut);
-        mOverwrite = new QCheckBox(QStringLiteral("覆盖已存在的输出文件"));
-        fOut->addRow(QString(), mOverwrite);
+        mAutoLoad = new QCheckBox(QStringLiteral("完成后自动加载幅度与掩膜"));
+        mAutoLoad->setChecked(true);fOut->addRow(QString(), mAutoLoad);
         v1->addWidget(grpOut);
 
         auto* grpInfo = new QGroupBox(QStringLiteral("说明"));
         auto* vInfo = new QVBoxLayout(grpInfo);
         auto* lblInfo = new QLabel(
-            QStringLiteral("输出: {输出目录}/{角色}_{采集日期}_{子条带}_{极化}_B{NN}.tif (CFloat32 复数) + 同名 .json 元数据\n"
+            QStringLiteral("输出: {输出目录}/S1_BURST_独立目录/{角色}_{采集日期}_{子条带}_{极化}_B{NN}.tif (CFloat32 复数) + 同名 .json 元数据\n"
                            "例: Master_20211118_IW2_VV_B05.tif (日期未知时省略日期段)\n"
-                           "源产品全程只读, 不做任何修改; 输出为独立测试工件。"));
+                           "源产品全程只读, 不做任何修改; 每次输出新目录，保留原成果。含 burst.qsar、质量报告、幅度、有效掩膜及可用的覆盖多边形。"));
         lblInfo->setWordWrap(true);
         vInfo->addWidget(lblInfo);
         v1->addWidget(grpInfo);
@@ -175,9 +224,11 @@ void BurstExtractDialog::closeEvent(QCloseEvent* e)
 void BurstExtractDialog::browseSource()
 {
     QString path;
-    if (mSourceType->currentIndex() == 0) {
+    if(mSourceType->currentIndex()==2)path=QFileDialog::getExistingDirectory(this,"选择 .SAFE 目录");
+    else if(mSourceType->currentIndex()==3)path=QFileDialog::getOpenFileName(this,"选择单张 Sentinel-1 IW SLC",{},"TIFF (*.tif *.tiff)");
+    else if (mSourceType->currentIndex() == 0) {
         path = QFileDialog::getOpenFileName(this, QStringLiteral("选择 Sentinel-1 SAFE"),
-            QString(), QStringLiteral("SAFE (*.zip *.SAFE);;所有文件 (*.*)"));
+            QString(), QStringLiteral("SAFE (*.zip);;所有文件 (*.*)"));
     } else {
         path = QFileDialog::getOpenFileName(this, QStringLiteral("选择 QSAR 产品"),
             QString(), QStringLiteral("QSAR (*.qsar)"));
@@ -237,6 +288,16 @@ QVector<BurstExtractDialog::LoadedBand> BurstExtractDialog::loadFromSafe(
         // (5000ms 窗, 与 InterferogramServiceImpl 的 masterDcPoly 提取同约定)
         const SlcAnnotation ann =
             mProduct->allAnnotations().value(b.subSwath + "/" + b.polarization);
+        if(ann.burstList.size()!=bursts.size()||ann.identity.productType!="SLC")continue;
+        lb.ann=ann;
+        for(int j=0;j<bursts.size();++j){
+            const auto& timing=ann.burstList[j];
+            lb.bursts[j].absoluteId=timing.burstIdAbsolute;
+            lb.bursts[j].azimuthTime=timing.azimuthTime;
+            lb.bursts[j].sensingTime=timing.sensingTime;
+            lb.bursts[j].byteOffset=timing.byteOffset;
+            lb.bursts[j].azimuthAnxTime=timing.azimuthAnxTime;
+        }
         if (!ann.dopplerEstimates.isEmpty()) {
             for (int i = 0; i < lb.bursts.size(); ++i) {
                 const QDateTime& bt = lb.bursts[i].azimuthTime;
@@ -266,6 +327,7 @@ QVector<BurstExtractDialog::LoadedBand> BurstExtractDialog::loadFromQsar(
 {
     QVector<LoadedBand> out;
     QsarProduct qsar = QsarIO::read(path);   // read() 已把 band 路径补全为绝对路径
+    if(qsar.productType!="RegisteredSLC"){*err="仅接受 RegisteredSLC 配准产品";return {};}
     if (qsar.bands.isEmpty()) {
         if (err) *err = QStringLiteral("QSAR 产品无波段: %1").arg(QsarIO::lastError());
         return out;
@@ -298,12 +360,14 @@ QVector<BurstExtractDialog::LoadedBand> BurstExtractDialog::loadFromQsar(
     for (const auto& b : qsar.bands) {
         const auto bursts = BurstLocator::fromQsarBand(b);
         if (bursts.isEmpty() || b.file.isEmpty()) continue;
+        if(b.height>0&&!BurstLocator::validate(bursts,b.height).isEmpty())continue;
         LoadedBand lb;
         lb.swath = b.subSwath;
         lb.pol = b.polarization;
         lb.rasterPath = b.file;
         lb.date = date;
         lb.bursts = bursts;
+        for(auto& i:lb.bursts)i.samples=b.width;
         lb.sensorInfo = sensorInfo;
         lb.orbitVectors = orbitVectors;
         lb.orbitDirection = orbitDirection;
@@ -322,13 +386,21 @@ void BurstExtractDialog::loadSource()
         QMessageBox::warning(this, QStringLiteral("提示"), QStringLiteral("请先选择源路径"));
         return;
     }
-    QApplication::setOverrideCursor(Qt::WaitCursor);
     QString err;
-    mBands = (mSourceType->currentIndex() == 0)
-        ? loadFromSafe(path, &err)
-        : loadFromQsar(path, &err);
-    QApplication::restoreOverrideCursor();
-
+    mBands.clear();map->scene()->clear();estimate->clear();
+    loadedPath=path;loadedType=mSourceType->currentIndex();
+    try{
+        if(loadedType==3){
+            QFileInfo fi(path);auto stem=fi.completeBaseName()+".xml";
+            QString xml=fi.dir().filePath(stem);
+            if(!QFileInfo::exists(xml))xml=fi.dir().absoluteFilePath("../annotation/"+stem);
+            if(!QFileInfo::exists(xml))xml=QFileDialog::getOpenFileName(this,"请选择该 TIFF 的 annotation XML",fi.absolutePath(),"Annotation (*.xml)");
+            if(!xml.isEmpty()&&!fi.completeBaseName().startsWith("s1",Qt::CaseInsensitive)&&
+               QMessageBox::question(this,"核实配对",QString("请确认 TIFF 与 XML 属于同一景、条带和极化。\n%1\n%2").arg(path,xml))!=QMessageBox::Yes)xml.clear();
+            if(xml.isEmpty()){mBurstTable->setRowCount(0);return;}
+            mBands.append(burstpack::single(path,xml));
+        }else mBands=loadedType==1?loadFromQsar(path,&err):loadFromSafe(path,&err);
+    }catch(const std::exception& e){err=QString::fromUtf8(e.what());}
     if (mBands.isEmpty()) {
         QMessageBox::warning(this, QStringLiteral("载入失败"), err);
         mBurstTable->setRowCount(0);
@@ -366,6 +438,7 @@ void BurstExtractDialog::onSwathPolChanged()
     mPolCombo->blockSignals(false);
 
     const QString pol = mPolCombo->currentText();
+    QSignalBlocker block(mBurstTable);
     mBurstTable->setRowCount(0);
     for (const auto& b : mBands) {
         if (b.swath != sw || b.pol != pol) continue;
@@ -390,6 +463,38 @@ void BurstExtractDialog::onSwathPolChanged()
         }
         break;
     }
+    drawMap();
+}
+
+void BurstExtractDialog::drawMap(){
+    auto scene=map->scene();scene->clear();
+    for(auto& b:mBands)if(b.swath==mSwathCombo->currentText()&&b.pol==mPolCombo->currentText()){
+        for(int row=0;row<b.bursts.size();++row){
+            auto i=b.bursts[row];QPolygonF shape;
+            for(auto p:burstpack::ring(b,i)){
+                auto a=p.toArray();shape<<QPointF(a[0].toDouble()*1000,-a[1].toDouble()*1000);
+            }
+            if(shape.isEmpty())continue;
+            auto item=scene->addPolygon(shape);item->setData(0,row);
+            item->setToolTip(QString("%1 %2  B%3  ID %4").arg(b.swath,b.pol).arg(i.index+1).arg(i.absoluteId));
+        }
+    }
+    if(scene->items().isEmpty())scene->addText("无地理网格，请按表格选择");
+    scene->setSceneRect(scene->itemsBoundingRect());map->fitInView(scene->sceneRect(),Qt::KeepAspectRatio);
+    syncMap();
+}
+void BurstExtractDialog::syncMap(){
+    auto sel=checkedBurstIndices();
+    for(auto item:map->scene()->items())if(auto polygon=qgraphicsitem_cast<QGraphicsPolygonItem*>(item)){
+        int row=item->data(0).toInt();bool active=mBurstTable->currentRow()==row;
+        QPen pen(active?QColor("#bc342b"):QColor("#146a97"));pen.setCosmetic(true);pen.setWidth(active?3:1);
+        polygon->setPen(pen);polygon->setBrush(sel.contains(row)?QColor("#ffd467"):QColor("#bfdeed"));
+        polygon->setZValue(active?1:0);
+    }
+    double size=0;
+    for(auto& b:mBands)if(b.swath==mSwathCombo->currentText()&&b.pol==mPolCombo->currentText())
+        for(int j:sel)if(j<b.bursts.size())size+=13.*b.bursts[j].lines*b.bursts[j].samples;
+    estimate->setText(QString("已选 %1 个 Burst   ·   预计栅格容量 %2 MiB").arg(sel.size()).arg(size/1048576.,0,'f',1));
 }
 
 void BurstExtractDialog::selectAllBursts()
@@ -448,76 +553,30 @@ void BurstExtractDialog::startExtract()
         return;
     }
 
-    // 找到当前波段 + 快照选中 burst + 配准上下文
-    QString rasterPath;
-    QString date;
-    SarSensorInfo sensorInfo;
-    QList<OrbitStateVector> orbitVectors;
-    QString orbitDirection;
-    QString source;
-    double steeringRate = 0.0;
-    QVector<BurstInfo> jobs;
-    for (const auto& b : mBands) {
-        if (b.swath == sw && b.pol == pol) {
-            rasterPath = b.rasterPath;
-            date = b.date;
-            sensorInfo = b.sensorInfo;
-            orbitVectors = b.orbitVectors;
-            orbitDirection = b.orbitDirection;
-            source = b.source;
-            steeringRate = b.steeringRate;
-            for (int i : sel) jobs.append(b.bursts[i]);
-            break;
+    if(loadedType!=mSourceType->currentIndex()||loadedPath!=mSourcePath->text().trimmed()){
+        QMessageBox::warning(this,"Burst","数据源已更改，请重新载入");return;}
+    for(auto b:mBands)if(b.swath==sw&&b.pol==pol){
+        QProgressDialog progress("提取并逐像元校验 I/Q…","取消",0,100,this);
+        progress.setAutoClose(false);progress.setAutoReset(false);
+        QFutureWatcher<QString> watcher;std::atomic<bool> stop{false};QString error;
+        connect(&progress,&QProgressDialog::canceled,&progress,[&]{stop=true;});
+        connect(&watcher,&QFutureWatcher<QString>::finished,&progress,&QDialog::accept);
+        auto src=loadedPath;
+        setRunning(true);
+        watcher.setFuture(QtConcurrent::run([&]()->QString{
+            try{return burstpack::publish(b,sel,src,outDir,role,[&]{return stop.load();},[&](int v){
+                QMetaObject::invokeMethod(&progress,"setValue",Qt::QueuedConnection,Q_ARG(int,v));
+            });}catch(const std::exception& e){error=QString::fromUtf8(e.what());return {};}
+        }));
+        progress.exec();watcher.waitForFinished();setRunning(false);
+        auto path=watcher.result();
+        if(path.isEmpty()){
+            mStatus->setText(stop?"已取消":error);
+            if(!stop)QMessageBox::warning(this,"Burst",error);
+        }else{
+            mStatus->setText("已完成 "+path);
+            if(mAutoLoad->isChecked()){emit extracted(path);accept();}
         }
+        return;
     }
-    if (rasterPath.isEmpty() || jobs.isEmpty()) return;
-
-    const bool overwrite = mOverwrite->isChecked();
-
-    setRunning(true);
-    mStatus->setText(QStringLiteral("提取中... 0/%1").arg(jobs.size()));
-
-    auto* self = this;
-    QtConcurrent::run([self, rasterPath, jobs, outDir, role, sw, pol, date,
-                       sensorInfo, orbitVectors, orbitDirection, source,
-                       steeringRate, overwrite]() {
-        int ok = 0;
-        for (int i = 0; i < jobs.size(); ++i) {
-            BurstView view;
-            if (!view.open(rasterPath, jobs[i])) {
-                qWarning() << "[BurstExtract] open failed for burst"
-                           << (jobs[i].index + 1);
-                QMetaObject::invokeMethod(self, [self, i, jobs]() {
-                    self->mStatus->setText(QStringLiteral("提取中... %1/%2 (burst %3 打开失败)")
-                        .arg(i + 1).arg(jobs.size()).arg(jobs[i].index + 1));
-                }, Qt::QueuedConnection);
-                continue;
-            }
-            BurstExtractor::Options opt;
-            opt.overwrite = overwrite;
-            opt.writeSidecar = true;
-            opt.sensorInfo = &sensorInfo;
-            opt.orbitVectors = &orbitVectors;
-            opt.orbitDirection = orbitDirection;
-            opt.source = source;
-            opt.burstAbsoluteId = jobs[i].absoluteId;
-            opt.azimuthSteeringRate = steeringRate;
-            if (BurstExtractor::extract(view, outDir,
-                    BurstExtractor::makeBaseName(role, sw, pol, jobs[i].index, date), opt))
-                ++ok;
-            view.close();
-            QMetaObject::invokeMethod(self, [self, i, jobs]() {
-                self->mStatus->setText(QStringLiteral("提取中... %1/%2")
-                    .arg(i + 1).arg(jobs.size()));
-            }, Qt::QueuedConnection);
-        }
-        QMetaObject::invokeMethod(self, [self, ok, jobs]() {
-            self->mStatus->setText(QStringLiteral("完成: %1/%2 个 burst 已提取")
-                .arg(ok).arg(jobs.size()));
-            self->setRunning(false);
-            QMessageBox::information(self, QStringLiteral("Burst 提取"),
-                QStringLiteral("完成: %1/%2 个 burst 已提取到输出目录")
-                    .arg(ok).arg(jobs.size()));
-        }, Qt::QueuedConnection);
-    });
 }

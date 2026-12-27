@@ -1127,6 +1127,7 @@ void MainWindow::createCategoryTools(SARibbonCategory* page)
     pnlData->addLargeAction(actBurstExtract);
     connect(actBurstExtract, &QAction::triggered, this, [this]() {
         BurstExtractDialog dlg(this);
+        connect(&dlg,&BurstExtractDialog::extracted,this,[this](QString path){mMonitorPanel->appendLog("Burst  "+path,"#4CAF50");emit mLayerPanel->layerAddRequested({path});});
         dlg.exec();
     });
 }

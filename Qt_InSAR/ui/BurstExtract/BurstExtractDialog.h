@@ -2,6 +2,8 @@
 #define BURSTEXTRACTDIALOG_H
 
 #include <QDialog>
+#include "dataaccess/impl/BurstPackage.h"
+class QGraphicsView;
 #include "dataaccess/BurstInfo.h"
 #include "domain/QsarProduct.h"
 #include "domain/SarSensorInfo.h"
@@ -29,6 +31,8 @@ public:
     explicit BurstExtractDialog(QWidget* parent = nullptr);
     ~BurstExtractDialog() override;
 
+signals:
+    void extracted(QString path);
 protected:
     void closeEvent(QCloseEvent* e) override;
 
@@ -42,20 +46,13 @@ private slots:
     void startExtract();
 
 private:
-    struct LoadedBand {
-        QString swath;
-        QString pol;
-        QString rasterPath;
-        QString date;               // 采集日期 yyyyMMdd (命名用, 可为空)
-        QVector<BurstInfo> bursts;
-        // 配准上下文 (随 sidecar 落盘, BurstExtractProduct 还原产品用)
-        SarSensorInfo sensorInfo;
-        QList<OrbitStateVector> orbitVectors;
-        QString orbitDirection;
-        QString source;             // "SAFE" / "registered_qsar"
-        double steeringRate = 0.0;
-    };
-
+    using LoadedBand=burstpack::Band;
+    QGraphicsView* map=nullptr;
+    QLabel* estimate=nullptr;
+    void drawMap();
+    void syncMap();
+    QString loadedPath;
+    int loadedType=-1;
     QVector<LoadedBand> loadFromSafe(const QString& path, QString* err);
     QVector<LoadedBand> loadFromQsar(const QString& path, QString* err);
     QVector<int> checkedBurstIndices() const;
@@ -72,7 +69,7 @@ private:
 
     // 输出页
     QLineEdit*   mOutputDir  = nullptr;
-    QCheckBox*   mOverwrite  = nullptr;
+    QCheckBox*   mAutoLoad  = nullptr;
     QLabel*      mStatus     = nullptr;
     QPushButton* mRunBtn     = nullptr;
 

@@ -311,6 +311,7 @@
     <ClInclude Include="dataaccess\BurstLocator.h" />
     <ClInclude Include="dataaccess\impl\BurstView.h" />
     <ClInclude Include="dataaccess\impl\BurstExtractor.h" />
+    <ClInclude Include="dataaccess\impl\BurstPackage.h" />
     <ClInclude Include="dataaccess\impl\BurstExtractProduct.h" />
     <ClInclude Include="dataaccess\annotation\SlcAnnotation.h" />
     <ClInclude Include="dataaccess\annotation\SlcAnnotationReader.h" />

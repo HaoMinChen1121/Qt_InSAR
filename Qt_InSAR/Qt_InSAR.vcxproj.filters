@@ -121,6 +121,7 @@
     <ClInclude Include="dataaccess\impl\SentinelDataReader.h"><Filter>dataaccess\impl</Filter></ClInclude>
     <ClInclude Include="dataaccess\impl\BurstView.h"><Filter>dataaccess\impl</Filter></ClInclude>
     <ClInclude Include="dataaccess\impl\BurstExtractor.h"><Filter>dataaccess\impl</Filter></ClInclude>
+    <ClInclude Include="dataaccess\impl\BurstPackage.h"><Filter>dataaccess\impl</Filter></ClInclude>
     <ClInclude Include="dataaccess\impl\BurstExtractProduct.h"><Filter>dataaccess\impl</Filter></ClInclude>
     <ClInclude Include="dataaccess\impl\Sentinel1Product.h"><Filter>dataaccess\impl</Filter></ClInclude>
     <ClInclude Include="dataaccess\impl\GdalVsiProcessor.h"><Filter>dataaccess\impl</Filter></ClInclude>

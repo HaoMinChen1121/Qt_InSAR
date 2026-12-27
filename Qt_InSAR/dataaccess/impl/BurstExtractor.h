@@ -5,6 +5,7 @@
 #include "domain/SarSensorInfo.h"
 
 #include <QString>
+#include <functional>
 #include <QVector>
 #include <QList>
 
@@ -21,6 +22,7 @@ class BurstView;
 class BurstExtractor {
 public:
     struct Options {
+        std::function<bool()> cancelled;
         bool overwrite = false;       // 目标已存在时覆盖
         bool writeSidecar = true;     // 写 {baseName}.json 元数据
 
@@ -35,7 +37,7 @@ public:
 
     // 单个 burst: {outDir}/{baseName}.tif (+ .json)
     static bool extract(BurstView& view, const QString& outDir,
-                        const QString& baseName, const Options& opt = {});
+                        const QString& baseName, const Options& opt);
 
     // 批量: 同一栅格源的多个 burst, 命名 {role}_{date}_{swath}_{pol}_B{NN}.tif
     // 返回成功个数
@@ -44,8 +46,8 @@ public:
                           const QString& outDir,
                           const QString& rolePrefix,
                           const QString& swath, const QString& pol,
-                          const QString& date = QString(),
-                          const Options& opt = {});
+                          const QString& date,
+                          const Options& opt);
 
     // 命名: date 非空 → {role}_{date}_{swath}_{pol}_B{NN}; 空 → 无日期段
     static QString makeBaseName(const QString& role, const QString& swath,

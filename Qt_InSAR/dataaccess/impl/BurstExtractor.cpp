@@ -7,6 +7,7 @@
 #include <QDebug>
 #include <QDir>
 #include <QFile>
+#include <QSaveFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -111,14 +112,12 @@ bool writeSidecarJson(const BurstView& view, const QString& jsonPath,
         QStringLiteral("Non-destructive extraction — original product untouched. "
                        "Output is a test artifact, not a Sentinel-1 original-format replica."));
 
-    QFile f(jsonPath);
+    QSaveFile f(jsonPath);
     if (!f.open(QIODevice::WriteOnly)) {
         qWarning() << "[BurstExtractor] cannot write sidecar:" << jsonPath;
         return false;
     }
-    f.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
-    f.close();
-    return true;
+    auto data=QJsonDocument(root).toJson();return f.write(data)==data.size() && f.commit();
 }
 
 } // namespace
@@ -168,6 +167,7 @@ bool BurstExtractor::extract(BurstView& view, const QString& outDir,
     QVector<std::complex<float>> buf(static_cast<size_t>(w) * 256);
     const int tileRows = 256;
     for (int r0 = 0; r0 < h; r0 += tileRows) {
+        if(opt.cancelled&&opt.cancelled()){GDALClose(hOut);QFile::remove(tifPath);return false;}
         const int n = std::min(tileRows, h - r0);
         if (!view.readWindow(0, r0, w, n, buf.data())) {
             qWarning() << "[BurstExtractor] readWindow failed at row" << r0;
@@ -187,8 +187,7 @@ bool BurstExtractor::extract(BurstView& view, const QString& outDir,
     }
     GDALClose(hOut);
 
-    if (opt.writeSidecar)
-        writeSidecarJson(view, outDir + "/" + baseName + ".json", opt);
+    if(opt.writeSidecar&&!writeSidecarJson(view,outDir+"/"+baseName+".json",opt)){QFile::remove(tifPath);return false;}
 
     qDebug() << "[BurstExtractor] SUCCESS" << tifPath << w << "x" << h;
     return true;
