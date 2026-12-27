@@ -1,4 +1,5 @@
 #include "SentinelZipProduct.h"
+#include "GrdStripIndex.h"
 #include "dataaccess/annotation/SlcAnnotationReader.h"
 #include <QFileInfo>
 #include <QDebug>
@@ -60,7 +61,10 @@ void warmUpEntry(const std::shared_ptr<SentinelZipProduct>& self,
                        * ((tiff->width + 7) / 8 + 2));
     for (int y = 0; y < tiff->height; y += chunk) {
         int hh = std::min(chunk, tiff->height - y);
-        dec->readWindow(0, y, tiff->width, hh, 8, 8, buf.data(), nullptr);
+        if(dec->readWindow(0, y, tiff->width, hh, 8, 8, buf.data(), nullptr)<0){
+            qWarning()<<"[ZipProduct] warm-up failed"<<entry<<y;
+            return;
+        }
     }
     qDebug() << "[ZipProduct] warm-up done" << entry;
 }
@@ -140,7 +144,14 @@ SentinelZipProduct::bandTiffInfoLocked(const QString& entry) const
 
     // 1) annotation XML (S1 主路径: 尺寸/样本格式/strip起始/地理网格)
     //    注: S1 测量 TIFF 的 IFD 在文件末尾, 头部解析对 S1 无效
-    if (!buildFromAnnotation(entry, &info)) {
+    const bool fromXml = buildFromAnnotation(entry, &info);
+    if (entry.section('/',-1).contains("-grd-",Qt::CaseInsensitive)) {
+        const auto* meta=mStore->findEntry(entry);
+        if (!fromXml || !meta || !grd::indexStrips(mZipPath,entry,meta->uncompressedSize,info)) {
+            qWarning()<<"[GRD] Invalid/unsupported TIFF or annotation. Open extracted SAFE:"<<entry;
+            return nullptr;
+        }
+    } else if (!fromXml) {
         // 2) TIFF 头部快速解析 (经典 IFD 布局)
         info = ZipTiffExtractor::extractHeader(mZipPath, entry);
         // 3) 全量解析 (最后手段, 需 inflate 整个 entry)
@@ -208,8 +219,8 @@ bool SentinelZipProduct::buildFromAnnotation(const QString& entry,
     }
 
     // strip 起始 = 首个 burst 的 byteOffset (TIFF 内字节偏移, 精确);
-    // 无 burst (GRD) 时假设 8 (数据紧跟 8 字节头)
-    info.firstStripOffset = 8;
+    // GRD layout is resolved from the TIFF directory before publishing.
+    info.firstStripOffset = complex ? 8 : 0;
     if (!ann.burstList.isEmpty() && ann.burstList[0].byteOffset > 0
         && ann.burstList[0].byteOffset < static_cast<qint64>(1) << 32) {
         info.firstStripOffset = static_cast<uint32_t>(ann.burstList[0].byteOffset);
@@ -256,7 +267,7 @@ bool SentinelZipProduct::buildFromAnnotation(const QString& entry,
     *out = std::move(info);
     qDebug() << "[ZipProduct] TiffInfo from annotation" << entry
              << out->width << "x" << out->height
-             << "stripStart=" << out->firstStripOffset
+             << "annotationOffset=" << out->firstStripOffset
              << "bytesPerRow=" << out->bytesPerRow;
     return true;
 }

@@ -602,7 +602,11 @@ static bool parseAnnotationFromReader(SlcAnnotationReader& reader,
         mSensorInfo.centerFreq = ann.radarFrequency;
         mSensorInfo.wavelength = 299792458.0 / ann.radarFrequency;
     }
-    if (ann.rangeSamplingRate > 1e6) {
+    const bool grdProduct = ann.identity.productType.startsWith("GRD", Qt::CaseInsensitive);
+    if (grdProduct) {
+        mSensorInfo.rangeSpacing = ann.rangePixelSpacing;
+        mParsedRangeSpacingBySwath[swathName] = ann.rangePixelSpacing;
+    } else if (ann.rangeSamplingRate > 1e6) {
         double rs = 299792458.0 / (2.0 * ann.rangeSamplingRate);
         mSensorInfo.rangeSpacing = rs;
         mParsedRangeSpacingBySwath[swathName] = rs;
@@ -613,9 +617,17 @@ static bool parseAnnotationFromReader(SlcAnnotationReader& reader,
         mParsedAzimuthFmRateBySwath[swathName] = ann.azimuthFmRates[0].polynomial[0];
     if (ann.azimuthSteeringRate != 0.0)
         mParsedAzimuthSteeringRateBySwath[swathName] = ann.azimuthSteeringRate;
-    mSensorInfo.rangeSamples = ann.samplesPerBurst;
-    mSensorInfo.azimuthSamples = ann.linesPerBurst;
-    if (mSensorInfo.nearRange > 0 && mSensorInfo.rangeSamples > 0 && mSensorInfo.rangeSpacing > 0)
+    mSensorInfo.rangeSamples = grdProduct ? ann.numberOfSamples : ann.samplesPerBurst;
+    mSensorInfo.azimuthSamples = grdProduct ? ann.numberOfLines : ann.linesPerBurst;
+    if(grdProduct) {
+        // Ground spacing cannot be added to the near slant range.
+        mSensorInfo.farRange = 0;
+        for(const auto &point : ann.geolocationGrid)
+            if(point.pixel==ann.numberOfSamples-1 && point.slantRangeTime>0) {
+                mSensorInfo.farRange = point.slantRangeTime * 149896229.0;
+                break;
+            }
+    } else if (mSensorInfo.nearRange > 0 && mSensorInfo.rangeSamples > 0 && mSensorInfo.rangeSpacing > 0)
         mSensorInfo.farRange = mSensorInfo.nearRange
             + (mSensorInfo.rangeSamples - 1) * mSensorInfo.rangeSpacing;
     mSensorInfo.relativeOrbit = mOrbitNumberRel;

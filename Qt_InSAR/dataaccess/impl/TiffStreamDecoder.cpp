@@ -20,6 +20,7 @@ TiffStreamDecoder::TiffStreamDecoder(std::shared_ptr<ZipStore> store,
     , mCache(std::move(cache))
 {
     mCacheKey = mStore->zipPath() + QStringLiteral("|") + mEntryName;
+    if (mEntryName.contains("-grd-", Qt::CaseInsensitive)) mCacheKey += "|grd-ifd-v1";
     mRawRow.resize(mTiff->bytesPerRow > 0 ? mTiff->bytesPerRow : 1);
     mSkipBuf.resize(256 * 1024);
     mRowF.resize(mTiff->width > 0 ? mTiff->width : 1);
@@ -145,6 +146,12 @@ int TiffStreamDecoder::decodeRows(int maxRow,
     const uint64_t bytesPerRow = std::max<uint64_t>(1, mTiff->bytesPerRow);
     const int nOutCols = (w + xStride - 1) / xStride;
 
+    const bool isGrd=mEntryName.contains("-grd-", Qt::CaseInsensitive);
+    auto failed=[&](){qWarning()<<"[GRD] Invalid strip or truncated stream"<<mEntryName<<mUoff;mStream.reset();mInflatedRows=0;mUoff=0;return -1;};
+    const auto probe = isGrd ? qgetenv("INSAR_GRD_PROBE").split(',') : QList<QByteArray>();
+    bool rowOk=false,colOk=false;
+    const int probeRow=probe.value(0).toInt(&rowOk);
+    const int probeCol=probe.value(1).toInt(&colOk);
     int wantedIdx = 0;
     int outIdx = 0;
     int r = mInflatedRows;
@@ -166,9 +173,11 @@ int TiffStreamDecoder::decodeRows(int maxRow,
                     rowValid = false;
             }
         } else {
+            if(isGrd)return failed();
             rowOff = mTiff->firstStripOffset + static_cast<uint64_t>(r) * bytesPerRow;
         }
 
+        if(isGrd && (!rowValid || rowOff<mUoff))return failed();
         if (rowOff < mUoff) {
             // strip 偏移非单调 (不应出现在 S1 产品), 保持前进
             qWarning() << "[Decoder] non-monotonic strip offset row" << r;
@@ -180,7 +189,7 @@ int TiffStreamDecoder::decodeRows(int maxRow,
         while (skip > 0) {
             size_t n = static_cast<size_t>(std::min<uint64_t>(skip, mSkipBuf.size()));
             int got = mStream->produce(mSkipBuf.data(), n);
-            if (got <= 0) { skip = 0; break; }
+            if (got <= 0) { if(isGrd)return failed(); skip = 0; break; }
             skip -= static_cast<uint64_t>(got);
             mUoff += static_cast<uint64_t>(got);
         }
@@ -188,6 +197,7 @@ int TiffStreamDecoder::decodeRows(int maxRow,
         // 读整行
         if (rowValid) {
             int got = mStream->produce(mRawRow.data(), bytesPerRow);
+            if(isGrd && got!=int(bytesPerRow))return failed();
             if (got < 0) return -1;
             mUoff += static_cast<uint64_t>(got);
             if (got < static_cast<int>(bytesPerRow))
@@ -196,6 +206,8 @@ int TiffStreamDecoder::decodeRows(int maxRow,
             std::memset(mRawRow.data(), 0, bytesPerRow);
         }
         convertRow(mRawRow.data(), mRowF.data());
+        if(rowOk && colOk && r==probeRow && probeCol>=0 && probeCol<width)
+            qInfo()<<"[GRD DN]"<<mEntryName<<"row0"<<r<<"col0"<<probeCol<<"DN"<<mRowF[probeCol];
 
         // 行持久化到磁盘 L2 (后续随机访问不再依赖 inflate 游标)
         writeL2Row(r, mRowF.constData());
@@ -409,7 +421,9 @@ int TiffStreamDecoder::readWindow(int x0, int y0, int w, int h,
     const int nOutCols = (w + xStride - 1) / xStride;
 
     // 快速路径 1: 抽稀概览缓存 (中倍缩放直接服务, 避免回卷重新解压)
-    if (yStride >= kDecim / 2 && assembleFromDecim(x0, y0, w, h, yStride, xStride, dst))
+    // GRD reads must preserve the requested row even after preview warm-up.
+    const bool allowApproximateRows = !mEntryName.contains("-grd-", Qt::CaseInsensitive);
+    if (allowApproximateRows && yStride >= kDecim / 2 && assembleFromDecim(x0, y0, w, h, yStride, xStride, dst))
         return nOutRows;
 
     // 快速路径 2: tile 缓存
@@ -423,7 +437,7 @@ int TiffStreamDecoder::readWindow(int x0, int y0, int w, int h,
         return nOutRows;
 
     // 需要抽稀概览 → 惰性分配
-    if (yStride >= kDecim / 2 && mDecimRows.isEmpty()) {
+    if (allowApproximateRows && yStride >= kDecim / 2 && mDecimRows.isEmpty()) {
         int nDecim = height / kDecim + 1;
         mDecimRows.resize(static_cast<qsizetype>(nDecim) * width);
         mDecimPresent.resize(nDecim);

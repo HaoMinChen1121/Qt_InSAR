@@ -130,6 +130,7 @@
     <ClInclude Include="dataaccess\impl\Sentinel1Product.h"><Filter>dataaccess\impl</Filter></ClInclude>
     <ClInclude Include="dataaccess\impl\GdalVsiProcessor.h"><Filter>dataaccess\impl</Filter></ClInclude>
     <ClInclude Include="dataaccess\impl\ZipTiffExtractor.h"><Filter>dataaccess\impl</Filter></ClInclude>
+    <ClInclude Include="dataaccess\impl\GrdStripIndex.h"><Filter>dataaccess\impl</Filter></ClInclude>
     <ClInclude Include="dataaccess\impl\ZipStore.h"><Filter>dataaccess\impl</Filter></ClInclude>
     <ClInclude Include="dataaccess\impl\TiffStreamDecoder.h"><Filter>dataaccess\impl</Filter></ClInclude>
     <ClInclude Include="dataaccess\impl\SentinelZipProduct.h"><Filter>dataaccess\impl</Filter></ClInclude>

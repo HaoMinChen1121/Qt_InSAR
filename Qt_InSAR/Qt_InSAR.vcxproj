@@ -327,6 +327,7 @@
     <ClInclude Include="dataaccess\impl\Sentinel1Product.h" />
     <ClInclude Include="dataaccess\impl\GdalVsiProcessor.h" />
     <ClInclude Include="dataaccess\impl\ZipTiffExtractor.h" />
+    <ClInclude Include="dataaccess\impl\GrdStripIndex.h" />
     <ClInclude Include="dataaccess\impl\ZipStore.h" />
     <ClInclude Include="dataaccess\impl\TiffStreamDecoder.h" />
     <ClInclude Include="dataaccess\impl\SentinelZipProduct.h" />
