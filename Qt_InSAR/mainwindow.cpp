@@ -1152,6 +1152,7 @@ void MainWindow::createCategoryGeocoding(SARibbonCategory* page)
 // 形变分析 (新增)
 // ========================================================================
 #include "ui/Deformation/ProfileDock.h"
+#include "ui/Deformation/RegionDock.h"
 void MainWindow::createCategoryDeformation(SARibbonCategory* page)
 {
     auto panel=page->addPanel(tr("视线向相对位移"));
@@ -1166,6 +1167,11 @@ void MainWindow::createCategoryDeformation(SARibbonCategory* page)
     addDockWidget(Qt::BottomDockWidgetArea,profiles);tabifyDockWidget(mMonitorDock,profiles);profiles->hide();
     auto profileAction=createAction(tr("形变剖面"),":/icon/icon/folder-stats.svg","actLosProfile");
     tools->addLargeAction(profileAction);
+    auto regions=new losprobe::Regions(dock,mMapCanvasWidget->mapCanvas(),this);
+    addDockWidget(Qt::BottomDockWidgetArea,regions);tabifyDockWidget(mMonitorDock,regions);regions->hide();
+    auto regionAction=createAction(tr("区域统计"),":/icon/icon/folder-table.svg","actLosRegions");
+    tools->addLargeAction(regionAction);
+    connect(regionAction,&QAction::triggered,this,[this,regions]{if(auto t=qobject_cast<QTabWidget*>(centralWidget()))t->setCurrentIndex(0);regions->show();regions->raise();});
     connect(profileAction,&QAction::triggered,this,[this,profiles]{if(auto t=qobject_cast<QTabWidget*>(centralWidget()))t->setCurrentIndex(0);profiles->start();});
     int index=0;
     for(QString label:QStringList{"点位查询","添加标注","距离测量","面积测量"}){
