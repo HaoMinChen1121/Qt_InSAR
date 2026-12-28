@@ -1,3 +1,5 @@
+#include "domain/spatial/UtmFootprint.h"
+#include <QAbstractButton>
 #include "domain/spatial/PixelGrid.h"
 #include <qgssinglebandpseudocolorrenderer.h>
 #include <qgsrastershader.h>
@@ -260,6 +262,71 @@ void ApplicationController::wireConnections()
     });
     connect(mMainWindow->mapCanvasWidget(),&MapCanvasWidget::canvasCrsRequested,this,
         [this](const QgsCoordinateReferenceSystem& c){applyView(spatial::ViewCommand::Canvas,c);});
+    connect(layerPanel,&LayerPanel::inspectProductUtm,this,[this,canvas](const QString& owner){
+        auto layer=QgsProject::instance()->mapLayer(owner);
+        if(!layer)return;
+        const auto source=layer->crs();
+        const auto view=canvas->mapSettings().destinationCrs();
+        const auto limits=view.bounds();
+        const auto title=tr("UTM 分带与适用范围");
+        std::unique_ptr<GDALDataset,decltype(&GDALClose)> ds(
+            static_cast<GDALDataset*>(GDALOpen(layer->source().toUtf8().constData(),GA_ReadOnly)),GDALClose);
+        double gt[6];
+        if(!ds||!source.isValid()||ds->GetGeoTransform(gt)!=CE_None){
+            QMessageBox::warning(mMainWindow,title,tr("无法读取产品原始仿射格网"));return;
+        }
+        spatial::UtmFootprint footprint;
+        const auto ll=QgsCoordinateReferenceSystem::fromEpsgId(4326);
+        int outside=0;
+        QString problem;
+        // Use the outermost sample centers, including shared HGT endpoints.
+        for(int i=0;i<=16;++i)for(int j=0;j<=16;++j){
+            if(i&&i<16&&j&&j<16&&!(i==8&&j==8))continue;
+            double x,y;
+            GDALApplyGeoTransform(gt,.5+(ds->GetRasterXSize()-1)*(i/16.),
+                                    .5+(ds->GetRasterYSize()-1)*(j/16.),&x,&y);
+            const auto point=spatial::displayPoint(source,ll,QgsPointXY(x,y));
+            if(!point.ok()||!point.detail.isEmpty()){
+                QMessageBox::warning(mMainWindow,title,tr("无法可靠核验产品范围  ")+point.detail);return;
+            }
+            if(!limits.isNull()&&!spatial::inside(point.point,limits.xMinimum(),limits.yMinimum(),
+                                                   limits.xMaximum(),limits.yMaximum()))++outside;
+            if(problem.isEmpty()){
+                try{footprint.add(point.point.x,point.point.y);}
+                catch(const std::runtime_error& e){problem=QString::fromUtf8(e.what());}
+            }
+        }
+        ds.reset();
+        int code=0;
+        if(problem.isEmpty()){
+            try{code=footprint.select();}
+            catch(const std::runtime_error& e){problem=QString::fromUtf8(e.what());}
+        }
+        QString summary=tr("产品 %1   画布 %2\n格网边缘及中心共 65 个检查点\n")
+            .arg(source.authid(),view.authid());
+        summary+=limits.isNull()?tr("画布适用范围未知"):tr("超出画布适用范围的检查点  %1").arg(outside);
+        if(!problem.isEmpty()){
+            QMessageBox::information(mMainWindow,title,summary+"\n"+problem);return;
+        }
+        auto target=QgsCoordinateReferenceSystem::fromEpsgId(code);
+        if(!target.isValid()){QMessageBox::warning(mMainWindow,title,tr("缺少目标 EPSG 定义"));return;}
+        summary+=tr("\n推荐 WGS 84 / UTM %1%2 · EPSG:%3\n经度范围 %4° 至 %5°，中央经线 %6°\n仅用于显示预检，是否切换独立画布并缩放到产品？")
+            .arg(code%100).arg(code>=32700?"S":"N").arg(code).arg(6*(code%100)-186)
+            .arg(6*(code%100)-180).arg(6*(code%100)-183);
+        QgsRectangle box;
+        try{
+            QgsCoordinateTransform transform(source,target,QgsProject::instance()->transformContext());
+            box=transform.transformBoundingBox(layer->extent());
+            if(!transform.isValid()||transform.fallbackOperationOccurred()||!box.isFinite()||box.isEmpty()){
+                QMessageBox::warning(mMainWindow,title,tr("目标范围不可用，保留原视图"));return;
+            }
+        }catch(const QgsCsException&){QMessageBox::warning(mMainWindow,title,tr("目标范围转换失败"));return;}
+        QMessageBox prompt(QMessageBox::Question,title,summary,QMessageBox::Yes|QMessageBox::No,mMainWindow);
+        prompt.button(QMessageBox::Yes)->setText(tr("切换并缩放"));
+        prompt.button(QMessageBox::No)->setText(tr("保持当前画布"));
+        prompt.setDefaultButton(QMessageBox::No);
+        if(prompt.exec()==QMessageBox::Yes)applyView(spatial::ViewCommand::ZoomProduct,target,&box);
+    });
     connect(layerPanel,&LayerPanel::matchProductCrs,this,[this](const QString& owner,bool fit){
         auto layer=QgsProject::instance()->mapLayer(owner);
         if(!layer)return;

@@ -450,6 +450,7 @@ void LayerPanel::onContextMenu(const QPoint& pos)
         menu.addAction(tr("缩放到地形产品"),this,[this,owner]{emit zoomToLayerRequested(owner);});
         menu.addAction(tr("使用产品坐标系显示"),this,[this,owner]{emit matchProductCrs(owner,false);});
         menu.addAction(tr("缩放到产品并匹配坐标系"),this,[this,owner]{emit matchProductCrs(owner,true);});
+        menu.addAction(tr("检查 UTM 分带与适用范围…"),this,[this,owner]{emit inspectProductUtm(owner);});
         menu.addAction(tr("高程设置…"),this,[this,owner]{emit configureElevation(owner);});
         menu.addSeparator();
         menu.addAction(tr("移除整个地形产品（保留文件）"),this,&LayerPanel::onRemoveLayer);

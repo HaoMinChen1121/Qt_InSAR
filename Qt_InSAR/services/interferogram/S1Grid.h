@@ -1,4 +1,5 @@
 #pragma once
+#include "domain/spatial/UtmFootprint.h"
 #include "algorithms/TerrainGrid.h"
 #include "services/registration/steps/TopsGeometry.h"
 #include "dataaccess/annotation/SlcAnnotation.h"
@@ -120,6 +121,7 @@ struct Transform {
     void init(OGRSpatialReference& a,OGRSpatialReference& b){
         a.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
         b.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
+        if(ptr)OCTDestroyCoordinateTransformation(ptr);
         ptr=OGRCreateCoordinateTransformation(&a,&b);
         check(ptr,"Cannot construct CRS transform. Check PROJ database");
     }
@@ -128,28 +130,51 @@ struct Map {
     int w=0,h=0,epsg=0;
     double gt[6]={};
     OGRSpatialReference crs;
-    Transform toEarth,toMap;
+    Transform toEarth,toMap,toGeographic;
+    spatial::UtmFootprint footprint;
+    spatial::ReferenceModel area;
+    void checkRow(int row,std::vector<double>& lon,std::vector<double>& lat,std::vector<int>& valid)const{
+        lon.resize(w);lat.resize(w);valid.assign(w,0);
+        for(int i=0;i<w;++i){
+            lon[i]=gt[0]+(i+.5)*gt[1];lat[i]=gt[3]+(row+.5)*gt[5];
+        }
+        check(toGeographic.ptr->Transform(w,lon.data(),lat.data(),nullptr,valid.data()),"UTM 格网反算失败");
+        for(int i=0;i<w;++i){
+            check(valid[i]&&std::isfinite(lon[i])&&std::isfinite(lat[i]),"UTM 格网反算存在无效点");
+            valid[i]=spatial::inArea(area,{lon[i],lat[i]});
+        }
+    }
     std::unique_ptr<TerrainGrid> terrain;
     void init(const std::vector<Scene>& scenes,double step,const QString& dem,const TerrainProfile& profile={}) {
         terrain.reset();
         OGRSpatialReference ll,ecef;
         check(ll.importFromEPSG(4326)==OGRERR_NONE && ecef.importFromEPSG(4978)==OGRERR_NONE,"Missing EPSG definitions");
-        double lon=0,lat=0;int count=0;
-        for(auto& s:scenes) for(auto& p:s.xml.geolocationGrid){lon+=p.longitude;lat+=p.latitude;++count;}
-        check(count>0,"Missing master geolocation grid");
-        epsg=(lat>=0?32600:32700)+std::clamp(int((lon/count+180)/6)+1,1,60);
+        epsg=w=h=0;footprint={};
+        check(std::isfinite(step)&&step>0,"无效的 UTM 格网间距");
+        for(const auto& scene:scenes){
+            check(!scene.xml.geolocationGrid.isEmpty(),"子条带缺少定位网格");
+            for(const auto& point:scene.xml.geolocationGrid)footprint.add(point.longitude,point.latitude);
+        }
+        epsg=footprint.select();
         check(crs.importFromEPSG(epsg)==OGRERR_NONE,"Missing UTM projection");
+        area=spatial::ReferenceModel::describe(&crs,spatial::Role::Calculation,spatial::Origin::Task);
+        check(area.horizontal()&&area.hasArea,"无法核验 UTM 适用范围");
+        toGeographic.init(crs,ll);
         Transform fromLL;fromLL.init(ll,crs);toEarth.init(crs,ecef);toMap.init(ecef,crs);
         double xmin=1e20,xmax=-xmin,ymin=xmin,ymax=-xmin;
         for(auto& s:scenes) for(auto& p:s.xml.geolocationGrid) {
             double x=p.longitude,y=p.latitude;
-            check(fromLL.ptr->Transform(1,&x,&y),"Invalid geolocation point");
+            check(spatial::inArea(area,{x,y}),"定位点超出目标 EPSG 适用范围");
+            int ok=0;
+            check(fromLL.ptr->Transform(1,&x,&y,nullptr,&ok)&&ok&&std::isfinite(x)&&std::isfinite(y),"Invalid geolocation point");
             xmin=std::min(xmin,x);xmax=std::max(xmax,x);ymin=std::min(ymin,y);ymax=std::max(ymax,y);
         }
         const double pad=8000;
         gt[0]=std::floor((xmin-pad)/step)*step; gt[1]=step;
         gt[3]=std::ceil((ymax+pad)/step)*step; gt[5]=-step;
-        w=int(std::ceil((xmax+pad-gt[0])/step));h=int(std::ceil((gt[3]-ymin+pad)/step));
+        const double cols=std::ceil((xmax+pad-gt[0])/step),rows=std::ceil((gt[3]-ymin+pad)/step);
+        check(cols>0&&rows>0&&cols*rows<=85000000,"UTM 格网超出 8500 万像元预算，请增大方位向多视数");
+        w=int(cols);h=int(rows);
         if(dem.isEmpty()){limit();return;}
         auto src=openRaster(dem);
         check(src->GetSpatialRef(),"DEM has no CRS");

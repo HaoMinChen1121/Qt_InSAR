@@ -74,25 +74,31 @@ inline int geocode(const Grid& g,Map& map,const Products& data,const std::vector
     }
     std::vector<double> x(w),y(w),z(w);
     std::vector<unsigned char> have(w);
+    std::vector<double> lon,lat;
+    std::vector<int> within,earthOk(w);
     std::vector<float> c(w),p(w),m(w);
     std::vector<unsigned char> rgba(w*4);
     int valid=0;
     for(int j=0;j<h;++j) {
+        map.checkRow(j,lon,lat,within);
         std::fill(index.begin(),index.end(),0);
         if(j%32==0)progress(100*j/h,"Range-Doppler");
         for(int i=0;i<w;++i){
             x[i]=map.gt[0]+(i+0.5)*map.gt[1];y[i]=map.gt[3]+(j+0.5)*map.gt[5];
             z[i]=0;
-            have[i]=!map.terrain || map.terrain->mapHeight(x[i],y[i],z[i]);
+            have[i]=within[i]&&(!map.terrain || map.terrain->mapHeight(x[i],y[i],z[i]));
             if(!have[i])z[i]=0;
         }
         check(!map.terrain || !map.terrain->failed(),"DEM tile read failed");
-        check(map.toEarth.ptr->Transform(w,x.data(),y.data(),z.data()),"UTM to ECEF failed");
+        check(map.toEarth.ptr->Transform(w,x.data(),y.data(),z.data(),earthOk.data()),"UTM to ECEF failed");
         for(int i=0;i<w;++i) {
             double t=g.seconds(g.h*g.ay*0.5),r=0;
             ox[i]=oy[i]=0;
             Pixel v;
-            if(!have[i]){++stats.demMissing;reason[i]=2;}
+            if(!within[i]||!earthOk[i]||!std::isfinite(x[i])||!std::isfinite(y[i])||!std::isfinite(z[i])){
+                ++stats.projectionFailed;reason[i]=3;
+            }
+            else if(!have[i]){++stats.demMissing;reason[i]=2;}
             else if(!g.master.locate({x[i],y[i],z[i]},t,r)){++stats.projectionFailed;reason[i]=3;}
             else {
                 const double u=((r-g.r0)/g.dr+0.5)/g.rx-0.5, row=(t/g.dt+0.5)/g.ay-0.5;
@@ -160,6 +166,7 @@ inline QJsonObject process(std::vector<Scene> scenes,const QString& pol,const QS
           "Differential mode requires flat-earth removal and an ellipsoidal DEM");
     check(!params.enableFlatEarth || g.slave.times.size()>=2,"Missing secondary orbit in registered QSAR");
     Map map;map.init(scenes,20.*g.ay,params.demPath,params.terrainProfile);
+    progress(0,QStringLiteral("UTM 自动分带 EPSG:%1 · %2 个定位点通过范围检查").arg(map.epsg).arg(map.footprint.count));
     const QString diag="diagnostics/S1_"+pol;
     check(QDir(dir).mkpath("diagnostics"),"Cannot create diagnostics");
     Reference ref{g,map,params.enableFlatEarth,params.enableDifferential};
@@ -273,6 +280,7 @@ inline QJsonObject process(std::vector<Scene> scenes,const QString& pol,const QS
         {"terrainGeocoding",bool(map.terrain)},{"epsg",map.epsg},{"mapWidth",map.w},{"mapHeight",map.h},
         {"geotransform",QJsonArray{map.gt[0],map.gt[1],0,map.gt[3],0,map.gt[5]}},
         {"validMapPixels",valid},{"meanRadarCoherence",products.mean},{"validRadarCells",products.valid}};
+    record["utmSelection"]=map.footprint.report(map.epsg);
     record["radarLookup"]=geo+"_radar_index.tif";
     if(!params.prefilter){record["filter"]="none";record.remove("filterAlpha");record.remove("filterWindow");}
     record["offsetScale"]=32768;record["radarOffset"]=geo+"_radar_offset.tif";

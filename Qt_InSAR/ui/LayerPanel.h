@@ -37,6 +37,7 @@ signals:
     void layerOrderChanged(const QStringList& orderedIds);
     void zoomToLayerRequested(const QString& id);
     void matchProductCrs(const QString& id,bool zoom);
+    void inspectProductUtm(const QString& id);
     void configureElevation(const QString& id);
     void layerSelectionChanged(const QString& id);
     void opacityChanged(const QString& id, double opacity);
