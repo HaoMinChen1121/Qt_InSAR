@@ -1,5 +1,7 @@
 #pragma once
 #include "TerrainDialog.h"
+#include <QFileDialog>
+#include "dataaccess/terrain/HgtImport.h"
 #include <QTreeWidget>
 #include <QSignalBlocker>
 #include <QVBoxLayout>
@@ -14,6 +16,23 @@
 #include <memory>
 
 namespace terrain {
+inline QString importHgtIfNeeded(QWidget* parent,const QString& path,const QString& key={}){
+    if(QFileInfo(path).suffix().toLower()!="zip")return path;
+    try{
+        if(!HgtReader::archive(QFileInfo(path).fileName()))throw std::runtime_error("请选择标准命名的单瓦片 HGT ZIP");
+        auto h=HgtFiles::locate(path);
+        Raster input;
+        if(!h.problem.isEmpty()||!input.open(h.source))throw std::runtime_error("无法读取 ZIP 根目录中的单个 HGT");
+        auto id=TerrainReaderFactory::identify(path,input.m);
+        if(!id.matched()||!TerrainReaderFactory::acceptsEntry(key,id))
+            throw std::runtime_error(("规格不匹配，请核对产品或使用自动识别 "+id.errors.join("、")).toUtf8().constData());
+        auto dest=QFileDialog::getExistingDirectory(parent,QStringLiteral("选择解压位置，将新建子目录 ")+h.container,QFileInfo(path).absolutePath());
+        if(!dest.isEmpty())return extractHgt(path,dest);
+    }catch(const std::exception& ex){
+        QMessageBox::warning(parent,QStringLiteral("HGT 导入"),QString::fromUtf8(ex.what()));
+    }
+    return {};
+}
 inline QToolButton* professionalButton(QWidget* parent,const QIcon& icon,
                                         std::function<void(ProductEntry)> select){
     auto button=new QToolButton(parent);
@@ -50,7 +69,7 @@ inline bool prepareSelection(QWidget* parent,const QString& path,const QString& 
         return false;
     }
     TerrainProfile profile;
-    if(!id.matched())return configure(parent,path,profile,false);
+    if(!id.inferred())return configure(parent,path,profile,false);
     if(TerrainProfile::load(path,profile))return true;
     profile.kind=id.spec.value("surface").toString();
     profile.source=id.title()+QStringLiteral("（规格推断）");
@@ -107,8 +126,8 @@ class TerrainDirectory final:public QDialog {
             item->setText(0,TerrainReaderFactory::shortName(row.path,id));
             item->setText(1,id.matched()?id.format:QStringLiteral("通用"));
             if(row.width)item->setText(2,QString("%1 × %2").arg(row.width).arg(row.height));
-            item->setText(3,id.matched()?id.spec.value("model").toString()+QStringLiteral("（推断）"):QStringLiteral("待确认"));
-            item->setText(4,row.selectable()?(id.matched()?QStringLiteral("已识别"):QStringLiteral("需确认")):row.problem);
+            item->setText(3,id.inferred()?id.spec.value("model").toString()+QStringLiteral("（推断）"):QStringLiteral("待确认"));
+            item->setText(4,row.selectable()?(id.inferred()?QStringLiteral("已识别"):QStringLiteral("需确认")):row.problem);
             item->setText(5,QDir(folder).relativeFilePath(row.path));
             item->setData(0,Qt::UserRole,row.path);
             for(int c=0;c<6;++c)item->setToolTip(c,row.path+"\n"+row.problem);

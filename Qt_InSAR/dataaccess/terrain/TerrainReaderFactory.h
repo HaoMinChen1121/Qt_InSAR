@@ -1,5 +1,6 @@
 #pragma once
 #include "CopernicusReader.h"
+#include "HgtReader.h"
 #include <QDirIterator>
 #include <QSet>
 #include <atomic>
@@ -26,11 +27,15 @@ public:
     // One registration per family. The generic fallback must stay last.
     static const QVector<ReaderRegistration>& registry(){
         static const CopernicusReader cop;
+        static const HgtReader hgt;
         static const GenericTerrainReader generic;
         static const QVector<ReaderRegistration> list={
             {&cop,"Copernicus","Copernicus DEM",{"Copernicus_DSM_*_DEM.tif","Copernicus_DSM_*_DEM.tiff"},
              {{"cop30","GLO-30","10",{}},{"cop90","GLO-90","30",{}},{"copDGED","DGED 产品目录",{},"DGED"}}},
-            {&generic,"generic","通用高程栅格",{"*.tif","*.tiff","*.vrt","*.hgt","*.img","*.asc"},{}}
+            {&hgt,"HGT","SRTM / NASADEM",{"*.hgt","*.hgt.zip","NASADEM_HGT_*.zip"},
+             {{"srtm1","SRTMGL1","SRTMGL1",{}},{"srtm3","SRTMGL3","SRTMGL3",{}},
+              {"nasadem","NASADEM","NASADEM_HGT",{}},{"hgt","通用 HGT","HGT",{}}}},
+            {&generic,"generic","通用高程栅格",{"*.tif","*.tiff","*.vrt","*.img","*.asc"},{}}
         };
         return list;
     }
@@ -90,7 +95,13 @@ public:
             DirectoryItem row;
             row.path=path;
             Raster raster;
-            if(!raster.open(path))row.problem="不可读取或非单波段空间栅格";
+            QString source=path;
+            if(owner->family=="HGT" && HgtReader::archive(f.fileName())){
+                auto h=HgtFiles::locate(path);
+                if(!h.problem.isEmpty()){row.problem=h.problem;rows.append(row);continue;}
+                source=h.source;
+            }
+            if(!raster.open(source))row.problem="不可读取或非单波段空间栅格";
             else{
                 row.width=raster.m.w;row.height=raster.m.h;
                 row.id=identify(path,raster.m);

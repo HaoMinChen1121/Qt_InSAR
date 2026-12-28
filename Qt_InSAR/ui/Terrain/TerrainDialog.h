@@ -27,7 +27,7 @@ inline QString describe(const QString& path,const Metadata& m,const TerrainProfi
 inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool processing,bool restored=false){
     if(path.isEmpty())return false;
     bool known=restored || TerrainProfile::load(path,p);
-    const bool named=CopernicusReader().accepts(QFileInfo(path));
+    const bool named=HgtReader().accepts(QFileInfo(path)) || CopernicusReader().accepts(QFileInfo(path));
     if(processing && known && p.ready() && !named)return true;
     Raster input;
     if(!input.open(path)){
@@ -41,8 +41,8 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool
         QMessageBox::warning(parent,QStringLiteral("地形识别冲突"),id.errors.join("、")+QStringLiteral("。请核实原始产品，本次计算已停止。"));
         return false;
     }
-    if(processing && known && p.ready() && id.matched() && p.datum=="EGM2008" && p.metres==1)return true;
-    if(id.matched() && p.source.trimmed().isEmpty())p.source=id.title()+QStringLiteral("（规格推断）");
+    if(processing && known && p.ready() && id.matched() && (!id.inferred() || (p.datum==id.model() && p.metres==1)))return true;
+    if(id.inferred() && p.source.trimmed().isEmpty())p.source=id.title()+QStringLiteral("（规格推断）");
     if(!known){
         if(!conflict && QFileInfo(path).baseName().contains("DSM",Qt::CaseInsensitive))p.kind="DSM";
         if(QFileInfo(path).completeBaseName().endsWith("_dtm",Qt::CaseInsensitive))p.kind="DTM";
@@ -68,7 +68,7 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool
             report->setText(QStringLiteral("识别冲突，仅浏览 · ")+id.errors.join("、"));
             report->setStyleSheet("color:#9a3412;background:#fff3dc;padding:6px");
         }else{
-            report->setText(id.title()+QStringLiteral("\nDSM · 规范推断为 EGM2008 正高（米），未验证处理历史。\n已核对 ")+id.passed.join("、"));
+            report->setText(id.title()+(id.inferred()?QStringLiteral("\n%1 · 规范推断为 %2 正高（米），未验证处理历史。").arg(id.spec["surface"].toString(),id.model()):QStringLiteral("\n仅确认 HGT 结构，来源和高程基准待确认。"))+QStringLiteral("\n已核对 ")+id.passed.join("、"));
             report->setStyleSheet("color:#16466b;background:#eaf4fc;padding:6px");
         }
         f->addRow(report);
@@ -122,8 +122,8 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool
                 return warn(QStringLiteral("设置与文件垂直声明冲突，请复核或选择未知仅显示。"));
         }
         if(conflict && p.datum!="unknown")return warn(QStringLiteral("识别冲突，请保留未知仅显示"));
-        if(id.matched() && p.datum!="unknown" && (p.datum!="EGM2008" || p.metres!=1))
-            return warn(QStringLiteral("与 Copernicus 规范不一致，请复核来源。已转换的派生产品请使用独立名称导入。"));
+        if(id.inferred() && p.datum!="unknown" && (p.datum!=id.model() || p.metres!=1))
+            return warn(QStringLiteral("与产品规范不一致，请复核来源。已转换的派生产品请使用独立名称导入。"));
         if(processing && p.datum=="unknown")return warn(QStringLiteral("请先确认高程单位和垂直基准，或取消本次计算"));
         if(p.datum!="unknown"){
             TerrainGrid test;

@@ -116,7 +116,8 @@ void MainWindow::initUI()
     terrainPanel->addLargeAction(openTerrain);
     connect(openTerrain,&QAction::triggered,this,[this](){
         auto path=QFileDialog::getOpenFileName(this,tr("打开或重新配置高程产品"),{},
-            tr("地形栅格 (*.tif *.tiff *.vrt *.hgt *.img *.asc);;所有文件 (*)"));
+            tr("地形栅格 (*.tif *.tiff *.vrt *.hgt *.hgt.zip NASADEM_HGT_*.zip *.img *.asc);;所有文件 (*)"));
+        path=terrain::importHgtIfNeeded(this,path);
         TerrainProfile p;
         if(!terrain::configure(this,path,p,false))return;
         setActiveTerrain(path);
@@ -128,13 +129,16 @@ void MainWindow::initUI()
         terrain::TerrainDirectory dialog(this,dir,key);
         if(dialog.exec()!=QDialog::Accepted)return;
         const auto files=dialog.selected();
-        for(const auto& path:files)
-            if(terrain::prepareSelection(this,path,key))mAppController->loadTerrain(path);
+        for(const auto& file:files){
+            auto path=terrain::importHgtIfNeeded(this,file,key);
+            if(!path.isEmpty() && terrain::prepareSelection(this,path,key))mAppController->loadTerrain(path);
+        }
     };
     auto professional=terrain::professionalButton(this,IconManager::icon("terrain/building",openTerrain->icon()),
         [this,scanTerrain](terrain::ProductEntry entry){
             if(!entry.format.isEmpty()){scanTerrain(entry.key);return;}
             auto path=QFileDialog::getOpenFileName(this,entry.label,{},tr("高程产品 (*.*)"));
+            path=terrain::importHgtIfNeeded(this,path,entry.key);
             if(path.isEmpty()||!mAppController)return;
             terrain::Raster input;
             if(!input.open(path)||!terrain::TerrainReaderFactory::acceptsEntry(entry.key,

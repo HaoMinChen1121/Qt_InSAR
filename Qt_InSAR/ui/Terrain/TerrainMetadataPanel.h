@@ -90,13 +90,13 @@ public:
             if(info.matched()){
                 row(QStringLiteral("产品规格"),info.spec["name"].toString());
                 row(QStringLiteral("组织 / 瓦片"),info.format+" / "+info.tile);
-                row(QStringLiteral("规范来源"),QStringLiteral("Copernicus · WorldDEM"));
-                row(QStringLiteral("标准地表"),QStringLiteral("DSM"));
-                row(QStringLiteral("规范高程"),QStringLiteral("EGM2008 正高 · EPSG:3855 · 米（推断）"));
+                row(QStringLiteral("规范来源"),info.reader=="Copernicus"?QStringLiteral("Copernicus · WorldDEM"):info.spec["provider"].toString("待确认"));
+                row(QStringLiteral("标准地表"),info.inferred()?info.spec["surface"].toString():QStringLiteral("待确认"));
+                row(QStringLiteral("规范高程"),info.inferred()?QStringLiteral("%1 正高 · EPSG:%2 · 米（推断）").arg(info.model()).arg(info.spec["verticalEPSG"].toInt()):QStringLiteral("待确认"));
                 row(QStringLiteral("识别依据"),info.passed.join("、"));
                 row(QStringLiteral("处理历史"),QStringLiteral("第三方转换未核实"));
                 if(!info.assets.isEmpty())row(QStringLiteral("相关文件"),info.assets.join("\n"));
-                if(p.kind!="DSM" || (p.datum!="unknown" && (p.datum!="EGM2008"||p.metres!=1)))
+                if(info.inferred() && (p.kind!=info.spec["surface"].toString() || (p.datum!="unknown" && (p.datum!=info.model()||p.metres!=1))))
                     row(QStringLiteral("配置提醒"),QStringLiteral("本机配置与规范不同，请复核"));
             }else row(QStringLiteral("识别冲突"),info.errors.join("、"));
         }

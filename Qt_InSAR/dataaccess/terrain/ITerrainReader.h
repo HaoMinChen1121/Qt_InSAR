@@ -10,10 +10,12 @@ struct Identification {
     QStringList passed,errors,assets;
     bool candidate()const{return reader!="generic";}
     bool matched()const{return candidate() && errors.isEmpty() && !spec.isEmpty();}
+    QString model()const{return spec.value("model").toString();}
+    bool inferred()const{return matched()&&!model().isEmpty();}
     QString title()const{return spec.value("name").toString()+" · "+format+" · "+tile;}
     QJsonObject json()const{
         return {{"reader",reader},{"tile",tile},{"format",format},{"specification",spec},
-                {"status",matched()?"inferred":candidate()?"conflict":"generic"},
+                {"status",inferred()?"inferred":matched()?"structure":candidate()?"conflict":"generic"},
                 {"checks",QJsonArray::fromStringList(passed)},{"conflicts",QJsonArray::fromStringList(errors)},
                 {"relatedFiles",QJsonArray::fromStringList(assets)}};
     }
