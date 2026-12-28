@@ -111,6 +111,9 @@
   <!-- dataaccess\terrain -->
   <ItemGroup>
     <ClInclude Include="dataaccess\terrain\TerrainStore.h"><Filter>dataaccess\terrain</Filter></ClInclude>
+    <ClInclude Include="dataaccess\terrain\ITerrainReader.h"><Filter>dataaccess\terrain</Filter></ClInclude>
+    <ClInclude Include="dataaccess\terrain\TerrainReaderFactory.h"><Filter>dataaccess\terrain</Filter></ClInclude>
+    <ClInclude Include="dataaccess\terrain\CopernicusReader.h"><Filter>dataaccess\terrain</Filter></ClInclude>
   </ItemGroup>
   <!-- dataaccess\impl -->
   <ItemGroup>
@@ -206,6 +209,7 @@
   <ItemGroup>
     <ClInclude Include="domain\terrain\TerrainProfile.h"><Filter>domain\terrain</Filter></ClInclude>
     <ClInclude Include="domain\terrain\TerrainProduct.h"><Filter>domain\terrain</Filter></ClInclude>
+    <ClInclude Include="domain\terrain\TerrainSpecifications.h"><Filter>domain\terrain</Filter></ClInclude>
   </ItemGroup>
   <!-- preprocess -->
   <ItemGroup>

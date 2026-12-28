@@ -56,6 +56,7 @@ inline void apply(QAction *action, const QString &id)
         {"actExecFW", "process/timeline"},
         {"actRunWF", "process/sitemap"},
         {"actStartBatch", "process/sitemap"},
+        {"actTerrainDirectory", "project/folder-open"},
         {"actManageTerrain", "map/stack-2"},
         {"actOpenTerrainProduct", "project/folder-open"},
         {"actSaveTerrainProduct", "project/device-floppy"},

@@ -4,6 +4,7 @@
 #include <QVBoxLayout>
 #include "TerrainProducts.h"
 #include <QFormLayout>
+#include <QTextDocument>
 #include <QLabel>
 
 class TerrainMetadataPanel final : public QScrollArea {
@@ -54,6 +55,7 @@ public:
         layout->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
         auto row=[&](QString name,QString value){
             auto text=new QLabel(value.isEmpty()?QStringLiteral("未声明"):value);
+            text->setToolTip(Qt::convertFromPlainText(value));
             text->setTextFormat(Qt::PlainText);text->setWordWrap(true);
             text->setTextInteractionFlags(Qt::TextSelectableByMouse);
             text->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
@@ -77,11 +79,27 @@ public:
             row(QStringLiteral("栅格 SHA-256"),product->digest);
             row(QStringLiteral("本机状态"),product->profile.json()==p.json()?QStringLiteral("已加载"):QStringLiteral("设置已改变，需另存"));
         }else row(QStringLiteral("清单"),QStringLiteral("本机栅格，尚未关联清单"));
+        const auto info=terrain::TerrainReaderFactory::identify(path,m);
         row(QStringLiteral("类型"),p.kind+" / "+m.type);
         row(QStringLiteral("数据来源"),p.source);
         row(QStringLiteral("宽 × 高"),QString("%1 × %2").arg(m.w).arg(m.h));
         row(QStringLiteral("无效值"),m.hasNoData?QString::number(m.noData,'g',12):QString());
         row(QStringLiteral("比例 / 偏移"),QString("%1 / %2").arg(m.scale).arg(m.offset));
+        if(info.candidate()){
+            section(QStringLiteral("专业产品识别"));
+            if(info.matched()){
+                row(QStringLiteral("产品规格"),info.spec["name"].toString());
+                row(QStringLiteral("组织 / 瓦片"),info.format+" / "+info.tile);
+                row(QStringLiteral("规范来源"),QStringLiteral("Copernicus · WorldDEM"));
+                row(QStringLiteral("标准地表"),QStringLiteral("DSM"));
+                row(QStringLiteral("规范高程"),QStringLiteral("EGM2008 正高 · EPSG:3855 · 米（推断）"));
+                row(QStringLiteral("识别依据"),info.passed.join("、"));
+                row(QStringLiteral("处理历史"),QStringLiteral("第三方转换未核实"));
+                if(!info.assets.isEmpty())row(QStringLiteral("相关文件"),info.assets.join("\n"));
+                if(p.kind!="DSM" || (p.datum!="unknown" && (p.datum!="EGM2008"||p.metres!=1)))
+                    row(QStringLiteral("配置提醒"),QStringLiteral("本机配置与规范不同，请复核"));
+            }else row(QStringLiteral("识别冲突"),info.errors.join("、"));
+        }
         section(QStringLiteral("空间参考"));
         row(QStringLiteral("水平坐标系"),m.crs);
         row(QStringLiteral("像元约定"),m.pixelConvention);

@@ -118,6 +118,17 @@ void MainWindow::initUI()
         setActiveTerrain(path);
         if(mAppController)mAppController->loadTerrain(path);
     });
+    auto folderAction=createAction(tr("Copernicus 目录"),":/icon/icon/folder-stats.svg","actTerrainDirectory");
+    terrainPanel->addSmallAction(folderAction);
+    connect(folderAction,&QAction::triggered,this,[this]{
+        auto dir=QFileDialog::getExistingDirectory(this,tr("选择 Copernicus 瓦片目录或 DGED 产品根目录"));
+        if(dir.isEmpty())return;
+        auto files=terrain::TerrainReaderFactory::candidates(dir);
+        if(files.isEmpty()){QMessageBox::information(this,tr("高程产品"),tr("目录和 DEM 子目录中未找到 Copernicus 主高程 TIFF"));return;}
+        auto path=files.size()==1?files.first():QInputDialog::getItem(this,tr("选择瓦片"),tr("高程文件"),files,0,false);
+        TerrainProfile profile;
+        if(!path.isEmpty() && terrain::configure(this,path,profile,false) && mAppController)mAppController->loadTerrain(path);
+    });
     auto manageTerrain=createAction(tr("地形产品列表"),":/icon/icon/layout.svg","actManageTerrain");
     terrainPanel->addSmallAction(manageTerrain);
     connect(manageTerrain,&QAction::triggered,this,[this]{

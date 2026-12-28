@@ -1,6 +1,6 @@
 #pragma once
 #include "domain/terrain/TerrainProduct.h"
-#include "algorithms/TerrainGrid.h"
+#include "TerrainReaderFactory.h"
 #include <QJsonDocument>
 #include <QSaveFile>
 #include <QDir>
@@ -37,6 +37,7 @@ public:
         Raster input;
         require(!p.path.isEmpty() && input.open(p.path),"无法读取单波段地形或空间参考 "+file);
         const auto& m=input.m;
+        p.identification=TerrainReaderFactory::identify(p.path,m).json();
         p.grid.width=m.w;p.grid.height=m.h;p.grid.registration=m.pixelConvention;
         std::copy_n(m.gt,6,p.grid.affine.begin());
         std::unique_ptr<GDALDataset,decltype(&GDALClose)> ds(
@@ -78,7 +79,7 @@ public:
         QJsonObject o{{"productType","Terrain"},{"schemaVersion",1},{"id",p.id},
             {"raster",out.dir().relativeFilePath(p.path)},{"sha256",p.digest},{"gridSha256",p.gridDigest},
             {"spatialReference",p.reference.json()},{"grid",p.grid.json()},{"quality",p.quality.json()},
-            {"band",p.band},{"sourceVerticalReference",TerrainProduct::declaredDatum(p.reference)},
+            {"identification",p.identification},{"band",p.band},{"sourceVerticalReference",TerrainProduct::declaredDatum(p.reference)},
             {"currentVerticalReference",profile.datum},{"profile",settings},{"history",p.history}};
         auto bytes=QJsonDocument(o).toJson();
         require(bytes.size()<=4194304,"清单过大");
