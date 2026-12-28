@@ -116,6 +116,17 @@ struct TerrainMetadataModel {
         }
         section("空间参考");
         row(QStringLiteral("原始水平坐标系"),m.crs);
+        const auto& ref=m.referenceModel;
+        if(ref.horizontal()){
+            row("参考角色","产品 CRS · GDAL 数据集");
+            row("定位模型","仿射格网");
+            row("坐标类型",ref.kind==spatial::Kind::Projected?"投影坐标":"地理坐标");
+            row("参考标识",ref.authority.isEmpty()?QStringLiteral("无权威代码"):ref.authority);
+            row("原始轴顺序",ref.axes);
+            row("GIS 数据轴映射",ref.mapping);
+            row("单位换算至 SI",QString::number(ref.unitToSI,'g',15)+(ref.kind==spatial::Kind::Projected?" m":" rad"));
+            if(ref.hasArea)row("适用范围（西南东北，度）",QString("%1, %2, %3, %4").arg(ref.west).arg(ref.south).arg(ref.east).arg(ref.north));
+        }else if(ref.state!=spatial::State::Missing)row("参考状态","未通过水平参考校验");
         row(QStringLiteral("像元约定"),m.pixelConvention);
         row(QStringLiteral("原点"),QString("%1, %2").arg(m.gt[0],0,'g',12).arg(m.gt[3],0,'g',12));
         row(QStringLiteral("像元间距"),QString("%1 × %2 %3").arg(std::hypot(m.gt[1],m.gt[4]),0,'g',10)

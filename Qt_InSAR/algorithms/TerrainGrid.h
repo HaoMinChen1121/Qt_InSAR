@@ -1,4 +1,5 @@
 #pragma once
+#include "domain/spatial/ReferenceModel.h"
 #include "domain/terrain/HeightEvidence.h"
 #include <gdal_priv.h>
 #include <ogr_spatialref.h>
@@ -13,6 +14,7 @@
 namespace terrain {
 struct Metadata {
     HeightEvidence evidence;
+    spatial::ReferenceModel referenceModel;
     QString xyUnit,crs,unit,vertical,verticalCode,type,pixelConvention;
     int w=0,h=0;
     double gt[6]{},scale=1,offset=0,noData=0;
@@ -81,6 +83,7 @@ public:
         if(!ds || ds->GetRasterCount()!=1 || !ds->GetSpatialRef() ||
            ds->GetGeoTransform(m.gt)!=CE_None || !GDALInvGeoTransform(m.gt,inv))return false;
         native=*ds->GetSpatialRef();
+        m.referenceModel=spatial::ReferenceModel::describe(&native,spatial::Role::Product,spatial::Origin::Dataset,spatial::Location::Affine);
         auto str=[](const char* v){return v?QString::fromUtf8(v):QString();};
         if(native.IsCompound()){
             m.vertical=str(native.GetAttrValue("VERT_CS"));

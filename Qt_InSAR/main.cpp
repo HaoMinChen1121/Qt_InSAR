@@ -1,3 +1,4 @@
+#include "domain/spatial/SpatialRuntime.h"
 #include "domain/Version.h"
 #include "mainwindow.h"
 #include "controllers/ApplicationController.h"
@@ -92,6 +93,7 @@ int main(int argc, char *argv[])
     QgsApplication::setApplicationName("InSAR Processor");
     QgsApplication::setPrefixPath(prefix, true);
     QgsApplication::initQgis();
+    qInfo().noquote()<<spatial::runtimeReport();
 
     // 清空 profiling 文件 (在 QApp 创建之后)
     QString exeDir = QCoreApplication::applicationDirPath();

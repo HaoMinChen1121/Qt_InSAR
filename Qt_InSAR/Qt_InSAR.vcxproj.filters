@@ -209,6 +209,8 @@
   <ItemGroup>
     <ClInclude Include="domain\spatial\SpatialReference.h"><Filter>domain\spatial</Filter></ClInclude>
     <ClInclude Include="domain\spatial\RasterGrid.h"><Filter>domain\spatial</Filter></ClInclude>
+    <ClInclude Include="domain\spatial\ReferenceModel.h"><Filter>domain\spatial</Filter></ClInclude>
+    <ClInclude Include="domain\spatial\SpatialRuntime.h"><Filter>domain\spatial</Filter></ClInclude>
   </ItemGroup>
   <!-- domain\terrain -->
   <ItemGroup>

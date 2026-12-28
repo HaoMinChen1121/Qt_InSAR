@@ -235,6 +235,8 @@
     <ClInclude Include="domain\terrain\HeightEvidence.h" />
     <ClInclude Include="domain\spatial\SpatialReference.h" />
     <ClInclude Include="domain\spatial\RasterGrid.h" />
+    <ClInclude Include="domain\spatial\ReferenceModel.h" />
+    <ClInclude Include="domain\spatial\SpatialRuntime.h" />
     <ClInclude Include="dataaccess\terrain\TerrainStore.h" />
     <ClInclude Include="dataaccess\terrain\ITerrainReader.h" />
     <ClInclude Include="dataaccess\terrain\TerrainReaderFactory.h" />
