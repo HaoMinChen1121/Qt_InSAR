@@ -1,3 +1,5 @@
+#include <qgsproject.h>
+#include <qgsmapcanvas.h>
 #include "ui/Deformation/LosDialog.h"
 #include <QTabWidget>
 #include <QApplication>
@@ -192,13 +194,28 @@ void MainWindow::initUI()
         mMonitorPanel->appendLog(tr("已关联高程文件，干涉阶段沿用所选参考相位模式  ")+path,"#4A90D9");
     });
 
-    auto change=createAction(QStringLiteral("设置画布\nEPSG"),":/icon/icon/layout.svg","actTerrainCrs");
-    projection->addLargeAction(change);
-    connect(change,&QAction::triggered,this,[this](){
+    auto change=createAction(tr("设置画布 EPSG"),":/icon/icon/layout.svg","actTerrainCrs");
+    auto projectCrs=createAction(tr("设置工程 EPSG"),":/icon/icon/layout.svg","actProjectCrs");
+    auto follow=createAction(tr("画布跟随工程"),":/icon/icon/layout.svg","actFollowProject");
+    projection->addSmallAction(projectCrs);
+    projection->addSmallAction(change);
+    projection->addSmallAction(follow);
+    change->setToolTip(tr("独立设置画布，不改变工程和产品坐标系"));
+    follow->setToolTip(tr("恢复跟随工程坐标系，保留当前地理中心"));
+    auto chooseCrs=[this](bool project){
+        if(!mAppController)return;
+        auto current=project?QgsProject::instance()->crs():mMapCanvasWidget->mapCanvas()->mapSettings().destinationCrs();
+        int code=current.authid().startsWith("EPSG:")?current.authid().mid(5).toInt():0;
         bool ok=false;
-        int code=QInputDialog::getInt(this,tr("项目坐标系"),tr("水平 EPSG 代码"),4326,1,999999,1,&ok);
-        if(ok && mAppController)mAppController->setProjectEpsg(code);
-    });
+        code=QInputDialog::getInt(this,project?tr("工程坐标系"):tr("独立画布坐标系"),
+            tr("水平 EPSG 代码"),code>0?code:4326,1,999999,1,&ok);
+        if(!ok)return;
+        if(project)mAppController->setProjectEpsg(code);
+        else mAppController->setCanvasEpsg(code);
+    };
+    connect(change,&QAction::triggered,this,[chooseCrs]{chooseCrs(false);});
+    connect(projectCrs,&QAction::triggered,this,[chooseCrs]{chooseCrs(true);});
+    connect(follow,&QAction::triggered,this,[this]{if(mAppController)mAppController->followProject();});
 
     SARibbonCategory* catGeo = ribbonBar->addCategoryPage(QStringLiteral("地理编码"));
     catGeo->setObjectName("catGeocoding");
@@ -487,7 +504,11 @@ bool MainWindow::showPhaseMetadata(const QString& path){
         QgsRectangle extent;bool first=true;
         auto crs=QgsCoordinateReferenceSystem::fromEpsgId(4326);
         auto dest=canvas->mapSettings().destinationCrs();
-        if(!dest.isValid()){canvas->setDestinationCrs(crs);dest=crs;}
+        if(!dest.isValid()&&mAppController){
+            mAppController->followProject();
+            dest=canvas->mapSettings().destinationCrs();
+        }
+        if(!dest.isValid())return false;
         for(auto feature:features){
             auto f=feature.toObject();auto base=f["properties"].toObject()["name"].toString();
             auto coords=f["geometry"].toObject()["coordinates"].toArray();

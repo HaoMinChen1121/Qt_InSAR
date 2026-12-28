@@ -2,6 +2,10 @@
 #define APPLICATIONCONTROLLER_H
 
 #include <QObject>
+#include "domain/spatial/ViewPolicy.h"
+class QgsCoordinateReferenceSystem;
+class QgsRectangle;
+class QLabel;
 #include <QFuture>
 #include <QStringList>
 #include <QMap>
@@ -50,6 +54,8 @@ public:
     void geocodeRadar(const QString& path,bool smooth=false);
     void loadTerrain(const QString& path);
     void setProjectEpsg(int epsg);
+    void setCanvasEpsg(int epsg);
+    void followProject();
     void shutdown();
 
     // Service accessors
@@ -129,7 +135,11 @@ private:
 
     bool mGeoBusy=false;
     QFuture<void> mGeoFuture;
-    bool mCanvasCrsSet=false;
+    spatial::ViewPolicy mViewPolicy;
+    bool mWritingProject=false;
+    QLabel* mCrsLabel=nullptr;
+    void updateCrsLabel();
+    bool applyView(spatial::ViewCommand,const QgsCoordinateReferenceSystem&,const QgsRectangle* fit=nullptr);
     bool mShuttingDown = false;
 };
 

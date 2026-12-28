@@ -27,6 +27,7 @@ public:
     QgsMapCanvas* mapCanvas() const;
 
 signals:
+    void canvasCrsRequested(const QgsCoordinateReferenceSystem& crs);
     void canvasExtentChanged(const QgsRectangle& extent);
     void mapClicked(const QgsPointXY& point);
     void mapRightClicked(const QgsPointXY& point);

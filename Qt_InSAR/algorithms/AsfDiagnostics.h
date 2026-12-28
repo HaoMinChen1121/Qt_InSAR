@@ -1,4 +1,5 @@
 #pragma once
+#include "domain/spatial/CoordinateService.h"
 #include "LosProbe.h"
 #include <QDebug>
 #include <QPointF>
@@ -186,13 +187,9 @@ inline void analyze(Result &r, const Grid &grade, const Grid &dem, const Grid &c
         if (dist[i])
             dist[i] = qMin(dist[i], 1 + qMin(i % w == w - 1 ? 0 : dist[i + 1], i >= n - w ? 0 : dist[i + w]));
     OGRSpatialReference src, dst;
-    src.SetFromUserInput(r.wkt.toUtf8());
-    dst.importFromEPSG(4326);
-    for (auto s : {&src, &dst})
-        s->SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
-    std::unique_ptr<OGRCoordinateTransformation, decltype(&OCTDestroyCoordinateTransformation)> tr(
-        OGRCreateCoordinateTransformation(&src, &dst), OCTDestroyCoordinateTransformation);
-    ensure(bool(tr), "经纬度转换失败");
+    ensure(src.importFromWkt(r.wkt.toUtf8().constData())==OGRERR_NONE && dst.importFromEPSG(4326)==OGRERR_NONE,"空间参考解析失败");
+    spatial::CoordinateService tr(src,dst);
+    ensure(tr.ready(),tr.error());
     int candidates = 0;
     for (int start = 0; start < n; start++)
         if (r.labels[start] == -1) {
@@ -256,7 +253,9 @@ inline void analyze(Result &r, const Grid &grade, const Grid &dem, const Grid &c
                 candidates++;
             }
             GDALApplyGeoTransform(r.gt, sx / p.count, sy / p.count, &p.lon, &p.lat);
-            ensure(tr->Transform(1, &p.lon, &p.lat), "中心坐标转换失败");
+            auto center=tr.convert({p.lon,p.lat});
+            ensure(center.ok(),QStringLiteral("中心坐标转换失败 ")+center.detail);
+            p.lon=center.point.x;p.lat=center.point.y;
             r.patches << p;
         }
     std::sort(r.patches.begin(), r.patches.end(),

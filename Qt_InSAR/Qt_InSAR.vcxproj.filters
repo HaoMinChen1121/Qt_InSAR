@@ -211,6 +211,9 @@
     <ClInclude Include="domain\spatial\RasterGrid.h"><Filter>domain\spatial</Filter></ClInclude>
     <ClInclude Include="domain\spatial\ReferenceModel.h"><Filter>domain\spatial</Filter></ClInclude>
     <ClInclude Include="domain\spatial\SpatialRuntime.h"><Filter>domain\spatial</Filter></ClInclude>
+    <ClInclude Include="domain\spatial\CoordinateService.h"><Filter>domain\spatial</Filter></ClInclude>
+    <ClInclude Include="domain\spatial\CanvasTransform.h"><Filter>domain\spatial</Filter></ClInclude>
+    <ClInclude Include="domain\spatial\ViewPolicy.h"><Filter>domain\spatial</Filter></ClInclude>
   </ItemGroup>
   <!-- domain\terrain -->
   <ItemGroup>

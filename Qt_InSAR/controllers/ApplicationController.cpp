@@ -3,11 +3,13 @@
 #include <qgscolorrampshader.h>
 #include "ui/Terrain/TerrainMetadataPanel.h"
 #include "ui/Terrain/TerrainDialog.h"
-#include <qgscoordinatetransform.h>
+#include "domain/spatial/CanvasTransform.h"
 #include "ApplicationController.h"
 #include "domain/Stage.h"
 #include "ui/RadarPreview.h"
 #include <QStatusBar>
+#include <QLabel>
+#include <QScopedValueRollback>
 #include <qgscoordinatetransform.h>
 #include <qgsrasterdataprovider.h>
 #include <qgspalettedrasterrenderer.h>
@@ -239,6 +241,32 @@ void ApplicationController::wireConnections()
     LayerPanel* layerPanel = mMainWindow->layerPanel();
     QgsMapCanvas* canvas = mMainWindow->mapCanvasWidget()->mapCanvas();
 
+    mCrsLabel=new QLabel(mMainWindow);
+    mMainWindow->statusBar()->addPermanentWidget(mCrsLabel);
+    auto crsProject=QgsProject::instance();
+    if(crsProject->crs().isValid()&&(!crsProject->fileName().isEmpty()||!crsProject->mapLayers().isEmpty()))
+        followProject();
+    if(!mViewPolicy.initialized&&crsProject->crs().isValid()&&
+       canvas->mapSettings().destinationCrs()!=crsProject->crs())
+        canvas->setDestinationCrs(crsProject->crs());
+    updateCrsLabel();
+    connect(crsProject,&QgsProject::crsChanged,this,[this]{
+        if(mWritingProject||mShuttingDown)return;
+        mViewPolicy.initialized=true;
+        if(mViewPolicy.following&&!applyView(spatial::ViewCommand::Follow,QgsProject::instance()->crs()))
+            mViewPolicy.following=false;
+        updateCrsLabel();
+    });
+    connect(mMainWindow->mapCanvasWidget(),&MapCanvasWidget::canvasCrsRequested,this,
+        [this](const QgsCoordinateReferenceSystem& c){applyView(spatial::ViewCommand::Canvas,c);});
+    connect(layerPanel,&LayerPanel::matchProductCrs,this,[this](const QString& owner,bool fit){
+        auto layer=QgsProject::instance()->mapLayer(owner);
+        if(!layer)return;
+        const auto bounds=layer->extent();
+        applyView(fit?spatial::ViewCommand::ZoomProduct:spatial::ViewCommand::MatchProduct,
+                  layer->crs(),fit?&bounds:nullptr);
+    });
+
     auto tabs=qobject_cast<QTabWidget*>(mMainWindow->centralWidget());
     connect(layerPanel,&LayerPanel::radarSelected,this,[this,tabs](QString p){
         if(!tabs||mShuttingDown)return;
@@ -360,6 +388,7 @@ void ApplicationController::wireConnections()
             }
         }
 
+        const bool firstLoad=QgsProject::instance()->mapLayers().isEmpty();
         QList<QgsMapLayer*> newLayers;
         for (const QString& path : expandedFiles) {
             groupName=fileGroups.value(path,originalGroup);
@@ -486,16 +515,16 @@ void ApplicationController::wireConnections()
         }
 
         bool initial=false;
-        if(!mCanvasCrsSet){
+        if(!mViewPolicy.initialized){
             for(auto layer:newLayers){
                 if(!layer->crs().isValid())continue;
-                QgsProject::instance()->setCrs(layer->crs());
-                canvas->setDestinationCrs(layer->crs());
-                mCanvasCrsSet=true;initial=true;break;
+                if(applyView(spatial::ViewCommand::FirstLayer,layer->crs())){
+                    initial=true;break;
+                }
             }
         }
         rebuildCanvasLayers();
-        if(initial || (!newLayers.isEmpty() && canvas->extent().isEmpty()))canvas->zoomToFullExtent();
+        if(initial || (!newLayers.isEmpty() && (firstLoad||canvas->extent().isEmpty())))canvas->zoomToFullExtent();
         for(auto layer:newLayers){
             auto path=layer->customProperty("phaseReportSource").toString();
             if(!hidden647.contains(path)&&mMainWindow->showPhaseMetadata(path)){
@@ -577,12 +606,16 @@ void ApplicationController::wireConnections()
         auto mapCrs=canvas->mapSettings().destinationCrs();
         QString msg=mapCrs.authid()+"  "+p.toString(5);
         auto lyr=qobject_cast<QgsRasterLayer*>(QgsProject::instance()->mapLayer(canvas->property("sampleId").toString()));
-        try{
-            QgsCoordinateTransform ll(mapCrs,QgsCoordinateReferenceSystem("EPSG:4326"),QgsProject::instance());
-            msg+=tr("   经度 / 纬度 ")+ll.transform(p).toString(6);
-            if(lyr&&lyr->isValid()&&lyr->crs().isValid()&&!lyr->extent().isEmpty()){
-                QgsCoordinateTransform local(mapCrs,lyr->crs(),QgsProject::instance());
-                auto q=local.transform(p);auto r=lyr->extent();
+        auto ll=spatial::displayPoint(mapCrs,QgsCoordinateReferenceSystem("EPSG:4326"),p);
+        if(!ll.detail.isEmpty())msg+="  "+ll.detail;
+        if(ll.ok()){
+            msg+=tr("   经度 / 纬度 ")+QgsPointXY(ll.point.x,ll.point.y).toString(6);
+            if(lyr&&lyr->isValid()&&!lyr->extent().isEmpty()){
+                auto local=spatial::displayPoint(mapCrs,lyr->crs(),p,&ll.point);
+                if(!local.detail.isEmpty()&&local.detail!=ll.detail)msg+="  "+local.detail;
+                if(!local.ok()){mMainWindow->statusBar()->showMessage(msg,1200);return;}
+                QgsPointXY q(local.point.x,local.point.y);auto r=lyr->extent();
+                if(!r.contains(q)){mMainWindow->statusBar()->showMessage(msg,1200);return;}
                 int x=int(std::floor((q.x()-r.xMinimum())*lyr->width()/r.width()));
                 int y=int(std::floor((r.yMaximum()-q.y())*lyr->height()/r.height()));
                 if(x>=0&&x<lyr->width()&&y>=0&&y<lyr->height()){
@@ -591,7 +624,7 @@ void ApplicationController::wireConnections()
                     if(ok&&std::isfinite(val)&&lyr->source().contains("_los_")&&lyr->source().endsWith("_mm.tif"))msg+=" mm";
                 }
             }
-        }catch(const QgsCsException&){}
+        }
         mMainWindow->statusBar()->showMessage(msg,1200);
     });
     connect(layerPanel,&LayerPanel::layerSelectionChanged,this,[this,canvas](const QString& id){
@@ -718,16 +751,89 @@ void ApplicationController::loadTerrain(const QString& path){
 
 }
 
-void ApplicationController::setProjectEpsg(int epsg){
-    auto crs=QgsCoordinateReferenceSystem::fromEpsgId(epsg);
+namespace {
+bool horizontalView(const QgsCoordinateReferenceSystem& c){
+    return c.isValid()&&(c.type()==Qgis::CrsType::Geographic2d||c.type()==Qgis::CrsType::Projected);
+}
+QString viewName(const QgsCoordinateReferenceSystem& c){
+    if(!c.isValid())return QStringLiteral("未设置");
+    return c.authid().isEmpty()?c.description():c.authid();
+}
+}
+void ApplicationController::updateCrsLabel(){
     auto canvas=mMainWindow->mapCanvasWidget()->mapCanvas();
-    if(!crs.isValid() || (crs.type()!=Qgis::CrsType::Geographic2d && crs.type()!=Qgis::CrsType::Projected)){
-        mMainWindow->processingMonitorPanel()->onError(QStringLiteral("无效的地图投影"));return;
+    const auto project=QgsProject::instance()->crs();
+    const auto dest=canvas->mapSettings().destinationCrs();
+    mCrsLabel->setText(tr(" 工程 %1  |  画布 %2 · %3 ").arg(viewName(project),viewName(dest),
+        mViewPolicy.following?tr("跟随工程"):tr("独立")));
+    mCrsLabel->setToolTip(tr("工程  %1\n画布  %2").arg(project.description(),dest.description()));
+}
+void ApplicationController::setProjectEpsg(int epsg){
+    applyView(spatial::ViewCommand::Project,QgsCoordinateReferenceSystem::fromEpsgId(epsg));
+}
+void ApplicationController::setCanvasEpsg(int epsg){
+    applyView(spatial::ViewCommand::Canvas,QgsCoordinateReferenceSystem::fromEpsgId(epsg));
+}
+void ApplicationController::followProject(){
+    applyView(spatial::ViewCommand::Follow,QgsProject::instance()->crs());
+}
+bool ApplicationController::applyView(spatial::ViewCommand cmd,const QgsCoordinateReferenceSystem& crs,
+                                      const QgsRectangle* fit){
+    auto project=QgsProject::instance();
+    auto canvas=mMainWindow->mapCanvasWidget()->mapCanvas();
+    auto plan=mViewPolicy.plan(cmd);
+    auto fail=[this](QString why){
+        mMainWindow->processingMonitorPanel()->onError(why);
+        mMainWindow->statusBar()->showMessage(why,5000);
+        return false;
+    };
+    if(!horizontalView(crs))return fail(tr("请选择有效的二维地理或投影坐标系"));
+    if(plan.fit&&(!fit||fit->isEmpty()||!fit->isFinite()))return fail(tr("产品范围无效，已保留原视图"));
+    const auto old=canvas->mapSettings().destinationCrs();
+    const auto box=canvas->extent();
+    const auto scale=canvas->scale();
+    const bool switchView=plan.canvas&&old!=crs;
+    const bool preserve=switchView&&!plan.fit&&cmd!=spatial::ViewCommand::FirstLayer&&
+        old.isValid()&&!box.isEmpty()&&!canvas->layers().isEmpty();
+    QgsPointXY center;
+    QString warning;
+    if(preserve){
+        if(!box.isFinite()||!std::isfinite(scale)||scale<=0)return fail(tr("当前视图范围或比例尺无效"));
+        auto ll=spatial::displayPoint(old,QgsCoordinateReferenceSystem::fromEpsgId(4326),canvas->center());
+        if(!ll.ok())return fail(ll.detail);
+        auto dest=spatial::displayPoint(old,crs,canvas->center(),&ll.point);
+        if(!dest.ok())return fail(dest.detail);
+        center=QgsPointXY(dest.point.x,dest.point.y);
+        warning=dest.detail.isEmpty()?ll.detail:dest.detail;
     }
-    QgsProject::instance()->setCrs(crs);canvas->setDestinationCrs(crs);
-    mCanvasCrsSet=true;
-    if(!canvas->layers().isEmpty())canvas->zoomToFullExtent();
-    canvas->refresh();
+    if(switchView||plan.fit){
+        auto restore=[&]{
+            if(old.isValid())canvas->setDestinationCrs(old);
+            if(box.isFinite()&&!box.isEmpty())canvas->setExtent(box);
+            canvas->refresh();
+        };
+        try{
+            if(switchView)canvas->setDestinationCrs(crs);
+            if(plan.fit)canvas->setExtent(*fit);
+            else if(preserve){canvas->setCenter(center);canvas->zoomScale(scale);}
+            if(canvas->mapSettings().destinationCrs()!=crs||
+               ((plan.fit||preserve)&&(!canvas->extent().isFinite()||canvas->extent().isEmpty()))){
+                restore();return fail(tr("无法建立目标视图，已尝试恢复"));
+            }
+        }catch(const QgsCsException&){
+            restore();return fail(tr("投影切换失败，已尝试恢复"));
+        }
+        if(switchView)canvas->clearExtentHistory();
+        canvas->refresh();
+    }
+    mViewPolicy.commit(plan);
+    if(plan.project&&project->crs()!=crs){
+        QScopedValueRollback<bool> changing(mWritingProject,true);
+        project->setCrs(crs);
+    }
+    updateCrsLabel();
+    if(!warning.isEmpty())mMainWindow->statusBar()->showMessage(warning,6000);
+    return true;
 }
 
 IRegistrationService* ApplicationController::registrationService() const

@@ -58,8 +58,7 @@ void MapCanvasWidget::setCanvasExtent(const QgsRectangle& extent)
 
 void MapCanvasWidget::setCanvasCrs(const QgsCoordinateReferenceSystem& crs)
 {
-    mCanvas->setDestinationCrs(crs);
-    mCanvas->refresh();
+    emit canvasCrsRequested(crs);
 }
 
 void MapCanvasWidget::setCanvasColor(const QColor& color)

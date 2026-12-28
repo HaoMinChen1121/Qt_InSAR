@@ -27,6 +27,12 @@ void OverviewWidget::setMainCanvas(QgsMapCanvas* canvas)
     mMainCanvas = canvas;
 
     if (mMainCanvas) {
+        connect(mMainCanvas,&QgsMapCanvas::destinationCrsChanged,this,[this]{
+            mThumbnail=QImage();
+            mFullExtent=QgsRectangle();
+            update();
+            if(mJob)mRefreshPending=true;
+        });
         connect(mMainCanvas, &QgsMapCanvas::extentsChanged,
                 this, &OverviewWidget::onMainExtentChanged);
         connect(mMainCanvas, &QgsMapCanvas::renderComplete,
@@ -45,6 +51,7 @@ void OverviewWidget::refreshOverview()
     if (!mMainCanvas)
         return;
 
+    if(mJob){mRefreshPending=true;return;}
     const auto& layers = mMainCanvas->mapSettings().layers();
     if (layers.isEmpty()) {
         mThumbnail = QImage();
@@ -54,11 +61,12 @@ void OverviewWidget::refreshOverview()
     }
 
     QgsRectangle fullExtent = mMainCanvas->fullExtent();
-    if (fullExtent.isEmpty())
+    if (!fullExtent.isFinite() || fullExtent.isEmpty())
         return;
 
     // 异步渲染 (避免主线程等待 block()/解码导致 UI 冻结)
     QgsMapSettings settings;
+    settings.setTransformContext(mMainCanvas->mapSettings().transformContext());
     settings.setLayers(layers);
     settings.setExtent(fullExtent);
     settings.setDestinationCrs(mMainCanvas->mapSettings().destinationCrs());
@@ -75,9 +83,6 @@ void OverviewWidget::refreshOverview()
         w = static_cast<int>(h * aspect);
     settings.setOutputSize(QSize(qMax(w, 1), qMax(h, 1)));
 
-    if (mJob)
-        return;   // 已有渲染任务在跑, 跳过本次 (renderComplete 会再次触发)
-
     QgsMapRendererParallelJob* job = new QgsMapRendererParallelJob(settings);
     mJob = job;
     // context=this: 窗口销毁时自动断开, 避免悬挂指针
@@ -85,6 +90,12 @@ void OverviewWidget::refreshOverview()
         [this, job, fullExtent]() {
             if (mJob == job)
                 mJob = nullptr;
+            if(mRefreshPending){
+                mRefreshPending=false;
+                job->deleteLater();
+                refreshOverview();
+                return;
+            }
             mThumbnail = job->renderedImage();
             mFullExtent = fullExtent;
             updateViewportRect();

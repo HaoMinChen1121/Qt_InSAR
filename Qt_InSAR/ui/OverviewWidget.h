@@ -44,6 +44,7 @@ private:
     QgsRectangle widgetPointToExtent(const QPointF& pos) const;
     QRectF extentToWidgetRect() const;
 
+    bool mRefreshPending=false;
     QgsMapCanvas* mMainCanvas = nullptr;
     QgsMapRendererParallelJob* mJob = nullptr;   // 进行中的异步渲染
     QImage mThumbnail;
