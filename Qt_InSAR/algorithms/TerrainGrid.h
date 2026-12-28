@@ -119,18 +119,23 @@ public:
         int has=0;m.noData=b->GetNoDataValue(&has);m.hasNoData=has!=0;
         OGRSpatialReference earth;
         if(earth.importFromEPSG(4978)!=OGRERR_NONE)return false;
-        fromEarth.reset(OGRCreateCoordinateTransformation(&earth,&native));
+        OGRCoordinateTransformationOptions opt;
+        if(!opt.SetBallparkAllowed(false)||!opt.SetOnlyBest(true))return false;
+        fromEarth.reset(OGRCreateCoordinateTransformation(&earth,&native,opt));
         if(map){
             OGRSpatialReference src(*map);src.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
             same=src.IsSame(&native);
-            if(!same)fromMap.reset(OGRCreateCoordinateTransformation(&src,&native));
+            if(!same)fromMap.reset(OGRCreateCoordinateTransformation(&src,&native,opt));
             if(!same && !fromMap)return false;
         }
         return bool(fromEarth);
     }
     bool sample(bool projected,double x,double y,double z,double& value)const{
         auto tr=projected?fromMap.get():fromEarth.get();
-        if(!(projected && same) && (!tr || !tr->Transform(1,&x,&y,&z)))return false;
+        int ok=0;
+        if(!std::isfinite(x)||!std::isfinite(y)||!std::isfinite(z))return false;
+        if(!(projected && same) && (!tr || !tr->Transform(1,&x,&y,&z,&ok)||!ok))return false;
+        if(!std::isfinite(x)||!std::isfinite(y))return false;
         double u=inv[0]+inv[1]*x+inv[2]*y-.5,v=inv[3]+inv[4]*x+inv[5]*y-.5;
         if(std::abs(u-std::round(u))<1e-8)u=std::round(u);
         if(std::abs(v-std::round(v))<1e-8)v=std::round(v);

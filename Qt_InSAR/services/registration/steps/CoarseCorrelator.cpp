@@ -1,5 +1,5 @@
 #include "algorithms/TerrainGrid.h"
-#include "algorithms/HeightSolver.h"
+#include "algorithms/SarGeometry.h"
 #include "CoarseCorrelator.h"
 #include <limits>
 #include "../PipelineContext.h"
@@ -267,12 +267,10 @@ bool projectGrid(PipelineContext& ctx, int b, int first, int count, int cols, do
         tops::Vec p;
         bool used=false;
         if(ctx.terrain){
-            auto evaluate=[&](double z,double& h){
-                if(!tops::ground(sat,distance,z,p))return s1ifg::NoIntersection;
-                return ctx.terrain->sample(p.x,p.y,p.z,h)?s1ifg::Direct:s1ifg::OutsideDem;
-            };
             double z=0;
-            auto state=s1ifg::solveHeight(evaluate,0,z);
+            auto state=s1ifg::solveGround(sat,distance,0,p,z,[&](tops::Vec xyz,double& h){
+                return ctx.terrain->sample(xyz.x,xyz.y,xyz.z,h);
+            });
             used=state==s1ifg::Direct || state==s1ifg::Bracketed;
             if(used)++demHits;
         }

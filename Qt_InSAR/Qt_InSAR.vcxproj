@@ -226,6 +226,7 @@
     <ClInclude Include="ui\Terrain\TerrainMetadataPanel.h" />
     <ClInclude Include="ui\Terrain\TerrainMetadataModel.h" />
     <ClInclude Include="algorithms\TerrainStatistics.h" />
+    <ClInclude Include="algorithms\SarGeometry.h" />
     <ClInclude Include="ui\Terrain\TerrainStatsView.h" />
     <ClInclude Include="ui\Terrain\TerrainProducts.h" />
     <ClInclude Include="ui\Terrain\TerrainDirectory.h" />

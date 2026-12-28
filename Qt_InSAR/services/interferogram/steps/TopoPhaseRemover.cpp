@@ -3,7 +3,8 @@
 #include "GeomTable.h"
 #include "TopsarDeburst.h"
 #include "algorithms/OrbitInterpolator.h"
-#include "dataaccess/impl/GdalDemReader.h"
+#include "algorithms/TerrainGrid.h"
+#include "algorithms/SarGeometry.h"
 #include "dataaccess/impl/GdalSlcReader.h"
 #include "domain/SarComplexTypes.h"
 
@@ -12,6 +13,7 @@
 
 #include <QtMath>
 #include <QDebug>
+#include <QTextStream>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -23,158 +25,6 @@
 #endif
 
 namespace {
-
-constexpr double kEarthRadius = 6378137.0;      // WGS84 半长轴
-constexpr double kEccentricity2 = 0.00669437999014;
-
-struct Vec3 { double x = 0, y = 0, z = 0; };
-
-double vNorm(const Vec3& v) { return std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z); }
-double vDot(const Vec3& a, const Vec3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
-
-// 场景地理覆盖 → DEM 像元区域读取 + 双线性采样 (lat/lon 弧度输入)
-class DemRegion
-{
-public:
-    bool load(GdalDemReader& dem, double latMin, double latMax,
-              double lonMin, double lonMax, int margin)
-    {
-        mTransform = nullptr;
-        OGRSpatialReference src;
-        src.SetWellKnownGeogCS("WGS84");
-        OGRSpatialReference dst;
-        dst.importFromWkt(dem.projection().toUtf8().constData());
-        // GDAL3 轴序: 显式传统序 (lon,lat)->(E,N) — 实测默认 lat-first
-        // 会交换输入 (足迹正确仍被误判不覆盖, 2026-08-16 定位)
-        src.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
-        dst.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
-        mTransform = OGRCreateCoordinateTransformation(&src, &dst);
-        if (!mTransform) return false;
-
-        const double* gt = dem.geoTransform();
-        if (!gt || gt[1] == 0.0 || gt[5] == 0.0) return false;
-        for (int i = 0; i < 6; ++i) mGt[i] = gt[i];
-
-        // 角点 → DEM 像元, 取 bbox
-        double px[4], py[4];
-        const double lats[4] = {latMin, latMin, latMax, latMax};
-        const double lons[4] = {lonMin, lonMax, lonMin, lonMax};
-        bool anyValid = false;
-        for (int i = 0; i < 4; ++i) {
-            toPixel(lats[i], lons[i], px[i], py[i]);
-            if (px[i] >= 0 && py[i] >= 0
-                && px[i] < dem.width() && py[i] < dem.height())
-                anyValid = true;
-        }
-        if (!anyValid) return false;
-
-        double pmin = std::min(std::min(px[0], px[1]), std::min(px[2], px[3]));
-        double pmax = std::max(std::max(px[0], px[1]), std::max(px[2], px[3]));
-        double qmin = std::min(std::min(py[0], py[1]), std::min(py[2], py[3]));
-        double qmax = std::max(std::max(py[0], py[1]), std::max(py[2], py[3]));
-        mCol0 = std::max(0, static_cast<int>(pmin) - margin);
-        mRow0 = std::max(0, static_cast<int>(qmin) - margin);
-        int col1 = std::min(dem.width() - 1, static_cast<int>(pmax) + margin);
-        int row1 = std::min(dem.height() - 1, static_cast<int>(qmax) + margin);
-        mW = col1 - mCol0 + 1;
-        mH = row1 - mRow0 + 1;
-        if (mW < 2 || mH < 2) return false;
-
-        mData = dem.readElevationWindow(mCol0, mRow0, mW, mH);
-        if (mData.size() != mW * mH) return false;
-        const double nd = dem.noDataValue();
-        for (float& v : mData)
-            if (v <= static_cast<float>(nd)) v = 0.0f;
-        return true;
-    }
-
-    double sample(double latRad, double lonRad) const
-    {
-        if (!mTransform || mData.isEmpty()) return 0.0;
-        double px, py;
-        toPixel(latRad, lonRad, px, py);
-        px -= mCol0;
-        py -= mRow0;
-        if (px < 0 || py < 0 || px >= mW - 1 || py >= mH - 1) return 0.0;
-        const int i0 = static_cast<int>(px);
-        const int j0 = static_cast<int>(py);
-        const double fx = px - i0, fy = py - j0;
-        const double v00 = mData[j0 * mW + i0];
-        const double v01 = mData[j0 * mW + i0 + 1];
-        const double v10 = mData[(j0 + 1) * mW + i0];
-        const double v11 = mData[(j0 + 1) * mW + i0 + 1];
-        return (v00 * (1 - fx) + v01 * fx) * (1 - fy)
-             + (v10 * (1 - fx) + v11 * fx) * fy;
-    }
-
-private:
-    void toPixel(double latRad, double lonRad, double& px, double& py) const
-    {
-        double x = lonRad * 180.0 / M_PI;
-        double y = latRad * 180.0 / M_PI;
-        mTransform->Transform(1, &x, &y);
-        const double denom = mGt[1] * mGt[5] - mGt[2] * mGt[4];
-        px = (mGt[5] * (x - mGt[0]) - mGt[2] * (y - mGt[3])) / denom;
-        py = (-mGt[4] * (x - mGt[0]) + mGt[1] * (y - mGt[3])) / denom;
-    }
-
-    OGRCoordinateTransformation* mTransform = nullptr;
-    double mGt[6] = {};
-    int mCol0 = 0, mRow0 = 0, mW = 0, mH = 0;
-    QVector<float> mData;
-};
-
-// 零多普勒 + WGS84 椭球 + DEM 高程迭代定位 (S/V: ECEF 位置/速度; R: 斜距)
-void geolocate(const Vec3& S, const Vec3& V, double R, const DemRegion& dem,
-               double& latRad, double& lonRad)
-{
-    const double sNorm = vNorm(S);
-    const double vNorm0 = vNorm(V);
-    Vec3 n = {-S.x / sNorm, -S.y / sNorm, -S.z / sNorm};
-    Vec3 vh = {V.x / vNorm0, V.y / vNorm0, V.z / vNorm0};
-    const double ndv = vDot(n, vh);
-    Vec3 a = {n.x - ndv * vh.x, n.y - ndv * vh.y, n.z - ndv * vh.z};
-    const double aNorm = vNorm(a);
-    a = {a.x / aNorm, a.y / aNorm, a.z / aNorm};
-    const Vec3 b = {vh.y * a.z - vh.z * a.y,
-                    vh.z * a.x - vh.x * a.z,
-                    vh.x * a.y - vh.y * a.x};
-
-    // 近视侧初始角 (视线与天底的夹角). 旧公式符号取反 → 从反天底侧起步,
-    // 牛顿第一步超调 ~136° → 振荡 → 远距列落到镜像交点 —
-    // 实测足迹横跨整个轨道弧段 (lat 36.4..41.3 / lon 61.3..80.9) 的根因.
-    // ψ 取负号 = 右侧视: u = a·cosψ + b·sinψ, b = v̂×a 是左手侧,
-    // 右侧视 S1 的 u 需要负的 b 分量 (升轨右视实测验证, Python 复刻
-    // 修正后足迹 lat 39.2..41.0 / lon 75.1..78.3 与场景吻合)
-    double cospsi = (sNorm * sNorm + R * R - kEarthRadius * kEarthRadius)
-        / (2.0 * R * sNorm);
-    cospsi = std::max(-1.0, std::min(1.0, cospsi));
-    double psi = -std::acos(cospsi);
-
-    for (int it = 0; it < 8; ++it) {
-        const double cp = std::cos(psi), sp = std::sin(psi);
-        const Vec3 u = {a.x * cp + b.x * sp, a.y * cp + b.y * sp, a.z * cp + b.z * sp};
-        const Vec3 P = {S.x + R * u.x, S.y + R * u.y, S.z + R * u.z};
-        const double lat = std::atan2(P.z, std::sqrt(P.x * P.x + P.y * P.y));
-        const double lon = std::atan2(P.y, P.x);
-        latRad = lat;
-        lonRad = lon;
-        const double h = dem.sample(lat, lon);
-        const double sinLat = std::sin(lat);
-        const double N = kEarthRadius / std::sqrt(1.0 - kEccentricity2 * sinLat * sinLat);
-        const double rho2 = P.x * P.x + P.y * P.y + P.z * P.z / (1.0 - kEccentricity2);
-        const double target = (N + h) * (N + h);
-        const double f = rho2 - target;
-        const double dpsi = 1e-6;
-        const double cp2 = std::cos(psi + dpsi), sp2 = std::sin(psi + dpsi);
-        const Vec3 u2 = {a.x * cp2 + b.x * sp2, a.y * cp2 + b.y * sp2, a.z * cp2 + b.z * sp2};
-        const Vec3 P2 = {S.x + R * u2.x, S.y + R * u2.y, S.z + R * u2.z};
-        const double rho2b = P2.x * P2.x + P2.y * P2.y + P2.z * P2.z / (1.0 - kEccentricity2);
-        const double df = (rho2b - rho2) / dpsi;
-        if (std::abs(df) < 1e-12) break;
-        psi -= f / df;
-    }
-}
 
 // deburst 输出行 → 方位时间 (秒, 相对 mergeTimeRef) 的分段映射
 struct RowTimeMap
@@ -286,137 +136,77 @@ bool TopoPhaseRemover::execute(IfgPipelineContext& ctx)
         return fail(QStringLiteral("TopoPhaseRemover: cannot build row-time map"));
     }
 
-    GdalDemReader dem;
-    if (!dem.open(demPath)) {
+    TerrainGrid dem;
+    if(w<2||h<2||qint64(w)*h>2147483647||!dem.open(demPath,ctx.params->terrainProfile)){
         reader.close();
-        return fail(QStringLiteral("TopoPhaseRemover: cannot open DEM %1").arg(demPath));
+        return fail(QStringLiteral("Invalid raster size or unconfirmed DEM/profile: %1").arg(demPath));
     }
-
     const SarSensorInfo& si = ctx.masterSensorInfo;
     const double wavelength = si.wavelength > 0 ? si.wavelength : ctx.params->wavelength;
     const double Bperp = ctx.params->baselinePerp;
 
-    // ── 零多普勒定位 (抽稀网格 16 列 × 8 行; 第一遍 h=0 求覆盖) ──
-    const int stepC = 16, stepR = 8;
-    const int nC = (w + stepC - 1) / stepC;
-    const int nR = (h + stepR - 1) / stepR;
-    QVector<double> gridLat(nC * nR), gridLon(nC * nR);
-    QVector<double> gridSx(nC * nR), gridSy(nC * nR), gridSz(nC * nR);
-    QVector<double> gridVx(nC * nR), gridVy(nC * nR), gridVz(nC * nR);
-    QVector<double> gridR(nC * nR);
-
+    if(!(wavelength>0)||!std::isfinite(wavelength)||!std::isfinite(Bperp))
+        return fail(QStringLiteral("Invalid wavelength or baseline"));
+    constexpr int stepC=16,stepR=8;
+    const int nC=2+(w-2)/stepC,nR=2+(h-2)/stepR;
+    QVector<double> hGrid(nC*nR);
     const double orbitT0 = ctx.masterOrbit.first().relativeTime;
     const QDateTime orbitEpoch = ctx.masterOrbit.first().utcTime;
 
     auto orbitAt = [&](double tAbsSecFromTRef, double& x, double& y, double& z,
                        double& vx, double& vy, double& vz) {
-        const QDateTime tAbs = ctx.mergeTimeRef.addMSecs(
-            static_cast<qint64>(tAbsSecFromTRef * 1000.0));
-        const double tRel = orbitT0 + orbitEpoch.msecsTo(tAbs) / 1000.0;
+        const double tRel=orbitT0+orbitEpoch.msecsTo(ctx.mergeTimeRef)/1000.0+tAbsSecFromTRef;
         interpolateOrbit(ctx.masterOrbit, tRel, x, y, z, vx, vy, vz);
     };
 
-    DemRegion region;
-    double latMin = 1e9, latMax = -1e9, lonMin = 1e9, lonMax = -1e9;
-    for (int ir = 0; ir < nR; ++ir) {
-        const int row = std::min(ir * stepR, h - 1);
-        const double t = rtm.timeOfDeburstRow(ctx.mergeRow0Offset + row);
-        double sx, sy, sz, vx, vy, vz;
-        orbitAt(t, sx, sy, sz, vx, vy, vz);
-        for (int ic = 0; ic < nC; ++ic) {
-            const int col = std::min(ic * stepC, w - 1);
-            double R = 0, th = 0;
-            if (!geom.colGeometry(col, &R, &th)) R = 0;
-            const int idx = ir * nC + ic;
-            gridSx[idx] = sx; gridSy[idx] = sy; gridSz[idx] = sz;
-            gridVx[idx] = vx; gridVy[idx] = vy; gridVz[idx] = vz;
-            gridR[idx] = R;
-            if (R > 0) {
-                double lat = 0, lon = 0;
-                geolocate({sx, sy, sz}, {vx, vy, vz}, R, region, lat, lon);
-                gridLat[idx] = lat; gridLon[idx] = lon;
-                latMin = std::min(latMin, lat); latMax = std::max(latMax, lat);
-                lonMin = std::min(lonMin, lon); lonMax = std::max(lonMax, lon);
-            } else {
-                gridLat[idx] = gridLon[idx] = 0;
+    QFile dbg(ctx.diffOutputBase+"_topodebug.txt");
+    QTextStream trace;
+    std::unique_ptr<OGRCoordinateTransformation,decltype(&OCTDestroyCoordinateTransformation)>
+        geographic(nullptr,OCTDestroyCoordinateTransformation);
+    if(qEnvironmentVariableIntValue("INSAR_TOPO_DEBUG")==1&&dbg.open(QIODevice::WriteOnly)){
+        OGRSpatialReference earth,ll;
+        if(!earth.importFromEPSG(4978)&&!ll.importFromEPSG(4979)){
+            ll.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
+            geographic.reset(OGRCreateCoordinateTransformation(&earth,&ll));
+        }
+        trace.setDevice(&dbg);
+        trace.setRealNumberPrecision(16);
+        trace<<"# ir ic row col tSec sx sy sz latDeg lonDeg R\n";
+    }
+    for(int ir=0;ir<nR;++ir){
+        if(ctx.cancelled)return false;
+        const int row=std::min(ir*stepR,h-1);
+        tops::State sat;
+        orbitAt(rtm.timeOfDeburstRow(ctx.mergeRow0Offset+row),
+                sat.pos.x,sat.pos.y,sat.pos.z,sat.vel.x,sat.vel.y,sat.vel.z);
+        for(int ic=0;ic<nC;++ic){
+            const int col=std::min(ic*stepC,w-1);
+            double range=0,angle=0;
+            if(!geom.colGeometry(col,&range,&angle))return fail(QStringLiteral("Missing range geometry"));
+            tops::Vec point;
+            if(geographic&&ir%std::max(1,nR/20)==0&&ic%std::max(1,nC/20)==0&&tops::ground(sat,range,0,point)){
+                int ok=0;
+                if(geographic->Transform(1,&point.x,&point.y,&point.z,&ok)&&ok)
+                    trace<<ir<<" "<<ic<<" "<<row<<" "<<col<<" "<<rtm.timeOfDeburstRow(ctx.mergeRow0Offset+row)
+                         <<" "<<sat.pos.x<<" "<<sat.pos.y<<" "<<sat.pos.z<<" "<<point.y<<" "<<point.x<<" "<<range<<"\n";
             }
+            auto status=s1ifg::solveGround(sat,range,0,point,hGrid[ir*nC+ic],
+                [&](tops::Vec xyz,double& height){return dem.sample(xyz.x,xyz.y,xyz.z,height);});
+            if((status!=s1ifg::Direct&&status!=s1ifg::Bracketed)||dem.failed())
+                return fail(QStringLiteral("Terrain intersection failed row=%1 col=%2 status=%3 io=%4")
+                            .arg(row).arg(col).arg(int(status)).arg(dem.failed()));
         }
     }
-    qDebug() << "[TopoPhase] footprint lat"
-             << QString::number(latMin * 180 / M_PI, 'f', 3) << ".."
-             << QString::number(latMax * 180 / M_PI, 'f', 3) << "lon"
-             << QString::number(lonMin * 180 / M_PI, 'f', 3) << ".."
-             << QString::number(lonMax * 180 / M_PI, 'f', 3);
-
-    // ── 调试转储 (INSAR_TOPO_DEBUG=1): 第一遍定位网格的稀疏采样点,
-    // 供 Python 逐点比对定位链路 (第十八轮 φ_topo 映射排查) ──
-    if (qEnvironmentVariableIntValue("INSAR_TOPO_DEBUG") == 1) {
-        QFile dbg(ctx.diffOutputBase + "_topodebug.txt");
-        if (dbg.open(QIODevice::WriteOnly)) {
-            QTextStream ts(&dbg);
-            ts << "# ir ic row col tSec sx sy sz latDeg lonDeg R\n";
-            for (int ir = 0; ir < nR; ir += qMax(1, nR / 20)) {
-                for (int ic = 0; ic < nC; ic += qMax(1, nC / 20)) {
-                    const int idx = ir * nC + ic;
-                    const int row = std::min(ir * stepR, h - 1);
-                    const int col = std::min(ic * stepC, w - 1);
-                    const double t = rtm.timeOfDeburstRow(ctx.mergeRow0Offset + row);
-                    ts << ir << " " << ic << " " << row << " " << col << " "
-                       << QString::number(t, 'f', 6) << " "
-                       << QString::number(gridSx[idx], 'f', 3) << " "
-                       << QString::number(gridSy[idx], 'f', 3) << " "
-                       << QString::number(gridSz[idx], 'f', 3) << " "
-                       << QString::number(gridLat[idx] * 180 / M_PI, 'f', 6) << " "
-                       << QString::number(gridLon[idx] * 180 / M_PI, 'f', 6) << " "
-                       << QString::number(gridR[idx], 'f', 3) << "\n";
-                }
-            }
-            ts << "# mergeRow0Offset=" << ctx.mergeRow0Offset << "\n";
-            dbg.close();
-            qDebug() << "[TopoPhase] debug dump written:" << ctx.diffOutputBase + "_topodebug.txt";
-        }
-    }
-
-    // ── DEM 覆盖校验 + 区域读取 ──
-    // margin: 第二遍带高程重迭代的点位相对 h=0 点位移动 ~h/tan(θ) ≈ 2-3km
-    // (h≈1300-4800m, θ≈32-44°) — 旧值 2 像素(160m) 使边缘点出界采样得 0
-    // → 地形去除在足迹边缘失效 (第十八轮 φ_topo 逐点比对定位)
-    if (!region.load(dem, latMin, latMax, lonMin, lonMax, 48)) {
-        reader.close();
-        dem.close();
-        return fail(QStringLiteral(
-            "TopoPhaseRemover: DEM %1 does not cover the scene footprint "
-            "(lat %2..%3, lon %4..%5)").arg(demPath)
-            .arg(latMin * 180 / M_PI, 0, 'f', 2).arg(latMax * 180 / M_PI, 0, 'f', 2)
-            .arg(lonMin * 180 / M_PI, 0, 'f', 2).arg(lonMax * 180 / M_PI, 0, 'f', 2));
-    }
-
-    // ── 第二遍: 带 DEM 高程重迭代 + 双线性扩展到全网格 ──
-    QVector<double> hGrid(nC * nR);
-    double hMin = 1e9, hMax = -1e9;
-    for (int i = 0; i < nC * nR; ++i) {
-        if (gridR[i] <= 0) { hGrid[i] = 0; continue; }
-        double lat = gridLat[i], lon = gridLon[i];
-        geolocate({gridSx[i], gridSy[i], gridSz[i]},
-                  {gridVx[i], gridVy[i], gridVz[i]}, gridR[i], region, lat, lon);
-        hGrid[i] = region.sample(lat, lon);
-        hMin = std::min(hMin, hGrid[i]);
-        hMax = std::max(hMax, hGrid[i]);
-    }
-    qDebug() << "[TopoPhase] DEM elevation range" << hMin << ".." << hMax << "m";
-
+    if(dbg.isOpen())trace<<"# mergeRow0Offset="<<ctx.mergeRow0Offset<<"\n";
+    qDebug()<<"[TopoPhase] ECEF terrain"<<dem.report();
     QVector<double> hFull(w * h);
     {
         for (int r = 0; r < h; ++r) {
-            double fr = (r - 0.0) / stepR;
-            int ir = static_cast<int>(fr);
-            fr -= ir;
-            ir = std::min(ir, nR - 2);
-            for (int c = 0; c < w; ++c) {
-                double fc = c / static_cast<double>(stepC);
-                int ic = static_cast<int>(fc);
-                fc -= ic;
-                ic = std::min(ic, nC - 2);
+            const int ir=std::min(r/stepR,nR-2);
+            const double fr=double(r-ir*stepR)/std::min(stepR,h-1-ir*stepR);
+            for(int c=0;c<w;++c){
+                const int ic=std::min(c/stepC,nC-2);
+                const double fc=double(c-ic*stepC)/std::min(stepC,w-1-ic*stepC);
                 const double v00 = hGrid[ir * nC + ic];
                 const double v01 = hGrid[ir * nC + ic + 1];
                 const double v10 = hGrid[(ir + 1) * nC + ic];
@@ -431,9 +221,9 @@ bool TopoPhaseRemover::execute(IfgPipelineContext& ctx)
     QVector<double> kc(w);
     for (int c = 0; c < w; ++c) {
         double R = 0, th = 0;
-        kc[c] = (geom.colGeometry(c, &R, &th) && R > 0 && std::abs(std::sin(th)) > 1e-9)
-            ? -4.0 * M_PI / std::max(wavelength, 1e-9) * Bperp / (R * std::sin(th))
-            : 0.0;
+        if(!geom.colGeometry(c,&R,&th)||!(R>0)||!std::isfinite(R)||!(std::abs(std::sin(th))>1e-9))
+            return fail(QStringLiteral("Invalid incidence/range column %1").arg(c));
+        kc[c]=-4.0*M_PI/wavelength*Bperp/(R*std::sin(th));
     }
 
     // ── 旋转输出 ──
@@ -447,14 +237,14 @@ bool TopoPhaseRemover::execute(IfgPipelineContext& ctx)
     GDALDatasetH hPh  = GDALCreate(drv, phasePath.toUtf8().constData(), w, h, 1, GDT_Float32, nullptr);
     if (!hOut || !hPh) {
         ctx.errorMessage = "TopoPhaseRemover: cannot create output";
-        reader.close(); dem.close(); return false;
+        reader.close();  return false;
     }
     GDALSetGeoTransform(hOut, gt); GDALSetGeoTransform(hPh, gt);
 
     QVector<std::complex<float>> rowBuf(w);
     QVector<float> rowPhase(w);
     for (int row = 0; row < h; ++row) {
-        if (ctx.cancelled) { GDALClose(hOut); GDALClose(hPh); reader.close(); dem.close(); return false; }
+        if (ctx.cancelled) { GDALClose(hOut); GDALClose(hPh); reader.close();  return false; }
         auto rowData = reader.readBandWindow(0, 0, row, w, 1);
         for (int col = 0; col < w; ++col) {
             const double phiTopo = kc[col] * hFull[row * w + col];
@@ -472,7 +262,7 @@ bool TopoPhaseRemover::execute(IfgPipelineContext& ctx)
     }
     GDALClose(hOut); GDALClose(hPh);
     reader.close();
-    dem.close();
+    
 
     ctx.outputBand.diffFile = QStringLiteral("diff/S1_%1_diff.tif")
         .arg(ctx.outputBand.polarization);

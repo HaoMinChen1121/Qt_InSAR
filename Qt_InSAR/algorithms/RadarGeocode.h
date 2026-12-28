@@ -1,4 +1,5 @@
 #pragma once
+#include "domain/spatial/PixelGrid.h"
 #include "domain/params/GeocodingParams.h"
 #include <algorithm>
 #include "../domain/Stage.h"
@@ -18,7 +19,7 @@
 // Reuse the Range-Doppler map built with the parent IFG orbit and terrain.
 // Positive LUT entries are one-based row-major multilook radar pixel indices.
 namespace radarGeo {
-inline QString run(const QString& path,const std::function<void(int)>& tick,bool interpolate=false){
+inline QString run(const QString& path,const std::function<void(int)>& tick,bool interpolate=false,int expectedEPSG=0){
     auto check=[](bool ok,const char* msg){if(!ok)throw std::runtime_error(msg);};
     GDALAllRegister();
     QFileInfo fi(path);
@@ -40,25 +41,47 @@ inline QString run(const QString& path,const std::function<void(int)>& tick,bool
     check(qint64(rw)*rh<=100000000 && qint64(w)*h<=85000000 &&
           QString::fromUtf8(lut->GetMetadataItem("RADAR_SHAPE"))==QString("%1x%2").arg(rw).arg(rh) &&
           lut->GetGeoTransform(gt)==CE_None,"Lookup dimensions or georeferencing mismatch");
+    spatial::PixelGrid grid;
+    const auto* crs=lut->GetSpatialRef();
+    check(grid.init(gt,w,h)&&(crs->IsProjected()||crs->IsGeographic()),"Invalid parent affine grid/CRS");
+    if(expectedEPSG){
+        OGRSpatialReference requested;
+        requested.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
+        check(expectedEPSG>0&&requested.importFromEPSG(expectedEPSG)==OGRERR_NONE&&crs->IsSame(&requested),
+              "Target EPSG conflicts with parent Range-Doppler lookup");
+    }
+    auto point=[](GDALDataset* ds){return QString::fromUtf8(ds->GetMetadataItem("AREA_OR_POINT"))=="Point";};
+    auto aligned=[&](GDALDataset* ds){
+        double t[6];
+        return ds&&ds->GetRasterXSize()==w&&ds->GetRasterYSize()==h&&
+            ds->GetGeoTransform(t)==CE_None&&std::equal(gt,gt+6,t)&&point(ds)==point(lut.get())&&
+            ds->GetSpatialRef()&&crs->IsSame(ds->GetSpatialRef());
+    };
     std::vector<float> phase(rw*rh);
     check(src->GetRasterBand(1)->RasterIO(GF_Read,0,0,rw,rh,phase.data(),rw,rh,GDT_Float32,0,0)==CE_None,"Phase read failed");
     QTemporaryDir dir(fi.absolutePath()+"/S1_GEO_XXXXXX");check(dir.isValid(),"Cannot create output folder");
     const QString pol=fi.fileName().section('_',1,1),prefix="S1_"+pol+"_";
     auto name=[&](QString suffix){return fi.dir().filePath(prefix+suffix+".tif");};
-    auto offsetPath=lutPath;
-    offsetPath.replace("_radar_index.tif","_radar_offset.tif");
+    QString offsetPath;
     DS offsets(nullptr,GDALClose);
     if(interpolate){
+        const QString suffix="_radar_index.tif";
+        check(lutPath.endsWith(suffix,Qt::CaseInsensitive),"Unexpected lookup filename");
+        offsetPath=lutPath.left(lutPath.size()-suffix.size())+"_radar_offset.tif";
         offsets=read(offsetPath);
-        double t[6];
-        check(offsets&&offsets->GetRasterCount()==2&&offsets->GetRasterXSize()==w&&offsets->GetRasterYSize()==h
-              &&offsets->GetGeoTransform(t)==CE_None&&std::equal(gt,gt+6,t)
-              &&offsets->GetSpatialRef()&&lut->GetSpatialRef()->IsSame(offsets->GetSpatialRef()),"Need matching V6.4.7 radar offsets or choose nearest");
+        check(aligned(offsets.get())&&offsets->GetRasterCount()==2&&
+              offsets->GetRasterBand(1)->GetRasterDataType()==GDT_Int16&&
+              offsets->GetRasterBand(2)->GetRasterDataType()==GDT_Int16,"Mismatched radar offsets");
+        auto shape=offsets->GetMetadataItem("RADAR_SHAPE");
+        check(!shape||QString::fromUtf8(shape)==QString("%1x%2").arg(rw).arg(rh),"Offset radar shape mismatch");
     }
     auto driver=GetGDALDriverManager()->GetDriverByName("GTiff");check(driver,"GTiff unavailable");
+    QStringList outputs;
     auto output=[&](QString suffix,GDALDataType type){
         DS dst(driver->Create(dir.filePath(prefix+suffix+"_geo.tif").toUtf8(),w,h,1,type,nullptr),GDALClose);
         check(dst&&dst->SetSpatialRef(lut->GetSpatialRef())==CE_None&&dst->SetGeoTransform(gt)==CE_None,"Output grid failed");
+        outputs.append(dir.filePath(prefix+suffix+"_geo.tif"));
+        if(point(lut.get()))check(dst->SetMetadataItem("AREA_OR_POINT","Point")==CE_None,"Pixel registration failed");
         auto b=dst->GetRasterBand(1);
         check(b->SetNoDataValue(type==GDT_Float32?-9999:0)==CE_None,"NoData");
         if(type==GDT_Float32)b->SetUnitType("rad");
@@ -193,8 +216,14 @@ inline QString run(const QString& path,const std::function<void(int)>& tick,bool
         comparison["clusterCount"]=clusters;comparison["largestCluster"]=largest;
         comparison["clusterRule"]="abs(delta)>1 rad, 8-connected";comparison["topClusters"]=top;
     }
+    for(const auto& file:outputs){
+        auto d=read(file);
+        check(aligned(d.get()),"Output grid differs from parent radar lookup");
+    }
+    QJsonArray affine;
+    for(double value:gt)affine.append(value);
     stage::publish(QDir(dir.path()),"geocoded","GeocodedPhase",fi.absoluteFilePath(),false,bands,
-        {{"comparison",comparison},{"width",w},{"height",h},{"validPixels",valid},{"interpolatedPixels",blended},{"polarization",pol},
+        {{"verifiedGridCount",int(outputs.size())},{"geoTransform",affine},{"pixelRegistration",point(lut.get())?"Point":"Area"},{"comparison",comparison},{"width",w},{"height",h},{"validPixels",valid},{"interpolatedPixels",blended},{"polarization",pol},
          {"geocodingModel",GeocodingParams::geometryModel},{"geolocationMode","parentRadarLookup"},
          {"phaseResampling",interpolate?"componentBilinear":"nearest"},{"qualityResampling","nearest"},
          {"fallbackResampling",interpolate?"nearest":"none"},{"fallbackPixels",interpolate?valid-blended:0},

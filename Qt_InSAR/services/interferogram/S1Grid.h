@@ -122,7 +122,10 @@ struct Transform {
         a.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
         b.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
         if(ptr)OCTDestroyCoordinateTransformation(ptr);
-        ptr=OGRCreateCoordinateTransformation(&a,&b);
+        ptr=nullptr;
+        OGRCoordinateTransformationOptions options;
+        check(options.SetBallparkAllowed(false)&&options.SetOnlyBest(true),"Strict CRS operation unavailable");
+        ptr=OGRCreateCoordinateTransformation(&a,&b,options);
         check(ptr,"Cannot construct CRS transform. Check PROJ database");
     }
 };
@@ -160,7 +163,9 @@ struct Map {
         area=spatial::ReferenceModel::describe(&crs,spatial::Role::Calculation,spatial::Origin::Task);
         check(area.horizontal()&&area.hasArea,"无法核验 UTM 适用范围");
         toGeographic.init(crs,ll);
-        Transform fromLL;fromLL.init(ll,crs);toEarth.init(crs,ecef);toMap.init(ecef,crs);
+        Transform fromLL;fromLL.init(ll,crs);OGRSpatialReference spatial3d(crs);
+        check(spatial3d.PromoteTo3D(nullptr)==OGRERR_NONE,"Cannot attach ellipsoidal height");
+        toEarth.init(spatial3d,ecef);toMap.init(ecef,spatial3d);
         double xmin=1e20,xmax=-xmin,ymin=xmin,ymax=-xmin;
         for(auto& s:scenes) for(auto& p:s.xml.geolocationGrid) {
             double x=p.longitude,y=p.latitude;

@@ -34,7 +34,8 @@ GeocodingDialog::GeocodingDialog(QWidget* parent) : QDialog(parent)
     // ===== Tab 2: 坐标系统 =====
     QWidget* tab2 = new QWidget;
     QFormLayout* f2 = new QFormLayout(tab2);
-    mEpsg = new QSpinBox; mEpsg->setRange(1024, 32767); mEpsg->setValue(4326);
+    mEpsg = new QSpinBox; mEpsg->setRange(0, 0); mEpsg->setSpecialValueText(tr("继承父产品定位格网"));
+    tab2->setEnabled(false); mTerrainCorr->setEnabled(false); mDemPath->setEnabled(false);
     f2->addRow(tr("目标EPSG:"), mEpsg);
     mResolution = new QDoubleSpinBox; mResolution->setDecimals(4);
     mResolution->setRange(0, 1000); mResolution->setValue(0);

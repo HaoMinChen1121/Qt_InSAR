@@ -56,6 +56,7 @@ inline int geocode(const Grid& g,Map& map,const Products& data,const std::vector
     auto lookup=create(base+"_radar_index.tif",w,h,GDT_Int32,&map);
     check(lookup->SetMetadataItem("RADAR_SHAPE",QString("%1x%2").arg(g.w).arg(g.h).toUtf8().constData())==CE_None,"Cannot write lookup dimensions");
     auto offset=create(base+"_radar_offset.tif",w,h,GDT_Int16,&map,2);
+    check(offset->SetMetadataItem("RADAR_SHAPE",lookup->GetMetadataItem("RADAR_SHAPE"))==CE_None,"Offset shape write failed");
     std::vector<short> ox(w),oy(w);
     std::vector<int> index(w);
     auto coh=create(base+"_coherence.tif",w,h,GDT_Float32,&map);
@@ -280,6 +281,9 @@ inline QJsonObject process(std::vector<Scene> scenes,const QString& pol,const QS
         {"terrainGeocoding",bool(map.terrain)},{"epsg",map.epsg},{"mapWidth",map.w},{"mapHeight",map.h},
         {"geotransform",QJsonArray{map.gt[0],map.gt[1],0,map.gt[3],0,map.gt[5]}},
         {"validMapPixels",valid},{"meanRadarCoherence",products.mean},{"validRadarCells",products.valid}};
+    record["coordinateChain"]=QJsonObject{{"ecef","EPSG:4978 m"},{"geographic","WGS84 longitude,latitude degrees"},
+        {"height","ellipsoidal m"},{"angles","radians in trigonometry"},{"gridSource","SAR geolocation grid"},
+        {"lookup","1-based row-major, 0 invalid"}};
     record["utmSelection"]=map.footprint.report(map.epsg);
     record["radarLookup"]=geo+"_radar_index.tif";
     if(!params.prefilter){record["filter"]="none";record.remove("filterAlpha");record.remove("filterWindow");}

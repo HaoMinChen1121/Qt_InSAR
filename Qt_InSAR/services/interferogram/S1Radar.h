@@ -1,4 +1,4 @@
-#include "algorithms/HeightSolver.h"
+#include "algorithms/SarGeometry.h"
 #pragma once
 #include "S1Grid.h"
 #include <functional>
@@ -188,13 +188,8 @@ struct Reference {
         if(!g.slave.locate(point,t,rs))return BadProjection;
         plane=2*tau*(rs-r)/g.lambda;
         if(!terrain){relief=0;return FlatOnly;}
-        auto evaluate=[&](double z,double& next)->Status{
-            if(!ground(sat,r,z,point))return NoIntersection;
-            return map.sample(point,next)?Direct:OutsideDem;
-        };
         double z=0;
-        Status result=solveHeight(evaluate,seed,z);
-        if(result==OutsideDem && seed!=0)result=solveHeight(evaluate,0,z);
+        Status result=solveGround(sat,r,seed,point,z,[&](Vec p,double& h){return map.sample(p,h);});
         if(result!=Direct && result!=Bracketed)return result;
         double demRange=0;
         if(!g.slave.locate(point,t,demRange))return BadProjection;

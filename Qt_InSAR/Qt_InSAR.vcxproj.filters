@@ -55,6 +55,7 @@
     <ClCompile Include="algorithms\BaselineEstimator.cpp"><Filter>algorithms</Filter></ClCompile>
     <ClInclude Include="algorithms\TerrainGrid.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\TerrainStatistics.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\SarGeometry.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\RadarGeocode.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\HeightSolver.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\QualityUnwrap.h"><Filter>algorithms</Filter></ClInclude>

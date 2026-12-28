@@ -15,7 +15,7 @@ struct GeocodingParams
     bool      terrainCorrection = true;
 
     // 坐标转换
-    int       targetEpsg = 4326;             // 目标EPSG代码
+    int       targetEpsg = 0;   // 0 inherits parent LUT, otherwise validate
     double    outputResolution = 0;          // 输出分辨率 (0=自动)
     double    outputWest = 0, outputEast = 0;// 输出范围
     double    outputSouth = 0, outputNorth = 0;

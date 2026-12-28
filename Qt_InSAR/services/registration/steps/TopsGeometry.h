@@ -24,7 +24,7 @@ inline State hermite(State a, State b, double dt, double u) {
 // Right-looking Sentinel-1. Intersect the zero-Doppler range circle with
 // a WGS84 ellipsoid expanded by the local terrain height (metres).
 inline bool ground(State m, double range, double height, Vec& p) {
-    if (!(range>0 && m.vel.norm()>0)) return false;
+    if (!std::isfinite(range)||!std::isfinite(height)||!std::isfinite(m.pos.norm())||!std::isfinite(m.vel.norm())||!(range>0 && m.vel.norm()>0)) return false;
     const Vec v=m.vel*(1/m.vel.norm());
     Vec nadir=v*m.pos.dot(v)-m.pos;
     if (!(nadir.norm()>0)) return false;
