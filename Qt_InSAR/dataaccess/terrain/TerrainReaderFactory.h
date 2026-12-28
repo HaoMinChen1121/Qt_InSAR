@@ -100,7 +100,7 @@ public:
             it.next();
             const auto f=it.fileInfo();
             const auto path=f.canonicalFilePath();
-            if(path.isEmpty()||seen.contains(path))continue;
+            if(path.isEmpty()||isTerrainQuality(path)||seen.contains(path))continue;
             if(QStringList{"AUXFILES","PREVIEW","INFO"}.contains(f.dir().dirName(),Qt::CaseInsensitive))continue;
             const auto& regs=registry();
             auto owner=&regs.last();

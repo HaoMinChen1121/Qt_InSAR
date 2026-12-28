@@ -45,7 +45,7 @@ public:
     explicit TerrainMetadataPanel(QWidget* parent):QScrollArea(parent){
         setWidgetResizable(true);setFrameShape(QFrame::NoFrame);display({},{},{},{});
     }
-    void display(const QString& id,const QString& path,const terrain::Metadata& m,const TerrainProfile& p,const terrain::Identification* known=nullptr){
+    void display(const QString& id,const QString& path,const terrain::Metadata& m,const TerrainProfile& p,const terrain::Identification* known=nullptr,const QString& selectedBand={},const QString& issues={}){
         layerId=id;
         if(!id.isEmpty()&&!path.isEmpty())loaded.insert(id,path);
         auto body=new QWidget;
@@ -70,6 +70,12 @@ public:
             layout->addRow(new QLabel(QStringLiteral("请选择 DEM / DSM 图层")));
             setWidget(body);return;
         }
+        if(!selectedBand.isEmpty()){
+            section(QStringLiteral("当前质量图层"));
+            row(QStringLiteral("选中图层"),selectedBand);
+            row(QStringLiteral("用途"),QStringLiteral("仅供查看，以下为主高程属性"));
+        }
+        if(!issues.isEmpty())row(QStringLiteral("未关联"),issues);
         section(QStringLiteral("地形产品"));
         row(QStringLiteral("文件"),QFileInfo(path).fileName());
         const auto product=products.find(path);

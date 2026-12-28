@@ -7,6 +7,8 @@
 #include <QFileInfo>
 #include <QDir>
 #include "LayerPanel.h"
+#include "Terrain/TerrainProductNode.h"
+namespace {constexpr int TerrainOwner=Qt::UserRole+95;}
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QTreeWidget>
@@ -104,8 +106,9 @@ void LayerPanel::setupUI()
         if (!sel.isEmpty()) {
             auto item=mTree->currentItem();
         if(!item || !item->isSelected())item=sel.first();
-        if(item->childCount())item=item->child(0);
+        if(item->childCount()&&!item->data(0,TerrainOwner).isValid())item=item->child(0);
         QString id=item->data(0,Qt::UserRole).toString();
+            if(id=="__group__")id=item->data(0,TerrainOwner).toString();
             if (!id.isEmpty() && id != "__group__")
                 emit opacityChanged(id, val / 100.0);
         }
@@ -222,6 +225,18 @@ void LayerPanel::onRemoveLayer()
     QList<QTreeWidgetItem*> selected = mTree->selectedItems();
     if (selected.isEmpty()) return;
 
+    auto owner=selected.first()->data(0,TerrainOwner).toString();
+    if(!owner.isEmpty()){
+        auto group=selected.first();
+        if(group->parent())group=group->parent();
+        QStringList ids;
+        for(int i=0;i<group->childCount();++i){
+            auto id=group->child(i)->data(0,Qt::UserRole).toString();
+            if(!id.isEmpty()&&id!=owner)ids<<id;
+        }
+        ids<<owner;
+        emit layerRemoveRequested(ids);return;
+    }
     if(selected.first()->data(0,RadarRole).isValid()){
         auto item=selected.first();
         while(item->parent())item=item->parent();
@@ -249,6 +264,7 @@ void LayerPanel::onZoomToLayer()
     QList<QTreeWidgetItem*> sel = mTree->selectedItems();
     if (sel.isEmpty()) return;
     QString id = sel.first()->data(0, Qt::UserRole).toString();
+    if(id=="__group__"||id.isEmpty())id=sel.first()->data(0,TerrainOwner).toString();
     if (!id.isEmpty() && id != "__group__")
         emit zoomToLayerRequested(id);
 }
@@ -259,6 +275,7 @@ void LayerPanel::onMoveUp()
     QList<QTreeWidgetItem*> sel = mTree->selectedItems();
     if (sel.isEmpty()) return;
     QTreeWidgetItem* item = sel.first();
+    if(item->parent()&&item->data(0,TerrainOwner).isValid())item=item->parent();
     QTreeWidgetItem* parent = item->parent();
     int idx = parent ? parent->indexOfChild(item) : mTree->indexOfTopLevelItem(item);
     if (idx <= 0) return;
@@ -273,6 +290,7 @@ void LayerPanel::onMoveDown()
     QList<QTreeWidgetItem*> sel = mTree->selectedItems();
     if (sel.isEmpty()) return;
     QTreeWidgetItem* item = sel.first();
+    if(item->parent()&&item->data(0,TerrainOwner).isValid())item=item->parent();
     QTreeWidgetItem* parent = item->parent();
     int count = parent ? parent->childCount() : mTree->topLevelItemCount();
     int idx = parent ? parent->indexOfChild(item) : mTree->indexOfTopLevelItem(item);
@@ -303,7 +321,7 @@ void LayerPanel::onItemChanged(QTreeWidgetItem* item, int column)
         // Parent is a display gate. Child checks remain the user's saved selection.
         for(int i=0;i<item->childCount();++i){
             auto child=item->child(i);
-            emit layerVisibilityChanged(child->data(0,Qt::UserRole).toString(),on&&child->checkState(0)==Qt::Checked);
+            if(!child->data(0,Qt::UserRole).toString().isEmpty())emit layerVisibilityChanged(child->data(0,Qt::UserRole).toString(),on&&child->checkState(0)==Qt::Checked);
         }
     }else{
         if(on&&parent&&parent->checkState(0)!=Qt::Checked){
@@ -335,7 +353,7 @@ void LayerPanel::soloBand(QTreeWidgetItem* band){
         QSignalBlocker block(mTree);
         group->setCheckState(0,Qt::Checked);
         for(int i=0;i<group->childCount();++i)
-            group->child(i)->setCheckState(0,group->child(i)==band?Qt::Checked:Qt::Unchecked);
+            if(!group->child(i)->data(0,Qt::UserRole).toString().isEmpty())group->child(i)->setCheckState(0,group->child(i)==band?Qt::Checked:Qt::Unchecked);
     }
     onItemChanged(group,0);
     mTree->setCurrentItem(band);
@@ -371,6 +389,9 @@ void LayerPanel::onItemSelectionChanged()
     if (!sel.isEmpty()) {
         auto item=mTree->currentItem();
         if(!item || !item->isSelected())item=sel.first();
+        if(item->data(0,TerrainOwner).isValid()&&(item->childCount()||item->data(0,Qt::UserRole).toString().isEmpty())){
+            emit layerSelectionChanged(item->data(0,TerrainOwner).toString());return;
+        }
         if(item->childCount()){
             if(item->data(0,RadarRole).isValid()){while(item->childCount())item=item->child(0);}
             else if(auto band=checkedBand(item))item=band;
@@ -393,6 +414,16 @@ void LayerPanel::onContextMenu(const QPoint& pos)
     QString id = item->data(0, Qt::UserRole).toString();
 
     QMenu menu(this);
+    auto owner=item->data(0,TerrainOwner).toString();
+    if(!owner.isEmpty()){
+        mTree->setCurrentItem(item);
+        if(item->parent()&&!id.isEmpty())menu.addAction(tr("仅显示此图层"),this,[this,item]{soloBand(item);});
+        menu.addAction(tr("缩放到地形产品"),this,[this,owner]{emit zoomToLayerRequested(owner);});
+        menu.addAction(tr("高程设置…"),this,[this,owner]{emit configureElevation(owner);});
+        menu.addSeparator();
+        menu.addAction(tr("移除整个地形产品（保留文件）"),this,&LayerPanel::onRemoveLayer);
+        menu.exec(mTree->viewport()->mapToGlobal(pos));return;
+    }
     if(item->data(0,RadarRole).isValid()){
         mTree->setCurrentItem(item);
         auto root=item;while(root->parent())root=root->parent();
@@ -448,7 +479,7 @@ QTreeWidgetItem* LayerPanel::ensureGroup(const QString& groupName)
 {
     for (int i = 0; i < mTree->topLevelItemCount(); ++i) {
         QTreeWidgetItem* item = mTree->topLevelItem(i);
-        if (item->data(0, Qt::UserRole).toString() == "__group__"
+        if (!item->data(0,TerrainOwner).isValid() && item->data(0, Qt::UserRole).toString() == "__group__"
             && item->text(1) == groupName)
             return item;
     }
@@ -516,7 +547,7 @@ void LayerPanel::onLayerRemoved(const QString& id)
 {
     for (int i = 0; i < mTree->topLevelItemCount(); ++i) {
         QTreeWidgetItem* item = mTree->topLevelItem(i);
-        if (item->data(0, Qt::UserRole).toString() == id) {
+        if (item->data(0,TerrainOwner).toString()==id || item->data(0, Qt::UserRole).toString() == id) {
             delete mTree->takeTopLevelItem(i);
             return;
         }
@@ -542,17 +573,76 @@ void LayerPanel::setTerrainCaption(const QString& id,const QString& caption,cons
     for(QTreeWidgetItemIterator it(mTree);*it;++it){
         auto item=*it;
         if(item->data(0,Qt::UserRole).toString()!=id)continue;
+        if(item->parent()&&item->data(0,TerrainOwner).isValid())item=item->parent();
         item->setText(1,caption);
         item->setToolTip(1,caption+"\n"+path);
         return;
     }
 }
 
+bool LayerPanel::canAttachTerrain(const QString& id)const{
+    for(int i=0;i<mTree->topLevelItemCount();++i)
+        if(mTree->topLevelItem(i)->data(0,Qt::UserRole)==id)return true;
+    return false;
+}
+bool LayerPanel::hasTerrainProduct(const QString& id)const{
+    for(int i=0;i<mTree->topLevelItemCount();++i)
+        if(mTree->topLevelItem(i)->data(0,TerrainOwner).toString()==id)return true;
+    return false;
+}
+
+void LayerPanel::attachTerrainProduct(const terrain::TerrainProductNode& product){
+    if(product.id.isEmpty()||hasTerrainProduct(product.id))return;
+    for(int i=0;i<mTree->topLevelItemCount();++i){
+        auto main=mTree->topLevelItem(i);
+        if(main->data(0,Qt::UserRole)!=product.id)continue;
+        QSignalBlocker guard(mTree);
+        bool current=mTree->currentItem()==main;
+        auto group=new QTreeWidgetItem;
+        group->setData(0,Qt::UserRole,"__group__");
+        group->setData(0,TerrainOwner,product.id);
+        group->setFlags(group->flags()&~Qt::ItemIsDropEnabled&~Qt::ItemIsDragEnabled);
+        group->setText(1,product.caption);group->setToolTip(1,product.path);
+        group->setIcon(1,IconManager::icon("terrain/mountain"));
+        group->setCheckState(0,main->checkState(0));
+        mTree->takeTopLevelItem(i);
+        mTree->insertTopLevelItem(i,group);
+        auto bind=[&](QTreeWidgetItem* node){
+            node->setData(0,TerrainOwner,product.id);
+            node->setFlags(node->flags()&~Qt::ItemIsDropEnabled&~Qt::ItemIsDragEnabled);
+        };
+        for(const auto& band:product.bands){
+            if(band.id.isEmpty())continue;
+            auto item=new QTreeWidgetItem(group);bind(item);
+            item->setData(0,Qt::UserRole,band.id);item->setCheckState(0,Qt::Unchecked);
+            item->setText(1,band.label);item->setToolTip(1,band.path);
+        }
+        group->addChild(main);bind(main);
+        main->setText(1,tr("主高程"));main->setText(2,product.kind);
+        main->setToolTip(1,product.path);
+        auto meta=new QTreeWidgetItem(group);bind(meta);
+        meta->setFlags(meta->flags()&~Qt::ItemIsUserCheckable);
+        meta->setText(1,tr("产品元数据"));
+        meta->setIcon(1,style()->standardIcon(QStyle::SP_FileDialogDetailedView));
+        meta->setToolTip(1,(product.documents+product.issues).join("\n"));
+        if(!product.issues.isEmpty())meta->setText(2,tr("有未关联文件"));
+        group->setExpanded(true);
+        if(current)mTree->setCurrentItem(main);
+        return;
+    }
+}
+
 void LayerPanel::focusTerrain(const QString& id,const QString& kind){
+    if(hasTerrainProduct(id)){
+        for(QTreeWidgetItemIterator it(mTree);*it;++it)if((*it)->data(0,Qt::UserRole)==id){
+            {QSignalBlocker guard(mTree);(*it)->setText(2,kind);mTree->setCurrentItem(*it);}
+            emit layerSelectionChanged(id);return;
+        }
+    }
     for(int i=0;i<mTree->topLevelItemCount();++i){
         auto item=mTree->topLevelItem(i);
         if(item->data(0,Qt::UserRole).toString()!=id)continue;
-        item->setText(2,kind);mTree->setCurrentItem(item);
+        {QSignalBlocker guard(mTree);item->setText(2,kind);mTree->setCurrentItem(item);}
         emit layerSelectionChanged(id);return;
     }
 }

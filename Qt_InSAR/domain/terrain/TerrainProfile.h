@@ -1,5 +1,6 @@
 #pragma once
 #include <QSettings>
+#include <QRegularExpression>
 #include <QFileInfo>
 #include <QJsonObject>
 #include <QDateTime>
@@ -51,3 +52,10 @@ struct TerrainProfile {
         return true;
     }
 };
+
+namespace terrain {
+    inline bool isTerrainQuality(const QString& path){
+        static const QRegularExpression pattern(R"((?:^ALPSMLC30_.*_(?:MSK|STK)|^COPERNICUS_DSM_.*_(?:HEM|EDM|FLM|WBM)|^S1.*_RTC.*_LS_MAP)\.TIFF?$|\.(NUM|SWB)$)");
+        return pattern.match(QFileInfo(path).fileName().toUpper()).hasMatch();
+    }
+}

@@ -354,7 +354,7 @@ void ApplicationController::wireConnections()
             TerrainProfile profile;
             const auto stem=fi.completeBaseName().toLower();
             const bool configured=QFileInfo(path).isFile() && TerrainProfile::load(path,profile);
-            const bool isTerrain=QFileInfo(path).isFile() && (configured
+            const bool isTerrain=QFileInfo(path).isFile() && !terrain::TerrainProductNode::quality(path) && (configured
                 || stem.endsWith("_dem") || stem.endsWith("_dsm") || stem.endsWith("_dtm"));
             if(!configured && stem.endsWith("_dsm"))profile.kind="DSM";
             if(!configured && stem.endsWith("_dtm"))profile.kind="DTM";
@@ -577,7 +577,14 @@ void ApplicationController::wireConnections()
         if(id.isEmpty()){mMainWindow->clearPhaseMetadata();return;}
         auto layer=QgsProject::instance()->mapLayer(id);
         if(!layer)return;
+        const QString owner=layer->customProperty("terrainOwner").toString();
+        const QString selectedBand=owner.isEmpty()?QString():layer->name();
+        if(!owner.isEmpty()){
+            layer=QgsProject::instance()->mapLayer(owner);
+            if(!layer)return;
+        }
         if(layer->customProperty("isTerrain").toBool()){
+            const auto mainId=layer->id();
             auto path=layer->source();
             TerrainProfile profile;terrain::Raster input;
             if(!TerrainProfile::load(path,profile))profile.kind=layer->customProperty("terrainKind","DEM").toString();
@@ -585,8 +592,28 @@ void ApplicationController::wireConnections()
                 const auto info=terrain::TerrainReaderFactory::identify(path,input.m);
                 const auto caption=terrain::TerrainReaderFactory::shortName(path,info);
                 mMainWindow->setActiveTerrain(path,caption);
-                mMainWindow->layerPanel()->setTerrainCaption(id,caption,path);
-                mMainWindow->terrainPanel()->display(id,path,input.m,profile,&info);
+                auto panel=mMainWindow->layerPanel();
+                if(panel->canAttachTerrain(mainId)){
+                    terrain::TerrainProductNode product;
+                    product.id=mainId;product.path=path;product.caption=caption;product.kind=profile.kind;
+                    product.discover(info,input.m);
+                    for(auto& band:product.bands){
+                        auto aux=new QgsRasterLayer(band.uri,band.label,"gdal",QgsRasterLayer::LayerOptions(false));
+                        if(!aux->isValid()){delete aux;product.issues<<band.path;continue;}
+                        if(band.cache)QObject::connect(aux,&QObject::destroyed,[keep=band.cache](){Q_UNUSED(keep);});
+                        aux->setCustomProperty("terrainOwner",mainId);
+                        aux->setCustomProperty("terrainAsset",band.path);
+                        band.id=aux->id();
+                        auto project=QgsProject::instance();
+                        project->addMapLayer(aux,false);
+                        auto node=project->layerTreeRoot()->insertLayer(0,aux);
+                        node->setItemVisibilityChecked(false);
+                    }
+                    layer->setCustomProperty("terrainIssues",product.issues.join("\n"));
+                    panel->attachTerrainProduct(product);
+                }
+                panel->setTerrainCaption(mainId,caption,path);
+                mMainWindow->terrainPanel()->display(mainId,path,input.m,profile,&info,selectedBand,layer->customProperty("terrainIssues").toString());
             }else{
                 mMainWindow->setActiveTerrain({});
                 mMainWindow->terrainPanel()->display({},{},{},{});
@@ -646,6 +673,7 @@ void ApplicationController::geocodeRadar(const QString& path,bool smooth){
 }
 
 void ApplicationController::loadTerrain(const QString& path){
+    if(terrain::TerrainProductNode::quality(path))return;
     TerrainProfile profile;
     if(!TerrainProfile::load(path,profile))return;
     mMainWindow->setActiveTerrain(path);

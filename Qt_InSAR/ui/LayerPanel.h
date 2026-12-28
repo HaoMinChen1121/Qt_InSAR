@@ -3,6 +3,7 @@
 
 #include <QWidget>
 
+namespace terrain {struct TerrainProductNode;}
 class QTreeWidget;
 class QTreeWidgetItem;
 class QToolBar;
@@ -18,6 +19,9 @@ public:
 
     explicit LayerPanel(QWidget* parent = nullptr);
 
+    bool canAttachTerrain(const QString& id)const;
+    bool hasTerrainProduct(const QString& id)const;
+    void attachTerrainProduct(const terrain::TerrainProductNode& product);
     void setTerrainCaption(const QString& id,const QString& caption,const QString& path);
     void focusTerrain(const QString& id,const QString& kind);
     QStringList orderedLayerIds() const;

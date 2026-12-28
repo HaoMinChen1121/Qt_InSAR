@@ -164,7 +164,7 @@ public:
     QString crs;
     bool open(const QString& path,const TerrainProfile& p,const OGRSpatialReference* map=nullptr){
         dem.reset();grid.reset();valid=missing=missingGrid=0;profile=p;
-        if(!p.ready())return false;
+        if(!p.ready()||terrain::isTerrainQuality(path))return false;
         auto input=std::make_unique<terrain::Raster>();
         if(!input->open(path,map)||!input->m.evidence.allows(p))return false;
         if(p.needsGrid()){

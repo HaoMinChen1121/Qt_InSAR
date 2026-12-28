@@ -1,5 +1,5 @@
 #pragma once
-#include "dataaccess/terrain/TerrainReaderFactory.h"
+#include "TerrainProductNode.h"
 #include <QDialog>
 #include <QFormLayout>
 #include <QLabel>
@@ -26,8 +26,8 @@ inline QString describe(const QString& path,const Metadata& m,const TerrainProfi
 }
 inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool processing,bool restored=false,const QString& choice={}){
     if(path.isEmpty())return false;
-    if(Aw3d30Reader::auxiliary(QFileInfo(path))){
-        QMessageBox::warning(parent,QStringLiteral("AW3D30"),QStringLiteral("MSK 和 STK 是质量图层，请打开同目录的 DSM 主文件。"));
+    if(TerrainProductNode::quality(path)){
+        QMessageBox::warning(parent,QStringLiteral("辅助图层"),QStringLiteral("质量图层不能作为高程输入，请打开对应的主高程文件。"));
         return false;
     }
     bool known=restored || TerrainProfile::load(path,p);
