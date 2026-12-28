@@ -391,6 +391,7 @@
   <ItemGroup>
     <ClInclude Include="ui\Terrain\TerrainDialog.h"><Filter>ui\Terrain</Filter></ClInclude>
     <ClInclude Include="ui\Terrain\TerrainMetadataPanel.h"><Filter>ui\Terrain</Filter></ClInclude>
+    <ClInclude Include="ui\Terrain\TerrainMetadataModel.h"><Filter>ui\Terrain</Filter></ClInclude>
     <ClInclude Include="ui\Terrain\TerrainProducts.h"><Filter>ui\Terrain</Filter></ClInclude>
     <ClInclude Include="ui\Terrain\TerrainDirectory.h"><Filter>ui\Terrain</Filter></ClInclude>
     <ClInclude Include="ui\Terrain\TerrainProductNode.h"><Filter>ui\Terrain</Filter></ClInclude>

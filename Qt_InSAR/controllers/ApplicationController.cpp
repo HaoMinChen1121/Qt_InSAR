@@ -597,6 +597,7 @@ void ApplicationController::wireConnections()
                     terrain::TerrainProductNode product;
                     product.id=mainId;product.path=path;product.caption=caption;product.kind=profile.kind;
                     product.discover(info,input.m);
+                    QVariantMap qualityPaths;
                     for(auto& band:product.bands){
                         auto aux=new QgsRasterLayer(band.uri,band.label,"gdal",QgsRasterLayer::LayerOptions(false));
                         if(!aux->isValid()){delete aux;product.issues<<band.path;continue;}
@@ -604,16 +605,21 @@ void ApplicationController::wireConnections()
                         aux->setCustomProperty("terrainOwner",mainId);
                         aux->setCustomProperty("terrainAsset",band.path);
                         band.id=aux->id();
+                        qualityPaths.insert(band.label,band.path);
                         auto project=QgsProject::instance();
                         project->addMapLayer(aux,false);
                         auto node=project->layerTreeRoot()->insertLayer(0,aux);
                         node->setItemVisibilityChecked(false);
                     }
+                    layer->setCustomProperty("terrainQualityPaths",qualityPaths);
                     layer->setCustomProperty("terrainIssues",product.issues.join("\n"));
                     panel->attachTerrainProduct(product);
                 }
                 panel->setTerrainCaption(mainId,caption,path);
-                mMainWindow->terrainPanel()->display(mainId,path,input.m,profile,&info,selectedBand,layer->customProperty("terrainIssues").toString());
+                QMap<QString,QString> bands;
+                const auto paths=layer->customProperty("terrainQualityPaths").toMap();
+                for(auto it=paths.cbegin();it!=paths.cend();++it)bands.insert(it.key(),it.value().toString());
+                mMainWindow->terrainPanel()->display(mainId,path,input.m,profile,&info,selectedBand,layer->customProperty("terrainIssues").toString(),bands);
             }else{
                 mMainWindow->setActiveTerrain({});
                 mMainWindow->terrainPanel()->display({},{},{},{});

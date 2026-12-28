@@ -224,6 +224,7 @@
     <ClInclude Include="domain\terrain\TerrainProfile.h" />
     <ClInclude Include="ui\Terrain\TerrainDialog.h" />
     <ClInclude Include="ui\Terrain\TerrainMetadataPanel.h" />
+    <ClInclude Include="ui\Terrain\TerrainMetadataModel.h" />
     <ClInclude Include="ui\Terrain\TerrainProducts.h" />
     <ClInclude Include="ui\Terrain\TerrainDirectory.h" />
     <ClInclude Include="ui\Terrain\TerrainProductNode.h" />
