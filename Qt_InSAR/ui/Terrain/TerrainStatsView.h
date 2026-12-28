@@ -10,6 +10,7 @@
 #include <QFutureWatcher>
 #include <QtConcurrent/QtConcurrentRun>
 #include <functional>
+#include <QJsonObject>
 
 namespace terrain {
 struct ElevationRamp {
@@ -30,7 +31,23 @@ struct ElevationRamp {
     }
 };
 using ApplyElevation=std::function<bool(const QString&,const ElevationRamp&)>;
-struct ElevationChoice {QString key;int palette=0,stretch=0;};
+struct ElevationChoice {
+    QString key;
+    int palette=0,stretch=0;
+    ElevationRamp applied;
+    QJsonObject json()const{
+        if(applied.colors.isEmpty())return {};
+        return {{"version",1},{"palette",palette},{"stretch",stretch},{"lower",applied.a},
+                {"upper",applied.b},{"constant",applied.colors.first()==applied.colors.last()}};
+    }
+    static ElevationChoice from(const QString& path,const QJsonObject& o){
+        ElevationStats s;s.low=o["lower"].toDouble();s.high=o["upper"].toDouble();
+        const int palette=o["palette"].toInt();
+        auto ramp=ElevationRamp::make(s,palette,0);
+        if(o["constant"].toBool())ramp.colors={QColor("#888888"),QColor("#888888")};
+        return {ElevationStats::stamp(path),palette,o["stretch"].toInt(),ramp};
+    }
+};
 using ElevationChoices=QHash<QString,ElevationChoice>;
 class TerrainStatsView:public QWidget {
     QString path,id,key;
@@ -61,7 +78,7 @@ class TerrainStatsView:public QWidget {
         legend->setText(stats.low==stats.high?"常量高程 · "+num(stats.low)+"（中灰）":
             "色带范围  "+num(ramp.a)+" ～ "+num(ramp.b)+"  "+stats.unit);
         auto saved=choices.value(id);
-        const bool same=saved.key==key&&saved.palette==palette->currentIndex()&&saved.stretch==stretch->currentIndex();
+        const bool same=saved.applied.a==ramp.a&&saved.applied.b==ramp.b&&saved.key==key&&saved.palette==palette->currentIndex()&&saved.stretch==stretch->currentIndex();
         message->setText(same?"已应用 · 主高程":"预览 · 点击应用更新主高程");
     }
     void showStats(const ElevationStats& s){
@@ -117,7 +134,7 @@ public:
         connect(paint,&QPushButton::clicked,this,[this]{
             if(key!=ElevationStats::stamp(path)){message->setText("文件已变化，请重新统计");return;}
             if(!apply||!apply(id,ramp)){message->setText("无法应用，请检查主高程图层");return;}
-            choices.insert(id,ElevationChoice{key,palette->currentIndex(),stretch->currentIndex()});
+            choices.insert(id,ElevationChoice{key,palette->currentIndex(),stretch->currentIndex(),ramp});
             message->setText("已应用 · 原始高程保持不变");
         });
         key=ElevationStats::stamp(path);

@@ -22,6 +22,17 @@ class TerrainStore {
         require(!value.isEmpty() && !value.contains(QChar::Null),"缺少引用路径");
         return QDir::cleanPath(dir.absoluteFilePath(value));
     }
+    static QString maskHash(const QString& path){
+        QString mask=path+".msk";
+        return QFileInfo::exists(mask)?hash(mask):QString();
+    }
+    static void validateDisplay(const QJsonObject& o){
+        const double lo=o["lower"].toDouble(),hi=o["upper"].toDouble();
+        require(o["version"]==1 && o["palette"].toInt(-1)>=0 && o["palette"].toInt(-1)<=2
+            && o["stretch"].toInt(-1)>=0 && o["stretch"].toInt(-1)<=2
+            && o["lower"].isDouble() && o["upper"].isDouble() && lo<hi && std::isfinite(hi-lo)
+            && o["constant"].isBool(),"地形显示参数无效，请核实清单");
+    }
     static void validate(const TerrainProfile& p){
         require(QStringList{"DEM","DSM","DTM"}.contains(p.kind),"产品类型无效");
         require(p.datum=="unknown"||p.datum=="ellipsoid"||p.needsGrid(),"未知基准代码");
@@ -32,6 +43,7 @@ public:
         validate(profile);
         TerrainProduct p;
         p.path=QFileInfo(file).canonicalFilePath();
+        require(!isTerrainQuality(p.path),"辅助质量栅格不能作为主高程");
         p.identity=TerrainProfile::key(p.path);
         p.profile=profile;
         Raster input;
@@ -61,14 +73,18 @@ public:
 
     // A reference manifest only. No conversion or source file edits.
     static TerrainProduct save(const QString& target,const QString& file,const TerrainProfile& profile,
-                               const TerrainProduct* previous=nullptr){
+                               const TerrainProduct* previous=nullptr,const QJsonObject& display={}){
         QFileInfo out(target);
         require(out.fileName().compare("terrain.qsar",Qt::CaseInsensitive)==0,"文件名必须为 terrain.qsar");
         require(!out.isSymLink() && !out.exists(),"目标已存在。请选择新的空目录以保留已有产品");
         auto p=inspect(file,profile);
         p.manifest=out.absoluteFilePath();
         p.digest=hash(p.path);
+        p.maskDigest=maskHash(p.path);
         if(previous){
+            require(previous->maskDigest==p.maskDigest,"外置掩膜已变化，请重新导入");
+            if(previous->identification["reader"]=="ASF")
+                require(p.identification==previous->identification,"ASF 转换记录已变化，请重新导入");
             require(previous->digest==p.digest && previous->grid.json()==p.grid.json(),"高程文件已变化，请重新导入");
             p.id=previous->id;p.history=previous->history;
         }
@@ -85,6 +101,12 @@ public:
             {"spatialReference",p.reference.json()},{"grid",p.grid.json()},{"quality",p.quality.json()},
             {"identification",p.identification},{"band",p.band},{"sourceVerticalReference",TerrainProduct::declaredDatum(p.reference)},
             {"currentVerticalReference",profile.datum},{"profile",settings},{"history",p.history}};
+        o["maskSha256"]=p.maskDigest;
+        p.display=display.isEmpty()&&previous?previous->display:display;
+        if(!p.display.isEmpty()){
+            validateDisplay(p.display);
+            o["display"]=p.display;
+        }
         auto bytes=QJsonDocument(o).toJson();
         require(bytes.size()<=4194304,"清单过大");
         QSaveFile f(target);
@@ -104,6 +126,7 @@ public:
                     QDateTime::fromString(event["utc"].toString(),Qt::ISODateWithMs).isValid() &&
                     event["settings"].isObject(),"处理历史不完整");
         }
+        if(o.contains("display"))validateDisplay(o["display"].toObject());
         auto dir=QFileInfo(file).dir();
         auto path=resolve(dir,o["raster"].toString());
         auto digest=hash(path);
@@ -115,13 +138,25 @@ public:
         q.userProduct=s.value("userProduct").toString();
         q.source=s["source"].toString();q.metres=s["metresPerUnit"].toDouble();
         validate(q);
+        require(s["source"].isString() && s["correctionGrid"].isString()
+            && (!s.contains("gridBlocked")||s["gridBlocked"].isBool())
+            && (!s.contains("userProduct")||s["userProduct"].isString())
+            && s["conversion"]==q.json()["conversion"],"清单的高程设置字段不一致");
         if(q.metres!=1&&q.metres!=.3048)q.metres=1200./3937.;
         auto clean=s;
         clean.remove("correctionGrid");
         const auto last=o["history"].toArray().last().toObject();
         require(last["settings"].toObject()==clean && last["gridSha256"]==o["gridSha256"],"清单配置与最近历史不一致");
         auto p=inspect(path,q);
+        p.maskDigest=maskHash(p.path);
+        if(o.contains("maskSha256"))require(o["maskSha256"].isString() && o["maskSha256"].toString()==p.maskDigest,
+            "外置掩膜已变化，停止恢复");
+        p.display=o["display"].toObject();
         auto oldId=o["identification"].toObject();
+        if(o.contains("maskSha256")){
+            require(oldId["reader"]==p.identification["reader"] && oldId.value("userProduct").toString()==p.identification.value("userProduct").toString(),
+                "产品身份已变化，请重新导入");
+        }
         if(oldId["reader"]=="ASF"){
             auto oldEv=oldId["specification"].toObject()["heightEvidence"].toObject();
             if(oldEv.contains("parser"))require(p.identification==oldId,"ASF 元数据或转换历史已变化，请重新核实");

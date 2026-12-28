@@ -179,7 +179,7 @@ void MainWindow::initUI()
     connect(saveManifest,&QAction::triggered,this,[this]{
         const auto path=mTerrainPath;
         if(path.isEmpty()){QMessageBox::information(this,tr("地形"),tr("请先选中高程图层"));return;}
-        if(mTerrainPanel->products.saveAs(this,path) && mAppController)mAppController->loadTerrain(path);
+        if(mTerrainPanel->products.saveAs(this,path,mTerrainPanel->displayFor(path)) && mAppController)mAppController->loadTerrain(path);
     });
     auto useTerrain=createAction(tr("设为处理地形"),":/icon/icon/save.svg","actTerrainUse");
     useTerrain->setToolTip(tr("将当前地形关联到配准、干涉和地理编码任务"));

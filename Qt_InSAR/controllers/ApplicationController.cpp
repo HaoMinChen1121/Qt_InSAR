@@ -284,6 +284,7 @@ void ApplicationController::wireConnections()
                    (root.isEmpty() && QFileInfo(f).fileName().compare("terrain.qsar",Qt::CaseInsensitive)==0)){
                     const auto path=mMainWindow->terrainPanel()->products.restore(mMainWindow,f);
                     if(path.isEmpty())continue;
+                    mMainWindow->terrainPanel()->pendingStyles.insert(QFileInfo(path).canonicalFilePath());
                     bool found=false;
                     for(auto layer:QgsProject::instance()->mapLayers()){
                         auto raster=qobject_cast<QgsRasterLayer*>(layer);

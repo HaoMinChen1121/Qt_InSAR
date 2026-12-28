@@ -25,6 +25,12 @@ public:
     QString layerId;
     QHash<QString,QString> loaded;
     QHash<QString,QString> captions;
+    QJsonObject displayFor(const QString& path)const{
+        if(loaded.value(layerId)!=path)return {};
+        const auto style=styles.value(layerId);
+        return style.key==terrain::ElevationStats::stamp(path)?style.json():QJsonObject{};
+    }
+    QSet<QString> pendingStyles;
     void forgetLayer(const QString& id){
         captions.remove(id);styles.remove(id);
         const auto path=loaded.take(id);
@@ -95,6 +101,14 @@ public:
             layout->addWidget(new QLabel("请选择 DEM / DSM 图层"));
             layout->addStretch();
             scroll->setWidget(body);return;
+        }
+        if(!id.isEmpty()&&pendingStyles.remove(QFileInfo(path).canonicalFilePath())){
+            const auto saved=products.find(path);
+            if(saved&&!saved->display.isEmpty()){
+                auto choice=terrain::ElevationChoice::from(path,saved->display);
+                if(applyElevation&&applyElevation(id,choice.applied))styles.insert(id,choice);
+                else QMessageBox::warning(this,"地形产品","显示样式恢复失败，请重新统计并应用");
+            }
         }
         terrain::TerrainMetadataModel model(path,m,p,known,products.find(path),selectedBand,issues,bands);
         if(!id.isEmpty()){loaded.insert(id,path);captions.insert(id,model.caption);}

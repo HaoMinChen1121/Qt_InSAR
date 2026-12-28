@@ -19,7 +19,8 @@ struct TerrainProduct {
     spatial::RasterGrid grid;
     spatial::SpatialReference reference;
     TerrainProfile profile;
-    QJsonObject band, identification;
+    QJsonObject band, identification, display;
+    QString maskDigest;
     TerrainQuality quality;
     QJsonArray history;
 

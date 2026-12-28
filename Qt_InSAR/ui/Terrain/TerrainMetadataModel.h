@@ -54,6 +54,9 @@ struct TerrainMetadataModel {
         section("QSAR 清单");
         if(product){
             row(QStringLiteral("产品 ID"),product->id);
+            row("清单显示样式",product->display.isEmpty()?"未保存":QString("已保存 · %1 ～ %2")
+                .arg(product->display["lower"].toDouble()).arg(product->display["upper"].toDouble()));
+            if(!product->maskDigest.isEmpty())row("外置掩膜 SHA-256",product->maskDigest);
             row(QStringLiteral("清单"),product->manifest);
             row(QStringLiteral("栅格 SHA-256"),product->digest);
             row(QStringLiteral("本机状态"),product->profile.json()==p.json()?QStringLiteral("已加载"):QStringLiteral("设置已改变，需另存"));

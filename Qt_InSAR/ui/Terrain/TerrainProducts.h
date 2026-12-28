@@ -56,7 +56,7 @@ public:
             return {};
         }
     }
-    bool saveAs(QWidget* parent,const QString& path){
+    bool saveAs(QWidget* parent,const QString& path,QJsonObject display={}){
         TerrainProfile profile;
         if(!TerrainProfile::load(path,profile) && !configure(parent,path,profile,false))return false;
         auto folder=QFileDialog::getExistingDirectory(parent,QStringLiteral("选择新目录保存 terrain.qsar（仅引用原始文件）"));
@@ -67,7 +67,7 @@ public:
             TerrainProduct snapshot;
             if(previous)snapshot=*previous;
             bool existing=previous!=nullptr;
-            auto result=checkedIO(parent,[=]{return TerrainStore::save(target,path,profile,existing?&snapshot:nullptr);});
+            auto result=checkedIO(parent,[=]{return TerrainStore::save(target,path,profile,existing?&snapshot:nullptr,display);});
             remember(result);
             QMessageBox::information(parent,QStringLiteral("地形产品已保存"),target+QStringLiteral("\n移动时请同时保留栅格、附属文件及改正格网的相对位置。"));
             return true;
