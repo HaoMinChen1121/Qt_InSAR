@@ -1153,6 +1153,7 @@ void MainWindow::createCategoryGeocoding(SARibbonCategory* page)
 // ========================================================================
 #include "ui/Deformation/ProfileDock.h"
 #include "ui/Deformation/RegionDock.h"
+#include "ui/Deformation/AsfDock.h"
 void MainWindow::createCategoryDeformation(SARibbonCategory* page)
 {
     auto panel=page->addPanel(tr("视线向相对位移"));
@@ -1167,6 +1168,11 @@ void MainWindow::createCategoryDeformation(SARibbonCategory* page)
     addDockWidget(Qt::BottomDockWidgetArea,profiles);tabifyDockWidget(mMonitorDock,profiles);profiles->hide();
     auto profileAction=createAction(tr("形变剖面"),":/icon/icon/folder-stats.svg","actLosProfile");
     tools->addLargeAction(profileAction);
+    auto diagnostics=new losprobe::AsfDock(dock,mMapCanvasWidget->mapCanvas(),this,[this](QString f){emit mLayerPanel->layerAddRequested({f});});
+    addDockWidget(Qt::BottomDockWidgetArea,diagnostics);tabifyDockWidget(mMonitorDock,diagnostics);diagnostics->hide();
+    auto asfAction=createAction(tr("ASF 差异诊断"),":/icon/icon/folder-stats.svg","actAsfDiagnostics");
+    page->addPanel(tr("质量诊断"))->addLargeAction(asfAction);
+    connect(asfAction,&QAction::triggered,this,[this,diagnostics]{if(auto t=qobject_cast<QTabWidget*>(centralWidget()))t->setCurrentIndex(0);diagnostics->show();diagnostics->raise();});
     auto regions=new losprobe::Regions(dock,mMapCanvasWidget->mapCanvas(),this);
     addDockWidget(Qt::BottomDockWidgetArea,regions);tabifyDockWidget(mMonitorDock,regions);regions->hide();
     auto regionAction=createAction(tr("区域统计"),":/icon/icon/folder-table.svg","actLosRegions");

@@ -24,7 +24,7 @@ struct Product {
     int w=0,h=0;
     double gt[6]={},inv[6]={},offset=NAN;
     std::map<QString,std::unique_ptr<GDALDataset,Close>> layers;
-    explicit Product(QDir dir){
+    explicit Product(QDir dir,bool independent=false){
         path=dir.absolutePath();
         auto root=stage::read(dir.filePath("displacement.qsar"));
         auto q=stage::read(dir.filePath("displacement_quality.json"));
@@ -35,6 +35,7 @@ struct Product {
             offset=q["mmPerRad"].toDouble()*(q["referenceRad"].toDouble()-diff["localCommonReferenceRad"].toDouble());
         for(auto item:root["bands"].toArray()){
             auto band=item.toObject();QString file=band["file"].toString(),kind=band["layerType"].toString();
+            if(independent&&kind=="difference")continue;
             ensure(file==QFileInfo(file).fileName()&&file.endsWith(".tif")&&!layers.count(kind),"波段清单异常");
             auto& d=layers[kind];
             d.reset(static_cast<GDALDataset*>(GDALOpen(dir.filePath(file).toUtf8(),GA_ReadOnly)));

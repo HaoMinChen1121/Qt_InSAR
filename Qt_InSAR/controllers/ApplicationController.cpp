@@ -278,10 +278,10 @@ void ApplicationController::wireConnections()
                     }
                     layerPanel->registerRadar(f,radar,false);
                 }
-                bool maps=qsar.productType=="LOSDisplacement"||qsar.productType=="Interferogram"||qsar.productType=="UnwrappedPhase"||qsar.productType=="GeocodedPhase";
+                bool maps=qsar.productType=="ASFDiagnostics"||qsar.productType=="LOSDisplacement"||qsar.productType=="Interferogram"||qsar.productType=="UnwrappedPhase"||qsar.productType=="GeocodedPhase";
                 if (!qsar.bands.isEmpty()) {
                     // 设置分组名
-                    mPendingGroupName = (qsar.productType=="LOSDisplacement"?tr("LOS 相对位移"):qsar.productType=="Interferogram"?tr("干涉图"):qsar.productType=="GeocodedPhase"?tr("地理编码"):qsar.productType=="UnwrappedPhase"?tr("解缠"):qsar.productType=="RegisteredSLC"?tr("配准"):qsar.productType)
+                    mPendingGroupName = (qsar.productType=="ASFDiagnostics"?tr("ASF 差异诊断"):qsar.productType=="LOSDisplacement"?tr("LOS 相对位移"):qsar.productType=="Interferogram"?tr("干涉图"):qsar.productType=="GeocodedPhase"?tr("地理编码"):qsar.productType=="UnwrappedPhase"?tr("解缠"):qsar.productType=="RegisteredSLC"?tr("配准"):qsar.productType)
                         +" · "+(maps?QFileInfo(f).dir().dirName():qsar.sourceMaster);
                     if(qsar.productType=="GeocodedPhase"){
                         auto report=stage::read(QFileInfo(f).dir().filePath("geocoded_quality.json"));
@@ -380,8 +380,18 @@ void ApplicationController::wireConnections()
                     layer->setCustomProperty("isTerrain",true);
                     layer->setCustomProperty("terrainKind",profile.kind);
                 }
-                else if(stem.contains("_los_")&&stem.endsWith("_mm")){
+                else if(stem=="differencelevel"&&fi.dir().exists("asfdiagnostic.qsar")){
+                    auto ramp=new QgsColorRampShader(1,7);
+                    ramp->setColorRampType(Qgis::ShaderInterpolationMethod::Exact);
+                    using Stop=QgsColorRampShader::ColorRampItem;
+                    ramp->setColorRampItemList({Stop(1,QColor("#13764e")),Stop(2,QColor("#70ba65")),Stop(3,QColor("#efd349")),Stop(4,QColor("#ef882c")),Stop(5,QColor("#d43136")),Stop(6,QColor("#9033b5")),Stop(7,QColor("#45086d"))});
+                    auto shader=new QgsRasterShader(1,7);
+                    shader->setRasterShaderFunction(ramp);
+                    layer->setRenderer(new QgsSingleBandPseudoColorRenderer(layer->dataProvider(),1,shader));
+                }
+                else if((stem.contains("_los_")||fi.dir().exists("asfdiagnostic.qsar"))&&stem.endsWith("_mm")){
                     double L=stage::read(QFileInfo(path).dir().filePath("displacement_quality.json"))["limitMm"].toDouble(10);
+                    if(fi.dir().exists("asfdiagnostic.qsar"))L=stem=="difference_mm"?stage::read(fi.dir().filePath("asfdiagnostic_quality.json"))["thresholdMm"].toDouble(2):35;
                     auto ramp=new QgsColorRampShader(-L,L);
                     ramp->setColorRampType(Qgis::ShaderInterpolationMethod::Linear);
                     using Stop=QgsColorRampShader::ColorRampItem;

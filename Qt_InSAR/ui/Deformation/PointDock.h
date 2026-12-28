@@ -30,6 +30,7 @@ namespace losprobe {
 class Dock:public QDockWidget {
     friend class Profiles;
     friend class Regions;
+    friend class AsfDock;
     QgsMapCanvas* canvas;
     QgsMapToolEmitPoint* tool;
     QPointer<QgsMapTool> previous;
