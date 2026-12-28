@@ -5,11 +5,13 @@
     <Filter Include="controllers"><UniqueIdentifier>{B8C9D0E1-F2A3-4567-BCDE-678901234567}</UniqueIdentifier></Filter>
     <Filter Include="dataaccess"><UniqueIdentifier>{D4E5F6A7-B8C9-0123-DEFA-234567890123}</UniqueIdentifier></Filter>
     <Filter Include="dataaccess\annotation"><UniqueIdentifier>{D1E2F3A4-B5C6-7890-ABCD-EF0123456789}</UniqueIdentifier></Filter>
+    <Filter Include="dataaccess\terrain"><UniqueIdentifier>{7F3A2C1E-5B4D-4E8A-9C2F-1A6D3E8B5C47}</UniqueIdentifier></Filter>
     <Filter Include="dataaccess\impl"><UniqueIdentifier>{E5F6A7B8-C9D0-1234-EFAB-345678901234}</UniqueIdentifier></Filter>
     <Filter Include="domain"><UniqueIdentifier>{B2C3D4E5-F6A7-8901-BCDE-F12345678901}</UniqueIdentifier></Filter>
     <Filter Include="domain\params"><UniqueIdentifier>{C3D4E5F6-A7B8-9012-CDEF-123456789012}</UniqueIdentifier></Filter>
     <Filter Include="domain\product"><UniqueIdentifier>{D4E5F6A7-B8C9-0123-DEF1-234567890124}</UniqueIdentifier></Filter>
     <Filter Include="domain\registration"><UniqueIdentifier>{D4E5F6A7-B8C9-0123-DEF1-234567890123}</UniqueIdentifier></Filter>
+    <Filter Include="domain\spatial"><UniqueIdentifier>{2C7E4B91-8D3A-4F56-B1C8-9E4A7D2F6B03}</UniqueIdentifier></Filter>
     <Filter Include="domain\terrain"><UniqueIdentifier>{8B114B6E-DAFD-50E2-9EFC-D0851E1E234F}</UniqueIdentifier></Filter>
     <Filter Include="preprocess"><UniqueIdentifier>{A1B2C3D4-E5F6-7890-ABCD-123456789ABC}</UniqueIdentifier></Filter>
     <Filter Include="renderers"><UniqueIdentifier>{A1B2C3D4-E5F6-7890-ABCD-9876543210FE}</UniqueIdentifier></Filter>
@@ -106,6 +108,10 @@
     <ClInclude Include="dataaccess\annotation\SlcAnnotation.h"><Filter>dataaccess\annotation</Filter></ClInclude>
     <ClInclude Include="dataaccess\annotation\SlcAnnotationReader.h"><Filter>dataaccess\annotation</Filter></ClInclude>
   </ItemGroup>
+  <!-- dataaccess\terrain -->
+  <ItemGroup>
+    <ClInclude Include="dataaccess\terrain\TerrainStore.h"><Filter>dataaccess\terrain</Filter></ClInclude>
+  </ItemGroup>
   <!-- dataaccess\impl -->
   <ItemGroup>
     <ClCompile Include="dataaccess\impl\BurstCacheSoA.cpp"><Filter>dataaccess\impl</Filter></ClCompile>
@@ -191,9 +197,15 @@
     <ClInclude Include="domain\registration\ProcessingLevel.h"><Filter>domain\registration</Filter></ClInclude>
     <ClInclude Include="domain\registration\CorrelationMethod.h"><Filter>domain\registration</Filter></ClInclude>
   </ItemGroup>
+  <!-- domain\spatial -->
+  <ItemGroup>
+    <ClInclude Include="domain\spatial\SpatialReference.h"><Filter>domain\spatial</Filter></ClInclude>
+    <ClInclude Include="domain\spatial\RasterGrid.h"><Filter>domain\spatial</Filter></ClInclude>
+  </ItemGroup>
   <!-- domain\terrain -->
   <ItemGroup>
     <ClInclude Include="domain\terrain\TerrainProfile.h"><Filter>domain\terrain</Filter></ClInclude>
+    <ClInclude Include="domain\terrain\TerrainProduct.h"><Filter>domain\terrain</Filter></ClInclude>
   </ItemGroup>
   <!-- preprocess -->
   <ItemGroup>
@@ -370,5 +382,6 @@
   <ItemGroup>
     <ClInclude Include="ui\Terrain\TerrainDialog.h"><Filter>ui\Terrain</Filter></ClInclude>
     <ClInclude Include="ui\Terrain\TerrainMetadataPanel.h"><Filter>ui\Terrain</Filter></ClInclude>
+    <ClInclude Include="ui\Terrain\TerrainProducts.h"><Filter>ui\Terrain</Filter></ClInclude>
   </ItemGroup>
 </Project>

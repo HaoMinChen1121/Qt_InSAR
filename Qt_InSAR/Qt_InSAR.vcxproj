@@ -224,6 +224,11 @@
     <ClInclude Include="domain\terrain\TerrainProfile.h" />
     <ClInclude Include="ui\Terrain\TerrainDialog.h" />
     <ClInclude Include="ui\Terrain\TerrainMetadataPanel.h" />
+    <ClInclude Include="ui\Terrain\TerrainProducts.h" />
+    <ClInclude Include="domain\terrain\TerrainProduct.h" />
+    <ClInclude Include="domain\spatial\SpatialReference.h" />
+    <ClInclude Include="domain\spatial\RasterGrid.h" />
+    <ClInclude Include="dataaccess\terrain\TerrainStore.h" />
     <ClInclude Include="ui\RadarPreview.h" />
     <ClInclude Include="IconManager.h" />
     <ClInclude Include="icons6528\InsarIcon.h" />

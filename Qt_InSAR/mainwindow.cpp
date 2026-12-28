@@ -118,6 +118,29 @@ void MainWindow::initUI()
         setActiveTerrain(path);
         if(mAppController)mAppController->loadTerrain(path);
     });
+    auto manageTerrain=createAction(tr("地形产品列表"),":/icon/icon/layout.svg","actManageTerrain");
+    terrainPanel->addSmallAction(manageTerrain);
+    connect(manageTerrain,&QAction::triggered,this,[this]{
+        auto path=mTerrainPanel->chooseTerrain(this);
+        if(path.isEmpty() || !mAppController)return;
+        if(!QFileInfo(path).isFile()){QMessageBox::warning(this,tr("地形"),tr("找不到所选栅格"));return;}
+        TerrainProfile profile;
+        if(!TerrainProfile::load(path,profile) && !terrain::configure(this,path,profile,false))return;
+        mAppController->loadTerrain(path);
+    });
+    auto openManifest=createAction(tr("打开地形产品"),":/icon/icon/folder-stats.svg","actOpenTerrainProduct");
+    terrainPanel->addSmallAction(openManifest);
+    connect(openManifest,&QAction::triggered,this,[this]{
+        auto file=QFileDialog::getOpenFileName(this,tr("打开地形清单"),{},tr("地形产品 (terrain.qsar)"));
+        if(!file.isEmpty() && mLayerPanel)emit mLayerPanel->layerAddRequested({file});
+    });
+    auto saveManifest=createAction(tr("另存地形产品"),":/icon/icon/save.svg","actSaveTerrainProduct");
+    terrainPanel->addSmallAction(saveManifest);
+    connect(saveManifest,&QAction::triggered,this,[this]{
+        const auto path=mTerrainPath;
+        if(path.isEmpty()){QMessageBox::information(this,tr("地形"),tr("请先选中高程图层"));return;}
+        if(mTerrainPanel->products.saveAs(this,path) && mAppController)mAppController->loadTerrain(path);
+    });
     auto useTerrain=createAction(QStringLiteral("用于配准、干涉和地理编码"),":/icon/icon/save.svg","actTerrainUse");
     terrainPanel->addSmallAction(useTerrain);
     connect(useTerrain,&QAction::triggered,this,[this](){

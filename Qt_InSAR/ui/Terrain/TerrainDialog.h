@@ -24,9 +24,9 @@ inline QString describe(const QString& path,const Metadata& m,const TerrainProfi
     if(!p.source.isEmpty())lines<<p.source;
     return lines.join('\n');
 }
-inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool processing){
+inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool processing,bool restored=false){
     if(path.isEmpty())return false;
-    bool known=TerrainProfile::load(path,p);
+    bool known=restored || TerrainProfile::load(path,p);
     if(processing && known && p.ready())return true;
     Raster input;
     if(!input.open(path)){
@@ -50,6 +50,12 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool
     auto info=new QLabel(describe(path,m,TerrainProfile{}).section('\n',1));
     info->setTextFormat(Qt::PlainText);info->setWordWrap(true);info->setTextInteractionFlags(Qt::TextSelectableByMouse);
     f->addRow(new QLabel(QFileInfo(path).fileName()));f->addRow(info);
+    if(restored){
+        auto notice=new QLabel(QStringLiteral("来自 terrain.qsar。请核对文件声明、基准、单位和格网。确定将更新本机配置，取消则保持原设置。文件校验不代表格网模型已验证。"));
+        notice->setWordWrap(true);f->addRow(notice);
+        auto location=new QLabel(path);location->setTextFormat(Qt::PlainText);
+        location->setWordWrap(true);f->addRow(QStringLiteral("引用栅格"),location);
+    }
     auto kind=new QComboBox;kind->addItems({"DEM","DSM","DTM"});kind->setCurrentText(p.kind);
     auto source=new QLineEdit(p.source);source->setPlaceholderText(QStringLiteral("来源、版本、采集时间（可选）"));
     f->addRow(QStringLiteral("产品类型"),kind);f->addRow(QStringLiteral("数据来源"),source);
@@ -82,6 +88,15 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool
         p.metres=units->currentIndex()==0?1:units->currentIndex()==1?.3048:1200./3937.;
         p.grid=p.needsGrid()?grid->text().trimmed():QString();
         auto warn=[&](QString msg){QMessageBox::warning(&dlg,QStringLiteral("地形设置"),msg);};
+        if(restored && p.datum!="unknown"){
+            QString declared;
+            if(m.verticalCode=="5773")declared="EGM96";
+            if(m.verticalCode=="3855")declared="EGM2008";
+            if(m.verticalCode=="5737")declared="normal";
+            if(m.vertical=="3D / ellipsoidal")declared="ellipsoid";
+            if(!declared.isEmpty() && declared!=p.datum)
+                return warn(QStringLiteral("设置与文件垂直声明冲突，请复核或选择未知仅显示。"));
+        }
         if(processing && p.datum=="unknown")return warn(QStringLiteral("请先确认高程单位和垂直基准，或取消本次计算"));
         if(p.datum!="unknown"){
             TerrainGrid test;

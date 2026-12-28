@@ -1,17 +1,52 @@
 #pragma once
 #include "algorithms/TerrainGrid.h"
 #include <QScrollArea>
+#include <QVBoxLayout>
+#include "TerrainProducts.h"
 #include <QFormLayout>
 #include <QLabel>
 
 class TerrainMetadataPanel final : public QScrollArea {
 public:
+    terrain::TerrainProducts products;
     QString layerId;
+    QHash<QString,QString> loaded;
+    void forgetLayer(const QString& id){
+        const auto path=loaded.take(id);
+        if(!loaded.values().contains(path))products.forget(path);
+    }
+    QString chooseTerrain(QWidget* parent){
+        QDialog dialog(parent);
+        dialog.setWindowTitle(QStringLiteral("当前地形产品"));
+        auto layout=new QVBoxLayout(&dialog);
+        auto list=new QListWidget;
+        layout->addWidget(list);
+        for(auto it=loaded.cbegin();it!=loaded.cend();++it){
+            const auto product=products.find(it.value());
+            TerrainProfile settings;
+            TerrainProfile::load(it.value(),settings);
+            auto item=new QListWidgetItem(settings.kind+"  ·  "+QFileInfo(it.value()).fileName()+
+                "  ·  "+settings.datum+"\n"+it.value(),list);
+            item->setToolTip(product?product->manifest:QStringLiteral("本机引用"));
+            item->setData(Qt::UserRole,it.key());
+            if(it.key()==layerId)list->setCurrentItem(item);
+        }
+        if(!list->count())layout->addWidget(new QLabel(QStringLiteral("请先导入高程栅格或打开地形产品")));
+        auto buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
+        layout->addWidget(buttons);
+        connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
+        connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+        connect(list,&QListWidget::itemDoubleClicked,&dialog,&QDialog::accept);
+        dialog.resize(630,360);
+        if(dialog.exec()!=QDialog::Accepted || !list->currentItem())return {};
+        return loaded.value(list->currentItem()->data(Qt::UserRole).toString());
+    }
     explicit TerrainMetadataPanel(QWidget* parent):QScrollArea(parent){
         setWidgetResizable(true);setFrameShape(QFrame::NoFrame);display({},{},{},{});
     }
     void display(const QString& id,const QString& path,const terrain::Metadata& m,const TerrainProfile& p){
         layerId=id;
+        if(!id.isEmpty()&&!path.isEmpty())loaded.insert(id,path);
         auto body=new QWidget;
         auto layout=new QFormLayout(body);
         layout->setContentsMargins(6,6,6,6);
@@ -35,6 +70,13 @@ public:
         }
         section(QStringLiteral("地形产品"));
         row(QStringLiteral("文件"),QFileInfo(path).fileName());
+        const auto product=products.find(path);
+        if(product){
+            row(QStringLiteral("产品 ID"),product->id);
+            row(QStringLiteral("清单"),product->manifest);
+            row(QStringLiteral("栅格 SHA-256"),product->digest);
+            row(QStringLiteral("本机状态"),product->profile.json()==p.json()?QStringLiteral("已加载"):QStringLiteral("设置已改变，需另存"));
+        }else row(QStringLiteral("清单"),QStringLiteral("本机栅格，尚未关联清单"));
         row(QStringLiteral("类型"),p.kind+" / "+m.type);
         row(QStringLiteral("数据来源"),p.source);
         row(QStringLiteral("宽 × 高"),QString("%1 × %2").arg(m.w).arg(m.h));
@@ -54,6 +96,20 @@ public:
         if(p.ready())row(QStringLiteral("转椭球高"),p.needsGrid()?p.json()["conversion"].toString():QStringLiteral("仅统一为米"));
         if(p.needsGrid())row(QStringLiteral("改正格网"),p.grid);
         row(QStringLiteral("路径"),path);
+        row(QStringLiteral("旋转项 GT2 / GT4"),QString("%1 / %2").arg(m.gt[2]).arg(m.gt[4]));
+        if(product){
+            section(QStringLiteral("产品质量与历史"));
+            row(QStringLiteral("原始垂直声明"),terrain::TerrainProduct::declaredDatum(product->reference));
+            row(QStringLiteral("掩膜标志"),QString::number(product->quality.maskFlags));
+            row(QStringLiteral("有效覆盖率"),QStringLiteral("未统计"));
+            if(product->reference.epoch>0)row(QStringLiteral("坐标历元"),QString::number(product->reference.epoch,'g',12));
+            if(product->conflict())row(QStringLiteral("基准警告"),QStringLiteral("设置与文件声明冲突，使用前请复核"));
+            for(auto item:product->history){
+                auto entry=item.toObject();
+                row(entry["utc"].toString(),entry["event"].toString()+" · "+entry["software"].toString());
+            }
+        }
+        if(p.needsGrid())row(QStringLiteral("格网状态"),QStringLiteral("未验证模型身份，请人工核实"));
         setWidget(body);
     }
 };

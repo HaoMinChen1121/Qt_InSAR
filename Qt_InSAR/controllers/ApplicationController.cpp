@@ -258,8 +258,30 @@ void ApplicationController::wireConnections()
         const auto originalGroup=groupName;
         for (const QString& f : files) {
             if (f.endsWith(".qsar", Qt::CaseInsensitive)) {
-                QsarProduct qsar = QsarIO::read(f);
                 auto root=stage::read(f);
+                if(root["productType"].toString()=="Terrain" ||
+                   (root.isEmpty() && QFileInfo(f).fileName().compare("terrain.qsar",Qt::CaseInsensitive)==0)){
+                    const auto path=mMainWindow->terrainPanel()->products.restore(mMainWindow,f);
+                    if(path.isEmpty())continue;
+                    bool found=false;
+                    for(auto layer:QgsProject::instance()->mapLayers()){
+                        auto raster=qobject_cast<QgsRasterLayer*>(layer);
+                        if(!raster || QFileInfo(raster->source())!=QFileInfo(path))continue;
+                        TerrainProfile settings;
+                        if(!TerrainProfile::load(path,settings))continue;
+                        raster->setCustomProperty("isTerrain",true);
+                        raster->setCustomProperty("terrainKind",settings.kind);
+                        layerPanel->focusTerrain(layer->id(),settings.kind);
+                        found=true;
+                        break;
+                    }
+                    if(!found && !expandedFiles.contains(path)){
+                        expandedFiles.append(path);
+                        fileGroups.insert(path,QString());
+                    }
+                    continue;
+                }
+                QsarProduct qsar = QsarIO::read(f);
                 if(root["radar"].toBool()){
                     QStringList paths;
                     for(const auto& b:qsar.bands)if(b.layerType!="complex")paths<<b.file;
@@ -490,6 +512,7 @@ void ApplicationController::wireConnections()
             QgsLayerTreeLayer* node = root->findLayer(id);
             QgsLayerTreeNode* parent = node ? node->parent() : nullptr;
             auto panel=mMainWindow->terrainPanel();
+            panel->forgetLayer(id);
             if(panel->layerId==id){panel->display({},{},{},{});mMainWindow->setActiveTerrain({});}
             QgsProject::instance()->removeMapLayer(id);
             layerPanel->onLayerRemoved(id);  // 同步移除 QTreeWidget 项
