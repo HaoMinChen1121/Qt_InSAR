@@ -427,7 +427,11 @@ void ApplicationController::wireConnections()
                 bool visible=!hidden647.contains(path);
                 if(!visible)if(auto node=QgsProject::instance()->layerTreeRoot()->findLayer(layer->id()))
                     node->setItemVisibilityChecked(false);
-                layerPanel->onLayerLoaded(layer->id(), name,
+                QString displayName=name;
+ if(fi.dir().exists("asfdiagnostic.qsar")){
+ QMap<QString,QString> titles={{"difference_mm","本地 − ASF (mm)"},{"pairedlocal_mm","共同基准本地 (mm)"},{"pairedasf_mm","共同基准 ASF (mm)"},{"patchid","异常斑块编号"},{"differencelevel","绝对差等级"},{"candidatecycle","疑似整周异常"}};
+ displayName=titles.value(stem,name);layerType=stem.startsWith("paired")?"配对":stem.endsWith("_mm")?"差值":stem=="differencelevel"?"分级":"异常";}
+ layerPanel->onLayerLoaded(layer->id(), displayName,
                     layerType, groupName,visible);
                 if(isTerrain)layerPanel->focusTerrain(layer->id(),profile.kind);
                 qDebug() << "[InSAR] Layer loaded:" << name;
@@ -451,7 +455,9 @@ void ApplicationController::wireConnections()
         for(auto layer:newLayers){
             auto path=layer->customProperty("phaseReportSource").toString();
             if(!hidden647.contains(path)&&mMainWindow->showPhaseMetadata(path)){
-                layerPanel->activateMap(layer->id());break;
+                layerPanel->activateMap(layer->id());
+ if(QFileInfo(path).dir().exists("asfdiagnostic.qsar")&&mMainWindow->openAsf)mMainWindow->openAsf(QFileInfo(path).absolutePath());
+ break;
             }
         }
         mPendingGroupName.clear();

@@ -210,6 +210,7 @@
     <ClInclude Include="algorithms\ProfileStats.h" />
     <ClInclude Include="algorithms\LosRegion.h" />
     <ClInclude Include="algorithms\AsfDiagnostics.h" />
+    <ClInclude Include="algorithms\AsfReview.h" />
     <ClInclude Include="ui\Deformation\LosDialog.h" />
     <ClInclude Include="ui\Deformation\PointDock.h" />
     <ClInclude Include="ui\Deformation\ProfileDock.h" />

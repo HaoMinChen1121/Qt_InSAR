@@ -1,10 +1,10 @@
 #pragma once
 #include "LosProbe.h"
-#include <atomic>
+#include <QDebug>
 #include <QPointF>
 #include <QRect>
 #include <QRegularExpression>
-#include <QDebug>
+#include <atomic>
 namespace losprobe {
 namespace asf {
 using Grid = QVector<float>;
@@ -268,6 +268,22 @@ inline int level(double v) {
     double a = std::abs(v);
     return a <= .5 ? 1 : a <= 1 ? 2 : a <= 2 ? 3 : a <= 5 ? 4 : a <= 10 ? 5 : a <= 20 ? 6 : 7;
 }
+inline void distribution(Result &r) {
+    QVector<int> bins(102), levels(7);
+    for (float x : r.delta)
+        if (std::isfinite(x)) {
+            ++levels[level(x) - 1];
+            ++bins[x < -5 ? 0 : x >= 5 ? 101 : 1 + int((double(x) + 5) * 10)];
+        }
+    QJsonArray a, b;
+    for (int n : bins)
+        a.append(n);
+    for (int n : levels)
+        b.append(n);
+    r.report["histogram"] = a;
+    r.report["levels"] = b;
+}
+
 inline void run(Result &r, const std::atomic_bool &cancel) {
     auto c = r.cfg;
     QDir dir(c.dir);
@@ -407,6 +423,7 @@ inline void run(Result &r, const std::atomic_bool &cancel) {
                      {"height", r.h}};
     for (auto it = meta.begin(); it != meta.end(); ++it)
         r.report[it.key()] = it.value();
+    distribution(r);
     stage::publish(out, "asfdiagnostic", "ASFDiagnostics", dir.filePath("displacement.qsar"), false, bands,
                    r.report);
     ensure(!cancel, "已取消");

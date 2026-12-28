@@ -1,9 +1,9 @@
 #pragma once
-#include "algorithms/AsfDiagnostics.h"
-#include <QWidget>
-#include <QPainter>
+#include "algorithms/AsfReview.h"
 #include <QMouseEvent>
+#include <QPainter>
 #include <QWheelEvent>
+#include <QWidget>
 #include <functional>
 namespace losprobe {
 namespace asf {
@@ -73,7 +73,7 @@ class View : public QWidget {
     }
     void mousePressEvent(QMouseEvent *e) override {
         drag = e->pos();
-        if (!data || mode == 5)
+        if (!data || mode >= 5)
             return;
         auto pt = pixel(drag);
         if (e->button() == Qt::LeftButton && pt.x() >= 0 && pt.y() >= 0 && pt.x() < data->w &&
@@ -84,7 +84,7 @@ class View : public QWidget {
         }
     }
     void mouseMoveEvent(QMouseEvent *e) override {
-        if (!data || mode == 5)
+        if (!data || mode >= 5)
             return;
         if (e->buttons() & Qt::RightButton) {
             center -= (e->localPos() - drag) / scale();
@@ -105,7 +105,7 @@ class View : public QWidget {
                                                     : "NoData"));
     }
     void wheelEvent(QWheelEvent *e) override {
-        if (!data || mode == 5)
+        if (!data || mode >= 5)
             return;
         auto p = pixel(e->position());
         zoom = qBound(1., zoom * (e->angleDelta().y() > 0 ? 1.35 : 1 / 1.35), 512.);
@@ -118,6 +118,94 @@ class View : public QWidget {
         p.fillRect(rect(), QColor("#e4eaf0"));
         if (!data) {
             p.drawText(rect(), Qt::AlignCenter, "选择本地 LOS 产品波段，加载同影像对的 ASF LOS");
+            return;
+        }
+        if (mode >= 6) {
+            QRectF b(72, 38, width() - 104, height() - 80);
+            if (b.width() < 50 || b.height() < 30)
+                return;
+            p.fillRect(b, Qt::white);
+            QString t = QStringList{"有符号差值 mm · 频率 %（两端为溢出箱）",
+                                    "有符号差值 mm · 累计 %（含两端）",
+                                    "斑块平均高程 m / 均差 mm",
+                                    "斑块平均相干性 / 均差 mm",
+                                    "斑块最近边界距离 px / 最大绝对差 mm",
+                                    "可靠等级 / 全部配对 RMSE mm"}[mode - 6];
+            QVector<QPointF> pts;
+            double lo = 0, hi = 1, a = 0, z = 0;
+            if (mode <= 7) {
+                auto bins = data->report["histogram"].toArray();
+                double sum = 0;
+                for (int i = 0; i < bins.size(); i++) {
+                    double n = bins[i].toInt();
+                    sum += n;
+                    pts << QPointF(-5.05 + i * .1,
+                                   100 * (mode == 7 ? sum : n) / data->report["paired"].toInt());
+                }
+            } else if (mode == 11) {
+                auto g = data->report["groups"].toObject();
+                for (int i = 1; i <= 5; i++) {
+                    auto v = g["grade_" + num(i)].toObject();
+                    if (!v.isEmpty())
+                        pts << QPointF(i, v["rmseMm"].toDouble());
+                }
+            } else
+                for (const auto &v : data->patches) {
+                    double x = mode == 8 ? v.height : mode == 9 ? v.coherence : v.edge;
+                    if (std::isfinite(x))
+                        pts << QPointF(x, mode == 10 ? v.peak : v.mean);
+                }
+            p.drawText(12, 21, t + "   n=" + num(mode <= 7 ? data->report["paired"].toInt() : pts.size()));
+            if (pts.isEmpty()) {
+                p.drawText(b, Qt::AlignCenter, "没有有效样本，请检查辅助数据");
+                return;
+            }
+            lo = hi = pts.first().x();
+            for (auto v : pts) {
+                lo = qMin(lo, v.x());
+                hi = qMax(hi, v.x());
+                a = qMin(a, v.y());
+                z = qMax(z, v.y());
+            }
+            if (mode == 11) {
+                lo = 0;
+                hi = 6;
+            }
+            if (lo == hi) {
+                lo--;
+                hi++;
+            }
+            if (a == z)
+                z++;
+            auto at = [&](double x, double y) {
+                return QPointF(b.left() + (x - lo) / (hi - lo) * b.width(),
+                               b.bottom() - (y - a) / (z - a) * b.height());
+            };
+            int steps = mode == 11 ? 6 : 4;
+            for (int i = 0; i <= steps; i++) {
+                double u = double(i) / steps, x = lo + u * (hi - lo), y = a + u * (z - a);
+                p.setPen(QColor("#cedbe4"));
+                p.drawLine(at(lo, y), at(hi, y));
+                p.setPen(Qt::black);
+                p.drawText(QRectF(0, at(lo, y).y() - 11, 68, 22), Qt::AlignCenter,
+                           QString::number(y, 'g', 4));
+                p.drawText(QRectF(at(x, a).x() - 32, b.bottom() + 4, 64, 22), Qt::AlignCenter,
+                           QString::number(x, 'g', 4));
+            }
+            p.setPen(QPen(QColor("#166498"), 1.6));
+            QPolygonF line;
+            for (auto v : pts) {
+                auto pt = at(v.x(), v.y());
+                if (mode == 7)
+                    line << pt;
+                else if (mode == 6 || mode == 11) {
+                    double w = b.width() / (mode == 6 ? 102 : 12);
+                    p.fillRect(QRectF(pt.x() - w / 2, pt.y(), w, b.bottom() - pt.y()), QColor("#4284b6"));
+                } else
+                    p.drawEllipse(pt, 1.3, 1.3);
+            }
+            if (mode == 7)
+                p.drawPolyline(line);
             return;
         }
         if (mode == 5) {

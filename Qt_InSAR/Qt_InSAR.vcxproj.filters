@@ -71,6 +71,7 @@
     <ClInclude Include="algorithms\ProfileStats.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\LosRegion.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\AsfDiagnostics.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\AsfReview.h"><Filter>algorithms</Filter></ClInclude>
   </ItemGroup>
   <!-- controllers -->
   <ItemGroup>

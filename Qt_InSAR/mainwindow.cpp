@@ -289,20 +289,26 @@ void MainWindow::setActiveTerrain(const QString& path){
 #include <qgsgeometry.h>
 class LosLegend final: public QWidget {
 public:
-    double limit=0;
+    QString band;double limit=0;
     LosLegend(){setMinimumWidth(300);}
     QSize sizeHint()const override{return QSize(310,72);}
     void paintEvent(QPaintEvent*) override{
         QPainter p(this);
         QRect r=rect().adjusted(6,0,-6,0);
         int mid=r.center().y();
+ if(band=="differencelevel"){
+ p.drawText(r.left(),mid-14,"绝对差等级（mm）");
+ QStringList colors={"#13764e","#70ba65","#efd349","#ef882c","#d43136","#9033b5","#45086d"},labels={"≤0.5","≤1","≤2","≤5","≤10","≤20",">20"};
+ for(int i=0;i<7;i++){int w=r.width()/7,x=r.left()+i*w;p.fillRect(x,mid-7,w,13,QColor(colors[i]));p.drawText(QRect(x,mid+6,w,23),Qt::AlignCenter,labels[i]);}return;}
+ if(band=="patchid"||band=="candidatecycle"){p.drawText(r,Qt::AlignCenter,band=="patchid"?"同号八邻域 · 斑块 ID":"疑似整周 · 有符号周数");return;}
+ bool diff=band=="difference_mm";
         QLinearGradient g(r.left(),0,r.right(),0);
         g.setColorAt(0,QColor("#2166ac"));g.setColorAt(.5,Qt::white);g.setColorAt(1,QColor("#b2182b"));
         p.fillRect(r.left(),mid-6,r.width(),12,g);
         auto row=r;row.setBottom(mid-7);
-        p.drawText(row,Qt::AlignLeft|Qt::AlignVCenter,"远离卫星");
-        p.drawText(row,Qt::AlignCenter,"LOS (mm)");
-        p.drawText(row,Qt::AlignRight|Qt::AlignVCenter,"接近卫星");
+        p.drawText(row,Qt::AlignLeft|Qt::AlignVCenter,diff?"本地偏低":"远离卫星");
+        p.drawText(row,Qt::AlignCenter,diff?"本地 − ASF (mm)":"LOS (mm)");
+        p.drawText(row,Qt::AlignRight|Qt::AlignVCenter,diff?"本地偏高":"接近卫星");
         row=r;row.setTop(mid+7);
         QString t=limit>0?QString::number(limit,'g',5):QString();
         p.drawText(row,Qt::AlignLeft|Qt::AlignVCenter,"−"+t);
@@ -311,9 +317,10 @@ public:
     }
 };
 void MainWindow::resetLosView(){
+    asfBand.clear();
     qDeleteAll(burstFrames);burstFrames.clear();burstFiles.clear();
     if(losFrame)losFrame->hide();
-    if(losLegend){losLegend->limit=0;losLegend->update();}
+    if(losLegend){losLegend->band.clear();losLegend->limit=0;losLegend->update();}
 }
 void MainWindow::clearPhaseMetadata(){resetLosView();mPhaseInfo->clear();}
 
@@ -336,7 +343,22 @@ bool MainWindow::showPhaseMetadata(const QString& path){
     bool hadFrames=!burstFrames.isEmpty();
     resetLosView();
     const QFileInfo file(path);
-    if(file.dir().exists("burst.qsar")){
+    if(file.dir().exists("asfdiagnostic.qsar")){
+ asfBand=path;auto dir=file.dir();auto key=file.completeBaseName().toLower();
+ auto q=QDir(asfPath)==dir&&!asfStats.isEmpty()?asfStats:stage::read(dir.filePath("asfdiagnostic_quality.json"));
+ losLegend->band=key;losLegend->limit=key=="difference_mm"?q["thresholdMm"].toDouble(2):35;losLegend->update();
+ mPhaseInfo->clear();
+ auto group=[&](QString title){auto n=new QTreeWidgetItem(mPhaseInfo,QStringList{title});n->setFirstColumnSpanned(true);n->setExpanded(true);return n;};
+ auto root=group("ASF 差异诊断 · 本地减 ASF");
+ auto add=[&](QString k,QString v){auto item=new QTreeWidgetItem(root,QStringList{k,v});item->setToolTip(1,v);};
+ add("当前波段",file.fileName());add("极化",q["polarization"].toString());
+ for(auto kv:QStringList{"配对像元|paired","共同参考|commonReferencePixels","Bias mm|biasMm","MAE mm|maeMm","RMSE mm|rmseMm","绝对差 P95 mm|p95AbsMm","峰值 mm|maxAbsMm","阈值 mm|thresholdMm","超限像元|anomalies","超限面积 km²|areaKm2","斑块|patches","候选|candidates","整周 mm|periodMm"})add(kv.section('|',0,0),q[kv.section('|',1,1)].toVariant().toString());
+ auto bins=q["levels"].toArray();
+ if(bins.size()==7){root=group("绝对差 mm · 像元 / km² / 占比");int j=0;for(QString k:QStringList{"[0, 0.5]","(0.5, 1]","(1, 2]","(2, 5]","(5, 10]","(10, 20]","> 20"}){
+ int n=bins.at(j++).toInt();add(k,QString("%1 / %2 / %3%").arg(n).arg(n*q["pixelAreaKm2"].toDouble(),0,'f',4).arg(100.*n/qMax(1,q["paired"].toInt()),0,'f',3));}}
+ root=group("分组 · 样本数 / RMSE mm");auto g=q["groups"].toObject();for(auto k:g.keys()){auto v=g[k].toObject();add(k,QString("%1 / %2").arg(v["pixels"].toInt()).arg(v["rmseMm"].toDouble(),0,'f',4));}
+ mPhaseDock->show();mPhaseDock->raise();return true;}
+ if(file.dir().exists("burst.qsar")){
         auto dir=file.dir();
         auto stem=file.completeBaseName().section('_',0,-2);
         auto report=stage::read(dir.filePath("burst_quality.json"));
@@ -1169,7 +1191,9 @@ void MainWindow::createCategoryDeformation(SARibbonCategory* page)
     auto profileAction=createAction(tr("形变剖面"),":/icon/icon/folder-stats.svg","actLosProfile");
     tools->addLargeAction(profileAction);
     auto diagnostics=new losprobe::AsfDock(dock,mMapCanvasWidget->mapCanvas(),this,[this](QString f){emit mLayerPanel->layerAddRequested({f});});
-    addDockWidget(Qt::BottomDockWidgetArea,diagnostics);tabifyDockWidget(mMonitorDock,diagnostics);diagnostics->hide();
+    openAsf=[diagnostics](QString dir){diagnostics->reopen(dir);};
+ diagnostics->refresh=[this](QString dir,QJsonObject q){asfPath=dir;asfStats=q;if(!asfBand.isEmpty()&&QFileInfo(asfBand).dir()==QDir(dir))showPhaseMetadata(asfBand);};
+ addDockWidget(Qt::BottomDockWidgetArea,diagnostics);tabifyDockWidget(mMonitorDock,diagnostics);diagnostics->hide();
     auto asfAction=createAction(tr("ASF 差异诊断"),":/icon/icon/folder-stats.svg","actAsfDiagnostics");
     page->addPanel(tr("质量诊断"))->addLargeAction(asfAction);
     connect(asfAction,&QAction::triggered,this,[this,diagnostics]{if(auto t=qobject_cast<QTabWidget*>(centralWidget()))t->setCurrentIndex(0);diagnostics->show();diagnostics->raise();});

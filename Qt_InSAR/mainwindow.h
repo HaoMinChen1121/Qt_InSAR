@@ -1,3 +1,4 @@
+#include <QJsonObject>
 #ifndef MAINWINDOW_H
 #define MAINWINDOW_H
 
@@ -33,10 +34,15 @@ class QDockWidget;
 
 class ApplicationController;
 
+#include <functional>
 class MainWindow : public SARibbonMainWindow
 {
     Q_OBJECT
 public:
+ std::function<void(QString)> openAsf;
+ QString asfPath,asfBand;
+ QJsonObject asfStats;
+
     explicit MainWindow(QWidget* parent = nullptr);
     ~MainWindow();
 
