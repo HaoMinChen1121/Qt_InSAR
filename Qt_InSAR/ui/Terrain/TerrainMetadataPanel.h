@@ -2,6 +2,7 @@
 #include "algorithms/TerrainGrid.h"
 #include <QScrollArea>
 #include "TerrainMetadataModel.h"
+#include "TerrainStatsView.h"
 #include <QToolButton>
 #include <QClipboard>
 #include <QApplication>
@@ -18,11 +19,14 @@
 class TerrainMetadataPanel final : public QWidget {
 public:
     terrain::TerrainProducts products;
+    terrain::ApplyElevation applyElevation;
+    terrain::ElevationChoices styles;
+    QCache<QString,terrain::ElevationStats> statistics{32};
     QString layerId;
     QHash<QString,QString> loaded;
     QHash<QString,QString> captions;
     void forgetLayer(const QString& id){
-        captions.remove(id);
+        captions.remove(id);styles.remove(id);
         const auto path=loaded.take(id);
         if(!loaded.values().contains(path))products.forget(path);
     }
@@ -123,6 +127,8 @@ public:
                 name->setStyleSheet("color:#566b80;");
                 name->setWordWrap(true);
                 form->addWidget(name);
+                if(field.name.size()<=6 && field.value.size()<=9 && !field.value.contains('\n'))
+                    form->setDirection(QBoxLayout::LeftToRight);
                 auto value=new QLabel;
                 value->setTextFormat(Qt::PlainText);
                 value->setText(field.value);
@@ -152,6 +158,11 @@ public:
                 form->addWidget(value);
                 layout->addWidget(line);
                 part.rows.append(Row{line,field.name+"\n"+field.value});
+            }
+            if(title=="高程统计与显示"){
+                auto view=new terrain::TerrainStatsView(path,id,statistics,applyElevation,styles);
+                layout->addWidget(view);
+                part.rows.append(Row{view,"主高程 直方图 色带 拉伸 灰度 分层设色 最小 最大 均值 标准差 有效覆盖率 百分位 P2 P50 P98"});
             }
             sections.append(part);
         }

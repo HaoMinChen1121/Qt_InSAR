@@ -246,6 +246,27 @@ void ApplicationController::wireConnections()
     });
     connect(layerPanel,&LayerPanel::radarActivated,this,[tabs](){if(tabs&&tabs->count()>1)tabs->setCurrentIndex(1);});
     connect(layerPanel,&LayerPanel::radarRemoved,this,[this,tabs](){mMainWindow->clearPhaseMetadata();if(tabs)radarPreview::clear(tabs);});
+    mMainWindow->terrainPanel()->applyElevation=[](const QString& id,const terrain::ElevationRamp& style){
+        auto layer=qobject_cast<QgsRasterLayer*>(QgsProject::instance()->mapLayer(id));
+        if(!layer||!layer->isValid()||!layer->customProperty("isTerrain").toBool()
+            ||layer->customProperty("isTerrainQuality").toBool()||style.colors.size()<2||!(style.a<style.b))return false;
+        auto ramp=new QgsColorRampShader(style.a,style.b);
+        ramp->setColorRampType(Qgis::ShaderInterpolationMethod::Linear);
+        ramp->setClip(false);
+        QList<QgsColorRampShader::ColorRampItem> stops;
+        for(int i=0;i<style.colors.size();++i){
+            const double z=style.a+(style.b-style.a)*(double(i)/(style.colors.size()-1));
+            stops.append(QgsColorRampShader::ColorRampItem(z,style.colors[i],QString::number(z,'g',8)));
+        }
+        ramp->setColorRampItemList(stops);
+        auto shader=new QgsRasterShader(style.a,style.b);
+        shader->setRasterShaderFunction(ramp);
+        auto renderer=new QgsSingleBandPseudoColorRenderer(layer->dataProvider(),1,shader);
+        if(layer->renderer())renderer->setOpacity(layer->renderer()->opacity());
+        layer->setRenderer(renderer);
+        layer->triggerRepaint();
+        return true;
+    };
     connect(layerPanel,&LayerPanel::layerSelectionChanged,this,[tabs](QString){if(tabs)tabs->setCurrentIndex(0);});
     connect(layerPanel,&LayerPanel::layerVisibilityChanged,this,[tabs](QString,bool on){if(tabs&&on)tabs->setCurrentIndex(0);});
     connect(layerPanel, &LayerPanel::layerAddRequested, this,

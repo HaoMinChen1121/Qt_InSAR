@@ -8,7 +8,7 @@ struct TerrainMetadataModel {
     QMap<QString,QVector<Field>> groups;
     QString caption,safety;
     bool blocked=false;
-    QStringList order{"当前质量图层","产品概览","身份与识别依据","来源与产品规范","高程基准",
+    QStringList order{"当前质量图层","产品概览","高程统计与显示","身份与识别依据","来源与产品规范","高程基准",
                       "高程来源与转换","栅格结构","空间参考","辅助质量图层","生产与处理历史",
                       "文件与关联资源","QSAR 清单","产品质量与历史"};
     TerrainMetadataModel(const QString& path,const Metadata& m,const TerrainProfile& p,
@@ -49,6 +49,8 @@ struct TerrainMetadataModel {
         row(QStringLiteral("产品名称"),caption);
         row("产品类型",p.kind);
         row(QStringLiteral("文件"),QFileInfo(path).fileName());
+        section("高程统计与显示");
+        row("统计对象","主高程 · 排除掩膜无效值、NoData 和非有限值");
         section("QSAR 清单");
         if(product){
             row(QStringLiteral("产品 ID"),product->id);
@@ -133,7 +135,7 @@ struct TerrainMetadataModel {
             section(QStringLiteral("产品质量与历史"));
             row(QStringLiteral("原始垂直声明"),terrain::TerrainProduct::declaredDatum(product->reference));
             row(QStringLiteral("掩膜标志"),QString::number(product->quality.maskFlags));
-            row(QStringLiteral("有效覆盖率"),QStringLiteral("未统计"));
+
             if(product->reference.epoch>0)row(QStringLiteral("坐标历元"),QString::number(product->reference.epoch,'g',12));
             if(product->conflict())row(QStringLiteral("基准警告"),QStringLiteral("设置与文件声明冲突，使用前请复核"));
             for(auto item:product->history){
