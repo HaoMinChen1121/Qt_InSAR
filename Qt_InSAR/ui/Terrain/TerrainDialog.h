@@ -26,8 +26,12 @@ inline QString describe(const QString& path,const Metadata& m,const TerrainProfi
 }
 inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool processing,bool restored=false,const QString& choice={}){
     if(path.isEmpty())return false;
+    if(Aw3d30Reader::auxiliary(QFileInfo(path))){
+        QMessageBox::warning(parent,QStringLiteral("AW3D30"),QStringLiteral("MSK 和 STK 是质量图层，请打开同目录的 DSM 主文件。"));
+        return false;
+    }
     bool known=restored || TerrainProfile::load(path,p);
-    const bool named=HgtReader().accepts(QFileInfo(path)) || CopernicusReader().accepts(QFileInfo(path));
+    const bool named=Aw3d30Reader().accepts(QFileInfo(path)) || HgtReader().accepts(QFileInfo(path)) || CopernicusReader().accepts(QFileInfo(path));
     if(processing && known && p.ready() && !named)return true;
     Raster input;
     if(!input.open(path)){
@@ -77,6 +81,8 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool
             report->setStyleSheet("color:#16466b;background:#eaf4fc;padding:6px");
         }
         f->addRow(report);
+        if(!id.qualityLayers.isEmpty())f->addRow(new QLabel(QStringLiteral("MSK 掩膜  %1    STK 叠加次数  %2")
+            .arg(id.qualityLayers["MSK"].toString(),id.qualityLayers["STK"].toString())));
     }
     if(restored){
         auto notice=new QLabel(QStringLiteral("来自 terrain.qsar。请核对文件声明、基准、单位和格网。确定将更新本机配置，取消则保持原设置。文件校验不代表格网模型已验证。"));

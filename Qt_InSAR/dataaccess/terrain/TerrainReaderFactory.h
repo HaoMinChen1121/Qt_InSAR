@@ -1,6 +1,7 @@
 #pragma once
 #include "CopernicusReader.h"
 #include "HgtReader.h"
+#include "Aw3d30Reader.h"
 #include <QDirIterator>
 #include <QSet>
 #include <atomic>
@@ -28,6 +29,7 @@ public:
     static const QVector<ReaderRegistration>& registry(){
         static const CopernicusReader cop;
         static const HgtReader hgt;
+        static const Aw3d30Reader aw;
         static const GenericTerrainReader generic;
         static const QVector<ReaderRegistration> list={
             {&cop,"Copernicus","Copernicus DEM",{"Copernicus_DSM_*_DEM.tif","Copernicus_DSM_*_DEM.tiff"},
@@ -35,6 +37,8 @@ public:
             {&hgt,"HGT","SRTM / NASADEM",{"*.hgt","*.hgt.zip","NASADEM_HGT_*.zip"},
              {{"srtm1","SRTMGL1","SRTMGL1",{}},{"srtm3","SRTMGL3","SRTMGL3",{}},
               {"nasadem","NASADEM","NASADEM_HGT",{}},{"hgt","通用 HGT","HGT",{}}}},
+            {&aw,"AW3D30","ALOS AW3D30",{"ALPSMLC30_*_DSM.tif","ALPSMLC30_*_DSM.tiff"},
+             {{"aw3d30","AW3D30","AW3D30",{}}}},
             {&generic,"generic","通用高程栅格",{"*.tif","*.tiff","*.vrt","*.img","*.asc"},{}}
         };
         return list;

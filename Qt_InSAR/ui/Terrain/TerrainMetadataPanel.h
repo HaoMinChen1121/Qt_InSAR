@@ -98,6 +98,10 @@ public:
                 row(QStringLiteral("规范高程"),info.inferred()?QStringLiteral("%1 正高 · EPSG:%2 · 米（推断）").arg(info.model()).arg(info.spec["verticalEPSG"].toInt()):QStringLiteral("待确认"));
                 row(QStringLiteral("识别依据"),info.passed.join("、"));
                 row(QStringLiteral("处理历史"),QStringLiteral("第三方转换未核实"));
+                if(!info.qualityLayers.isEmpty()){
+                    row(QStringLiteral("MSK 质量掩膜"),info.qualityLayers["MSK"].toString());
+                    row(QStringLiteral("STK 叠加次数"),info.qualityLayers["STK"].toString());
+                }
                 if(!info.assets.isEmpty())row(QStringLiteral("相关文件"),info.assets.join("\n"));
                 if(info.inferred() && (p.kind!=info.spec["surface"].toString() || (p.datum!="unknown" && (p.datum!=info.model()||p.metres!=1))))
                     row(QStringLiteral("配置提醒"),QStringLiteral("本机配置与规范不同，请复核"));

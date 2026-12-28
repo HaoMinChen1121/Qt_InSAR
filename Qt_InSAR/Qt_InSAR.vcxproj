@@ -236,6 +236,7 @@
     <ClInclude Include="dataaccess\terrain\CopernicusReader.h" />
     <ClInclude Include="dataaccess\terrain\HgtReader.h" />
     <ClInclude Include="dataaccess\terrain\HgtImport.h" />
+    <ClInclude Include="dataaccess\terrain\Aw3d30Reader.h" />
     <ClInclude Include="ui\RadarPreview.h" />
     <ClInclude Include="IconManager.h" />
     <ClInclude Include="icons6528\InsarIcon.h" />

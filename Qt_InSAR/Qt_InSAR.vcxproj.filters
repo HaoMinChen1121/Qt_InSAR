@@ -116,6 +116,7 @@
     <ClInclude Include="dataaccess\terrain\CopernicusReader.h"><Filter>dataaccess\terrain</Filter></ClInclude>
     <ClInclude Include="dataaccess\terrain\HgtReader.h"><Filter>dataaccess\terrain</Filter></ClInclude>
     <ClInclude Include="dataaccess\terrain\HgtImport.h"><Filter>dataaccess\terrain</Filter></ClInclude>
+    <ClInclude Include="dataaccess\terrain\Aw3d30Reader.h"><Filter>dataaccess\terrain</Filter></ClInclude>
   </ItemGroup>
   <!-- dataaccess\impl -->
   <ItemGroup>

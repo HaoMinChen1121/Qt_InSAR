@@ -6,7 +6,7 @@
 namespace terrain {
 struct Identification {
     QString reader="generic",tile,format;
-    QJsonObject spec;
+    QJsonObject spec,qualityLayers;
     QStringList passed,errors,assets,hints;
     QStringList compatible;
     QString status(const QString& user={})const{
@@ -29,7 +29,7 @@ struct Identification {
     bool inferred()const{return matched()&&!model().isEmpty();}
     QString title()const{return spec.value("name").toString()+" · "+format+" · "+tile;}
     QJsonObject json(const QString& user={})const{
-        return {{"reader",reader},{"tile",tile},{"format",format},{"specification",spec},
+        return {{"qualityLayers",qualityLayers},{"reader",reader},{"tile",tile},{"format",format},{"specification",spec},
                 {"status",status(user)},{"userProduct",compatible.contains(user)?user:QString()},
                 {"structureMatched",matched()},{"sourceVerified",false},
                 {"compatibleProducts",QJsonArray::fromStringList(compatible)},
