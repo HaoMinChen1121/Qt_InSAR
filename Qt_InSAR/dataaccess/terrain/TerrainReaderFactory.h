@@ -54,6 +54,11 @@ public:
         }
         return QFileInfo(path).completeBaseName();
     }
+    static QString compatibleProduct(const QString& key,const Identification& id){
+        for(const auto& r:registry())if(r.family==id.reader)
+            for(const auto& e:r.entries)if(key==e.key && id.compatible.contains(e.spacing))return e.spacing;
+        return {};
+    }
     static bool acceptsEntry(const QString& key,const Identification& id){
         if(key.isEmpty())return true;
         for(const auto& r:registry())for(const auto& e:r.entries)if(e.key==key)

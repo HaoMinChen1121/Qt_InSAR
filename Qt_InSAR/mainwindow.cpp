@@ -141,13 +141,14 @@ void MainWindow::initUI()
             path=terrain::importHgtIfNeeded(this,path,entry.key);
             if(path.isEmpty()||!mAppController)return;
             terrain::Raster input;
-            if(!input.open(path)||!terrain::TerrainReaderFactory::acceptsEntry(entry.key,
-                    terrain::TerrainReaderFactory::identify(path,input.m))){
-                QMessageBox::warning(this,entry.label,tr("文件与所选规格不匹配，请通过自动识别查看详情。"));
+            if(!input.open(path)){
+                QMessageBox::warning(this,entry.label,tr("无法读取单波段高程栅格，请检查文件格式及坐标系。"));
                 return;
             }
+            QString choice;
+            if(!terrain::confirmProduct(this,entry,terrain::TerrainReaderFactory::identify(path,input.m),input.m,choice))return;
             TerrainProfile profile;
-            if(terrain::configure(this,path,profile,false))mAppController->loadTerrain(path);
+            if(terrain::configure(this,path,profile,false,false,choice))mAppController->loadTerrain(path);
         });
     terrainPanel->addLargeWidget(professional);
     auto folderAction=createAction(tr("打开地形目录"),":/icon/icon/folder-stats.svg","actTerrainDirectory");

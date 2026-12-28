@@ -24,7 +24,7 @@ inline QString describe(const QString& path,const Metadata& m,const TerrainProfi
     if(!p.source.isEmpty())lines<<p.source;
     return lines.join('\n');
 }
-inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool processing,bool restored=false){
+inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool processing,bool restored=false,const QString& choice={}){
     if(path.isEmpty())return false;
     bool known=restored || TerrainProfile::load(path,p);
     const bool named=HgtReader().accepts(QFileInfo(path)) || CopernicusReader().accepts(QFileInfo(path));
@@ -36,6 +36,11 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool
     }
     const auto& m=input.m;
     const auto id=TerrainReaderFactory::identify(path,m);
+    if(!choice.isEmpty()){
+        if(choice!="generic"&&!id.compatible.contains(choice))return false;
+        p.userProduct=choice=="generic"?QString():choice;
+        p.datum="unknown";p.grid.clear();p.metres=1;p.kind="DEM";
+    }
     const bool conflict=id.candidate()&&!id.matched();
     if(conflict && processing){
         QMessageBox::warning(parent,QStringLiteral("地形识别冲突"),id.errors.join("、")+QStringLiteral("。请核实原始产品，本次计算已停止。"));
@@ -68,7 +73,7 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool
             report->setText(QStringLiteral("识别冲突，仅浏览 · ")+id.errors.join("、"));
             report->setStyleSheet("color:#9a3412;background:#fff3dc;padding:6px");
         }else{
-            report->setText(id.title()+(id.inferred()?QStringLiteral("\n%1 · 规范推断为 %2 正高（米），未验证处理历史。").arg(id.spec["surface"].toString(),id.model()):QStringLiteral("\n仅确认 HGT 结构，来源和高程基准待确认。"))+QStringLiteral("\n已核对 ")+id.passed.join("、"));
+            report->setText(id.title()+"\n"+id.confidence(p.userProduct)+(id.hints.isEmpty()?QString():"\n"+id.hints.join("、"))+(id.inferred()?QStringLiteral("\n%1 · 规范推断为 %2 正高（米），未验证处理历史。").arg(id.spec["surface"].toString(),id.model()):QStringLiteral("\n仅确认 HGT 结构，来源和高程基准待确认。"))+QStringLiteral("\n已核对 ")+id.passed.join("、"));
             report->setStyleSheet("color:#16466b;background:#eaf4fc;padding:6px");
         }
         f->addRow(report);
@@ -129,6 +134,7 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool
             TerrainGrid test;
             if(!test.open(path,p))return warn(QStringLiteral("请检查基准及对应的单波段米制改正格网，不能使用 DEM 自身作为格网"));
         }
+        if(!p.userProduct.isEmpty() && p.kind!="DEM")return warn(QStringLiteral("指定的高程产品要求 DEM 类型"));
         if(!p.save(path))return warn(QStringLiteral("无法保存本机配置"));
         dlg.accept();
     });

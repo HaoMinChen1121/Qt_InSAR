@@ -10,15 +10,18 @@
 struct TerrainProfile {
     QString kind="DEM",datum="unknown",grid,source;
     double metres=1;
+    QString userProduct;
     bool needsGrid() const { return datum=="EGM96" || datum=="EGM2008" || datum=="normal"; }
     bool ready() const {
         return (datum=="ellipsoid" || (needsGrid() && !grid.isEmpty()))
             && (metres==1 || metres==0.3048 || metres==1200./3937.);
     }
     QJsonObject json() const {
-        return {{"kind",kind},{"verticalDatum",datum},{"metresPerUnit",metres},{"source",source},
+        QJsonObject obj={{"kind",kind},{"verticalDatum",datum},{"metresPerUnit",metres},{"source",source},
             {"correctionGrid",grid},{"conversion",datum=="ellipsoid"?"identity":datum=="normal"?"h=Hnormal+zeta":
                 needsGrid()?"h=H+N":"unconfirmed"}};
+        if(!userProduct.isEmpty())obj["userProduct"]=userProduct;
+        return obj;
     }
     static QString key(const QString& path){
         QFileInfo f(path);
@@ -39,6 +42,7 @@ struct TerrainProfile {
         if(m.isEmpty())return false;
         p.kind=m["kind"].toString();p.datum=m["verticalDatum"].toString();
         p.metres=m["metresPerUnit"].toDouble();p.grid=m["correctionGrid"].toString();
+        p.userProduct=m["userProduct"].toString();
         p.source=m["source"].toString();
         return true;
     }

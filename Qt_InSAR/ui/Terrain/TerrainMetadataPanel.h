@@ -88,6 +88,9 @@ public:
         if(info.candidate()){
             section(QStringLiteral("专业产品识别"));
             if(info.matched()){
+                row(QStringLiteral("识别状态"),info.confidence(p.userProduct));
+                if(!info.hints.isEmpty())row(QStringLiteral("目录线索"),info.hints.join("、"));
+                if(!info.compatible.isEmpty())row(QStringLiteral("兼容规格"),info.compatible.join(" / "));
                 row(QStringLiteral("产品规格"),info.spec["name"].toString());
                 row(QStringLiteral("组织 / 瓦片"),info.format+" / "+info.tile);
                 row(QStringLiteral("规范来源"),info.reader=="Copernicus"?QStringLiteral("Copernicus · WorldDEM"):info.spec["provider"].toString("待确认"));

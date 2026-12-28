@@ -24,14 +24,43 @@ inline QString importHgtIfNeeded(QWidget* parent,const QString& path,const QStri
         Raster input;
         if(!h.problem.isEmpty()||!input.open(h.source))throw std::runtime_error("无法读取 ZIP 根目录中的单个 HGT");
         auto id=TerrainReaderFactory::identify(path,input.m);
-        if(!id.matched()||!TerrainReaderFactory::acceptsEntry(key,id))
+        if(!id.matched()||(!TerrainReaderFactory::acceptsEntry(key,id)&&TerrainReaderFactory::compatibleProduct(key,id).isEmpty()))
             throw std::runtime_error(("规格不匹配，请核对产品或使用自动识别 "+id.errors.join("、")).toUtf8().constData());
-        auto dest=QFileDialog::getExistingDirectory(parent,QStringLiteral("选择解压位置，将新建子目录 ")+h.container,QFileInfo(path).absolutePath());
+        auto dest=QFileDialog::getExistingDirectory(parent,QStringLiteral("选择解压位置，将新建子目录 ")+h.outputName(),QFileInfo(path).absolutePath());
         if(!dest.isEmpty())return extractHgt(path,dest);
     }catch(const std::exception& ex){
         QMessageBox::warning(parent,QStringLiteral("HGT 导入"),QString::fromUtf8(ex.what()));
     }
     return {};
+}
+inline bool confirmProduct(QWidget* parent,const ProductEntry& entry,const Identification& id,
+                           const Metadata& m,QString& choice){
+    choice.clear();
+    if(TerrainReaderFactory::acceptsEntry(entry.key,id)){
+        if(entry.key=="hgt")choice="generic";
+        return true;
+    }
+    const auto code=TerrainReaderFactory::compatibleProduct(entry.key,id);
+    if(code.isEmpty()){
+        QString reason=id.errors.join("、");
+        if(reason.isEmpty())reason=QStringLiteral("实际识别为 %1，尺寸 %2 × %3。请核对产品标识、分辨率和覆盖范围。")
+            .arg(id.matched()?id.title():QStringLiteral("通用栅格")).arg(m.w).arg(m.h);
+        QMessageBox::warning(parent,entry.label,reason);
+        return false;
+    }
+    QMessageBox box(QMessageBox::Question,entry.label,
+        QStringLiteral("%1 · %2 × %3 · %4″\n网格符合 %5，缺少发行标识。指定产品仅记录用户选择，高程基准仍待确认。")
+        .arg(id.tile).arg(m.w).arg(m.h).arg(id.spec["latitudeArcSeconds"].toInt()).arg(entry.label),
+        QMessageBox::Cancel,parent);
+    box.setTextFormat(Qt::PlainText);
+    if(!id.hints.isEmpty())box.setInformativeText(id.hints.join("、"));
+    auto assign=box.addButton("按 "+entry.label+" 导入",QMessageBox::AcceptRole);
+    auto generic=box.addButton("作为通用 HGT 打开",QMessageBox::ActionRole);
+    box.setDefaultButton(QMessageBox::Cancel);
+    box.exec();
+    if(box.clickedButton()==assign)choice=code;
+    else if(box.clickedButton()==generic)choice="generic";
+    return !choice.isEmpty();
 }
 inline QToolButton* professionalButton(QWidget* parent,const QIcon& icon,
                                         std::function<void(ProductEntry)> select){
@@ -127,7 +156,7 @@ class TerrainDirectory final:public QDialog {
             item->setText(1,id.matched()?id.format:QStringLiteral("通用"));
             if(row.width)item->setText(2,QString("%1 × %2").arg(row.width).arg(row.height));
             item->setText(3,id.inferred()?id.spec.value("model").toString()+QStringLiteral("（推断）"):QStringLiteral("待确认"));
-            item->setText(4,row.selectable()?(id.inferred()?QStringLiteral("已识别"):QStringLiteral("需确认")):row.problem);
+            item->setText(4,row.selectable()?(id.confidence()):row.problem);
             item->setText(5,QDir(folder).relativeFilePath(row.path));
             item->setData(0,Qt::UserRole,row.path);
             for(int c=0;c<6;++c)item->setToolTip(c,row.path+"\n"+row.problem);

@@ -37,7 +37,9 @@ public:
         Raster input;
         require(!p.path.isEmpty() && input.open(p.path),"无法读取单波段地形或空间参考 "+file);
         const auto& m=input.m;
-        p.identification=TerrainReaderFactory::identify(p.path,m).json();
+        const auto identity=TerrainReaderFactory::identify(p.path,m);
+        require(profile.userProduct.isEmpty() || identity.compatible.contains(profile.userProduct),"用户指定产品与当前栅格不兼容");
+        p.identification=identity.json(profile.userProduct);
         p.grid.width=m.w;p.grid.height=m.h;p.grid.registration=m.pixelConvention;
         std::copy_n(m.gt,6,p.grid.affine.begin());
         std::unique_ptr<GDALDataset,decltype(&GDALClose)> ds(
@@ -107,6 +109,7 @@ public:
         auto s=o["profile"].toObject();
         TerrainProfile q;
         q.kind=s["kind"].toString();q.datum=s["verticalDatum"].toString();
+        q.userProduct=s.value("userProduct").toString();
         q.source=s["source"].toString();q.metres=s["metresPerUnit"].toDouble();
         validate(q);
         if(q.metres!=1&&q.metres!=.3048)q.metres=1200./3937.;

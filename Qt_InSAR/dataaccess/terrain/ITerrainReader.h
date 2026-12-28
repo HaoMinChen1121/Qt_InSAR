@@ -7,15 +7,33 @@ namespace terrain {
 struct Identification {
     QString reader="generic",tile,format;
     QJsonObject spec;
-    QStringList passed,errors,assets;
+    QStringList passed,errors,assets,hints;
+    QStringList compatible;
+    QString status(const QString& user={})const{
+        if(!matched())return candidate()?"conflict":"generic";
+        if(compatible.contains(user))return "user";
+        if(inferred())return "inferred";
+        return hints.isEmpty()?"structure":"candidate";
+    }
+    QString confidence(const QString& user={})const{
+        auto s=status(user);
+        if(s=="user")return "用户指定 · "+user+"（来源未核实）";
+        if(s=="candidate")return "目录提示，来源待核实";
+        if(s=="structure")return "仅结构匹配";
+        if(s=="inferred")return "规范推断，来源未核实";
+        return s=="conflict"?"识别冲突":"通用栅格";
+    }
     bool candidate()const{return reader!="generic";}
     bool matched()const{return candidate() && errors.isEmpty() && !spec.isEmpty();}
     QString model()const{return spec.value("model").toString();}
     bool inferred()const{return matched()&&!model().isEmpty();}
     QString title()const{return spec.value("name").toString()+" · "+format+" · "+tile;}
-    QJsonObject json()const{
+    QJsonObject json(const QString& user={})const{
         return {{"reader",reader},{"tile",tile},{"format",format},{"specification",spec},
-                {"status",inferred()?"inferred":matched()?"structure":candidate()?"conflict":"generic"},
+                {"status",status(user)},{"userProduct",compatible.contains(user)?user:QString()},
+                {"structureMatched",matched()},{"sourceVerified",false},
+                {"compatibleProducts",QJsonArray::fromStringList(compatible)},
+                {"directoryEvidence",QJsonArray::fromStringList(hints)},
                 {"checks",QJsonArray::fromStringList(passed)},{"conflicts",QJsonArray::fromStringList(errors)},
                 {"relatedFiles",QJsonArray::fromStringList(assets)}};
     }

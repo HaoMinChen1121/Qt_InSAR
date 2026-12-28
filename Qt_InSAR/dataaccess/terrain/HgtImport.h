@@ -12,7 +12,7 @@ inline QString extractHgt(const QString& zip,const QString& folder){
     const auto id=HgtReader().identify(QFileInfo(zip),raster.m);
     if(!id.matched())throw std::runtime_error(id.errors.join("、").toUtf8().constData());
     QDir dir(folder);
-    auto dest=dir.absoluteFilePath(h.container);
+    auto dest=dir.absoluteFilePath(h.outputName());
     if(QFileInfo::exists(dest))throw std::runtime_error("目标子目录已存在，请另选目录");
     QTemporaryDir stage(dir.absoluteFilePath(".hgt-XXXXXX"));
     if(!stage.isValid())throw std::runtime_error("不能建立临时目录");

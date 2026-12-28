@@ -12,6 +12,10 @@ struct HgtFiles {
     QStringList nearby;
     bool zipped=false;
 
+    QString outputName()const{
+        if(container.endsWith(".hgt",Qt::CaseInsensitive))return container.left(container.size()-4);
+        return container;
+    }
     static HgtFiles locate(const QString& file){
         HgtFiles h;
         QFileInfo f(file);
@@ -76,7 +80,7 @@ public:
         for(const auto& candidate:QStringList{"SRTMGL1","SRTMGL3","NASADEM_HGT"}){
             const bool nasa=candidate=="NASADEM_HGT";
             const auto full=nasa?candidate+"_"+r.tile:r.tile+"."+candidate+".HGT";
-            if(folder==full || folder==candidate || folder==candidate+(nasa?".001":".003")){
+            if(folder==r.tile+"."+candidate || folder==full || folder==candidate || folder==candidate+(nasa?".001":".003")){
                 check(code.isEmpty()||code==candidate,"产品标识一致");
                 code=candidate;
                 r.passed<<(h.zipped?"压缩包命名":"产品目录命名");
@@ -84,7 +88,7 @@ public:
         }
         if(!match.captured(5).isEmpty())r.passed<<"文件产品标识";
         if(h.zipped || folder.startsWith("NASADEM_HGT_") || folder.contains(".SRTMGL"))
-            check(folder==r.tile+".HGT"||folder==r.tile+"."+code+".HGT"||folder=="NASADEM_HGT_"+r.tile,"包名与瓦片一致");
+            check(folder==r.tile+"."+code||folder==r.tile+".HGT"||folder==r.tile+"."+code+".HGT"||folder=="NASADEM_HGT_"+r.tile,"包名与瓦片一致");
         int n=m.w;
         check((n==1201||n==3601)&&m.h==n&&HgtFiles::size(h.source)==2LL*n*n,"行列与字节数");
         check(m.type=="Int16"&&m.hasNoData&&m.noData==-32768&&m.scale==1&&m.offset==0,"Int16 / -32768");
@@ -115,6 +119,20 @@ public:
                 {"reference",nasa?QString("https://doi.org/10.5067/MEaSUREs/NASADEM/NASADEM_HGT.001"):
                  "https://doi.org/10.5067/MEaSUREs/SRTM/"+code+".003"}};
         }else{
+            if(r.errors.isEmpty() && south>=-56 && south<60){
+                if(n==3601)r.compatible<<"SRTMGL1"<<"NASADEM_HGT";
+                else r.compatible<<"SRTMGL3";
+                auto dir=f.absoluteDir();
+                for(int level=0;level<5;++level){
+                    const auto name=dir.dirName().toUpper();
+                    QString hint;
+                    if(name=="SRTM1"||name=="SRTMGL1")hint="SRTMGL1";
+                    if(name=="SRTM3"||name=="SRTMGL3")hint="SRTMGL3";
+                    if(name=="NASADEM"||name=="NASADEM_HGT")hint="NASADEM_HGT";
+                    if(!hint.isEmpty())r.hints<<name+" → "+hint+(r.compatible.contains(hint)?"（候选）":"（分辨率不符）");
+                    if(!dir.cdUp())break;
+                }
+            }
             r.spec={{"name","通用 HGT"},{"spacingCode","HGT"},{"surface","DEM"},
                     {"latitudeArcSeconds",n==1201?3:1},{"horizontalEPSG",4326}};
         }
