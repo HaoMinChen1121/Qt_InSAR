@@ -21,6 +21,7 @@ class QLabel;
 #include "dataaccess/ISarProduct.h"
 #include "dataaccess/annotation/SlcAnnotation.h"
 
+namespace spatial { class PixelProbe; }
 class MainWindow;
 class WorkerManager;
 class QMenu;
@@ -135,6 +136,8 @@ private:
 
     bool mGeoBusy=false;
     QFuture<void> mGeoFuture;
+    QString mProbeId,mProbeSource;
+    std::unique_ptr<spatial::PixelProbe> mProbe;
     spatial::ViewPolicy mViewPolicy;
     bool mWritingProject=false;
     QLabel* mCrsLabel=nullptr;

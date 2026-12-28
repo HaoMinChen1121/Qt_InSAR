@@ -1,4 +1,5 @@
 #pragma once
+#include "domain/spatial/PixelGrid.h"
 #include "dataaccess/terrain/TerrainReaderFactory.h"
 #include <QTemporaryDir>
 #include <QFile>
@@ -56,8 +57,11 @@ struct TerrainProductNode {
             b.path=b.uri=f.absoluteFilePath();b.label=role+" · "+labels[role];
             if(raw&&(info.spec["spacingCode"]!="NASADEM_HGT"||!rawBand(b,m))){issues<<name;continue;}
             Raster r;
-            bool valid=r.open(b.uri)&&r.m.w==m.w&&r.m.h==m.h&&r.m.crs==m.crs&&r.m.pixelConvention==m.pixelConvention;
-            for(int i=0;i<6&&valid;++i)valid=std::abs(m.gt[i]-r.m.gt[i])<1e-9;
+            spatial::PixelGrid grid;
+            bool valid=r.open(b.uri)&&r.m.w==m.w&&r.m.h==m.h&&r.m.pixelConvention==m.pixelConvention&&
+                r.m.referenceModel.declaration.epoch==m.referenceModel.declaration.epoch&&
+                spatial::sameHorizontal(r.m.referenceModel.declaration.nativeWkt,m.referenceModel.declaration.nativeWkt)&&
+                grid.init(m.gt,m.w,m.h)&&grid.aligned(r.m.gt);
             if(valid)bands<<b;
             else issues<<name;
         }

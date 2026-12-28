@@ -1,3 +1,4 @@
+#include "domain/spatial/PixelGrid.h"
 #include <qgssinglebandpseudocolorrenderer.h>
 #include <qgsrastershader.h>
 #include <qgscolorrampshader.h>
@@ -563,6 +564,7 @@ void ApplicationController::wireConnections()
             QgsLayerTreeLayer* node = root->findLayer(id);
             QgsLayerTreeNode* parent = node ? node->parent() : nullptr;
             auto panel=mMainWindow->terrainPanel();
+            if(id==mProbeId){mProbe.reset();mProbeId.clear();}
             panel->forgetLayer(id);
             if(panel->layerId==id){panel->display({},{},{},{});mMainWindow->setActiveTerrain({});}
             QgsProject::instance()->removeMapLayer(id);
@@ -614,20 +616,40 @@ void ApplicationController::wireConnections()
                 auto local=spatial::displayPoint(mapCrs,lyr->crs(),p,&ll.point);
                 if(!local.detail.isEmpty()&&local.detail!=ll.detail)msg+="  "+local.detail;
                 if(!local.ok()){mMainWindow->statusBar()->showMessage(msg,1200);return;}
-                QgsPointXY q(local.point.x,local.point.y);auto r=lyr->extent();
-                if(!r.contains(q)){mMainWindow->statusBar()->showMessage(msg,1200);return;}
-                int x=int(std::floor((q.x()-r.xMinimum())*lyr->width()/r.width()));
-                int y=int(std::floor((r.yMaximum()-q.y())*lyr->height()/r.height()));
-                if(x>=0&&x<lyr->width()&&y>=0&&y<lyr->height()){
-                    bool ok=false;auto val=lyr->dataProvider()->sample(q,1,&ok);
-                    msg+=tr("   %1   行 %2  列 %3   波段1 %4").arg(lyr->name()).arg(y+1).arg(x+1).arg(ok&&std::isfinite(val)?QString::number(val,'g',10):"NoData");
-                    if(ok&&std::isfinite(val)&&lyr->source().contains("_los_")&&lyr->source().endsWith("_mm.tif"))msg+=" mm";
+                const QgsPointXY q(local.point.x,local.point.y);
+                const QString source=lyr->source();
+                if(mProbeId!=lyr->id()||mProbeSource!=source){
+                    mProbe.reset();mProbeId=lyr->id();mProbeSource=source;
+                    if(lyr->providerType()=="gdal"&&QFileInfo(source).isFile()){
+                        auto candidate=std::make_unique<spatial::PixelProbe>();
+                        if(candidate->open(source))mProbe=std::move(candidate);
+                    }
                 }
+                bool numeric=false;
+                if(mProbe){
+                    const auto pixel=mProbe->read(q.x(),q.y());
+                    if(pixel.state!=spatial::SampleState::Outside){
+                        numeric=pixel.state==spatial::SampleState::Valid;
+                        const QString value=numeric?QString::number(pixel.value,'g',10):
+                            (pixel.state==spatial::SampleState::Missing?tr("NoData"):tr("读取失败"));
+                        msg+=tr("   行 %1  列 %2   波段1 %3   %4")
+                             .arg(pixel.row+1).arg(pixel.col+1).arg(value,lyr->name());
+                    }
+                }else if(lyr->extent().contains(q)&&lyr->dataProvider()){
+                    // A provider may expose a warped or GCP preview without a native affine grid.
+                    bool ok=false;
+                    const auto val=lyr->dataProvider()->sample(q,1,&ok);
+                    numeric=ok&&std::isfinite(val);
+                    msg+=tr("   显示采样 %1 · 原始行列不可用   %2")
+                         .arg(numeric?QString::number(val,'g',10):QStringLiteral("NoData"),lyr->name());
+                }
+                if(numeric&&source.contains("_los_")&&source.endsWith("_mm.tif"))msg+=" mm";
             }
         }
         mMainWindow->statusBar()->showMessage(msg,1200);
     });
     connect(layerPanel,&LayerPanel::layerSelectionChanged,this,[this,canvas](const QString& id){
+        if(id!=mProbeId){mProbe.reset();mProbeId.clear();}
         canvas->setProperty("sampleId",id);
         if(id.isEmpty()){mMainWindow->clearPhaseMetadata();return;}
         auto layer=QgsProject::instance()->mapLayer(id);
@@ -1251,6 +1273,7 @@ void ApplicationController::shutdown()
 {
     if (mShuttingDown) return;
     mShuttingDown = true;
+    mProbe.reset();mProbeId.clear();
     mFilterSvc->cancel();mUnwrappingSvc->cancel();mUnwrapFuture.waitForFinished();
     if(mRegistrationFuture.isRunning()){mRegistrationSvc->cancel();mRegistrationFuture.waitForFinished();}
     if(mGeoBusy){mGeocodingSvc->cancel();mGeoFuture.waitForFinished();}

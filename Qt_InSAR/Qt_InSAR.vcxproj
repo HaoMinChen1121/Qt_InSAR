@@ -240,6 +240,7 @@
     <ClInclude Include="domain\spatial\CoordinateService.h" />
     <ClInclude Include="domain\spatial\CanvasTransform.h" />
     <ClInclude Include="domain\spatial\ViewPolicy.h" />
+    <ClInclude Include="domain\spatial\PixelGrid.h" />
     <ClInclude Include="dataaccess\terrain\TerrainStore.h" />
     <ClInclude Include="dataaccess\terrain\ITerrainReader.h" />
     <ClInclude Include="dataaccess\terrain\TerrainReaderFactory.h" />

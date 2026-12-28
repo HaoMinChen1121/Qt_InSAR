@@ -1,3 +1,4 @@
+#include "domain/spatial/PixelGrid.h"
 #include "OverviewWidget.h"
 
 #include <qgsmapcanvas.h>
@@ -28,6 +29,7 @@ void OverviewWidget::setMainCanvas(QgsMapCanvas* canvas)
 
     if (mMainCanvas) {
         connect(mMainCanvas,&QgsMapCanvas::destinationCrsChanged,this,[this]{
+            mDragging=false;unsetCursor();
             mThumbnail=QImage();
             mFullExtent=QgsRectangle();
             update();
@@ -54,6 +56,7 @@ void OverviewWidget::refreshOverview()
     if(mJob){mRefreshPending=true;return;}
     const auto& layers = mMainCanvas->mapSettings().layers();
     if (layers.isEmpty()) {
+        mDragging=false;unsetCursor();
         mThumbnail = QImage();
         mFullExtent = QgsRectangle();
         update();
@@ -61,8 +64,9 @@ void OverviewWidget::refreshOverview()
     }
 
     QgsRectangle fullExtent = mMainCanvas->fullExtent();
-    if (!fullExtent.isFinite() || fullExtent.isEmpty())
-        return;
+    if (!fullExtent.isFinite() || fullExtent.isEmpty()){
+        mThumbnail=QImage();mFullExtent=QgsRectangle();mDragging=false;unsetCursor();update();return;
+    }
 
     // 异步渲染 (避免主线程等待 block()/解码导致 UI 冻结)
     QgsMapSettings settings;
@@ -87,7 +91,7 @@ void OverviewWidget::refreshOverview()
     mJob = job;
     // context=this: 窗口销毁时自动断开, 避免悬挂指针
     connect(job, &QgsMapRendererParallelJob::finished, this,
-        [this, job, fullExtent]() {
+        [this, job, fullExtent=settings.visibleExtent()]() {
             if (mJob == job)
                 mJob = nullptr;
             if(mRefreshPending){
@@ -186,12 +190,15 @@ void OverviewWidget::paintEvent(QPaintEvent* /*event*/)
     painter.drawImage(QRectF(ox, oy, imgW, imgH), mThumbnail);
 
     // 绘制视口矩形框（红色）
+    painter.save();
+    painter.setClipRect(QRectF(ox,oy,imgW,imgH));
     QRectF vr = extentToWidgetRect();
     QPen pen(QColor(230, 50, 50), 2);
     pen.setStyle(Qt::SolidLine);
     painter.setPen(pen);
     painter.setBrush(QColor(230, 50, 50, 30));
     painter.drawRect(vr);
+    painter.restore();
 
     // 外边框
     painter.setPen(QPen(QColor(100, 100, 100), 1));
@@ -205,7 +212,8 @@ void OverviewWidget::mousePressEvent(QMouseEvent* event)
     if (mThumbnail.isNull()) return;
 
     QRectF vr = extentToWidgetRect();
-    if (vr.contains(event->pos())) {
+    auto hit=widgetPointToExtent(event->pos());
+    if (mFullExtent.contains(hit.center()) && vr.contains(event->pos())) {
         mDragging = true;
         mDragStart = event->pos();
         setCursor(Qt::ClosedHandCursor);
@@ -227,22 +235,12 @@ void OverviewWidget::mouseMoveEvent(QMouseEvent* event)
         double geoDx = delta.x() / scale;    // 拖动方向 = 想看的方向
         double geoDy = -delta.y() / scale;   // screen y↓ → geo y↓ (南)
 
-        QgsRectangle newExtent(
-            curExtent.xMinimum() + geoDx,
-            curExtent.yMinimum() + geoDy,
-            curExtent.xMaximum() + geoDx,
-            curExtent.yMaximum() + geoDy
-        );
-
-        // 限制不超出全图
-        if (newExtent.xMinimum() < mFullExtent.xMinimum())
-            newExtent.setXMinimum(mFullExtent.xMinimum());
-        if (newExtent.yMinimum() < mFullExtent.yMinimum())
-            newExtent.setYMinimum(mFullExtent.yMinimum());
-        if (newExtent.xMaximum() > mFullExtent.xMaximum())
-            newExtent.setXMaximum(mFullExtent.xMaximum());
-        if (newExtent.yMaximum() > mFullExtent.yMaximum())
-            newExtent.setYMaximum(mFullExtent.yMaximum());
+        geoDx=spatial::boundedShift(geoDx,curExtent.xMinimum(),curExtent.xMaximum(),
+                                     mFullExtent.xMinimum(),mFullExtent.xMaximum());
+        geoDy=spatial::boundedShift(geoDy,curExtent.yMinimum(),curExtent.yMaximum(),
+                                     mFullExtent.yMinimum(),mFullExtent.yMaximum());
+        QgsRectangle newExtent(curExtent.xMinimum()+geoDx,curExtent.yMinimum()+geoDy,
+                               curExtent.xMaximum()+geoDx,curExtent.yMaximum()+geoDy);
 
         mDragStart = event->pos();
         emit extentChangeRequested(newExtent);
@@ -265,16 +263,15 @@ void OverviewWidget::wheelEvent(QWheelEvent* event)
     if (!mMainCanvas || mFullExtent.isEmpty()) return;
 
     QgsRectangle curExtent = mMainCanvas->extent();
-    double factor = (event->angleDelta().y() > 0) ? 0.8 : 1.25;
-
-    double cx = curExtent.xMinimum() + curExtent.width() / 2.0;
-    double cy = curExtent.yMinimum() + curExtent.height() / 2.0;
-    double newW = curExtent.width() * factor;
-    double newH = curExtent.height() * factor;
-
-    // 限制在 fullExtent 范围内
-    if (newW > mFullExtent.width())  newW = mFullExtent.width();
-    if (newH > mFullExtent.height()) newH = mFullExtent.height();
+    if(curExtent.isEmpty()||!event->angleDelta().y())return;
+    double factor=event->angleDelta().y()>0?0.8:1.25;
+    if(factor>1){
+        double limit=qMax(mFullExtent.width()/curExtent.width(),mFullExtent.height()/curExtent.height());
+        if(limit<=1)return;
+        factor=qMin(factor,limit);
+    }
+    double cx=curExtent.center().x(),cy=curExtent.center().y();
+    double newW=curExtent.width()*factor,newH=curExtent.height()*factor;
 
     QgsRectangle newExtent(
         cx - newW / 2.0, cy - newH / 2.0,
