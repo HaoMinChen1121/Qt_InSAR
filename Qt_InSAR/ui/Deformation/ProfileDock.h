@@ -1,4 +1,5 @@
 #pragma once
+#include "../../IconManager.h"
 #include "PointDock.h"
 #include "ProfilePlot.h"
 #include <QDoubleSpinBox>
@@ -179,7 +180,11 @@ public:
         line=new QgsRubberBand(c,Qgis::GeometryType::Line);line->setColor(QColor("#9422bd"));line->setWidth(3);
         marker=new QgsRubberBand(c,Qgis::GeometryType::Point);marker->setIcon(QgsRubberBand::ICON_CIRCLE);marker->setIconSize(14);marker->setColor(QColor("#ea6700"));marker->setWidth(3);
         auto page=new QWidget;setWidget(page);auto layout=new QVBoxLayout(page);auto row=new QHBoxLayout;layout->addLayout(row);
-        auto button=[&](QString title,std::function<void()> fn){auto b=new QPushButton(title);row->addWidget(b);connect(b,&QPushButton::clicked,this,[this,fn]{guard(fn);});};
+        auto button=[&](QString title,std::function<void()> fn){auto b=new QPushButton(title);
+            if (title == QStringLiteral("DEM")) b->setIcon(IconManager::icon("terrain/mountain"));
+            if (title == QStringLiteral("CSV")) b->setIcon(IconManager::icon("asf/table-export"));
+            if (title == QStringLiteral("PNG")) b->setIcon(IconManager::icon("asf/photo"));
+            row->addWidget(b);connect(b,&QPushButton::clicked,this,[this,fn]{guard(fn);});};
         step->setRange(1,1000000);step->setValue(80);width->setRange(0,100000);width->setValue(320);width->setEnabled(false);
         method->addItems({"单像元","均值","中位数"});
         connect(method,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[this](int i){width->setEnabled(i>0);});

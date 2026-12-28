@@ -86,6 +86,7 @@ int main(int argc, char *argv[])
     sar::gSimdLevel = sar::detectSimdLevel();
     qDebug() << "[SIMD] detected level:" << static_cast<int>(sar::gSimdLevel)
              << "(0=Scalar 1=SSE2 2=AVX2   max=" << static_cast<int>(sar::kMaxSimd) << ")";
+    QCoreApplication::setAttribute(Qt::AA_UseHighDpiPixmaps);
     QgsApplication app(argc, argv, true);
     QCoreApplication::setApplicationVersion(INSAR_VERSION);
     QgsApplication::setApplicationName("InSAR Processor");

@@ -109,6 +109,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <QtRcc Include="Qt_InSAR.qrc" />
+    <QtRcc Include="icons6528\insar.qrc" />
     <None Include="Qt_InSAR.ui" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="mainwindow.cpp" />
@@ -224,6 +225,8 @@
     <ClInclude Include="ui\Terrain\TerrainDialog.h" />
     <ClInclude Include="ui\Terrain\TerrainMetadataPanel.h" />
     <ClInclude Include="ui\RadarPreview.h" />
+    <ClInclude Include="IconManager.h" />
+    <ClInclude Include="icons6528\InsarIcon.h" />
     <ClInclude Include="algorithms\RadarGeocode.h" />
     <ClInclude Include="algorithms\HeightSolver.h" />
     <ClInclude Include="algorithms\QualityUnwrap.h" />

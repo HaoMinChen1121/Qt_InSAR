@@ -1,4 +1,5 @@
 #include "domain/Stage.h"
+#include "../IconManager.h"
 #include <QMessageBox>
 #include <QStyle>
 #include <QShortcut>
@@ -38,7 +39,7 @@ void LayerPanel::setupUI()
         QStringLiteral("QToolBar { spacing: 4px; padding: 2px; }"
                        "QToolButton { padding: 4px; }"));
 
-    mToolbar->addAction(QIcon(":/icon/icon/save.svg"),
+    mToolbar->addAction(IconManager::icon("project/file-import", QIcon(":/icon/icon/save.svg")),
                         QStringLiteral("添加图层"), this, &LayerPanel::onAddLayer);
     mToolbar->addAction(QIcon(":/icon/icon/delete.svg"),
                         QStringLiteral("移除图层"), this, &LayerPanel::onRemoveLayer);
@@ -48,9 +49,9 @@ void LayerPanel::setupUI()
     mToolbar->addAction(QIcon(":/icon/icon/redo.svg"),
                         QStringLiteral("下移"), this, &LayerPanel::onMoveDown);
     mToolbar->addSeparator();
-    mToolbar->addAction(QIcon(":/icon/icon/layout.svg"),
+    mToolbar->addAction(IconManager::icon("map/zoom-in", QIcon(":/icon/icon/layout.svg")),
                         QStringLiteral("缩放到图层"), this, &LayerPanel::onZoomToLayer);
-    mToolbar->addAction(QIcon(":/icon/icon/wordwrap.svg"),
+    mToolbar->addAction(IconManager::icon("map/maximize", QIcon(":/icon/icon/wordwrap.svg")),
                         QStringLiteral("全图"), this, [this]() {
         emit fullExtentRequested();
     });
@@ -165,6 +166,9 @@ void LayerPanel::registerRadar(QString product,QStringList paths,bool activate){
     }
     auto group=new QTreeWidgetItem;
     auto productName=QFileInfo(product).fileName();
+    group->setIcon(1, IconManager::icon(productName=="burst.qsar" ? "sar/radar" :
+        productName=="filtered.qsar" ? "process/filter" :
+        productName=="unwrapped.qsar" ? "process/timeline" : "process/ripple"));
     group->setText(1,(productName=="burst.qsar"?tr("Burst 提取"):productName=="filtered.qsar"?tr("滤波"):productName=="unwrapped.qsar"?tr("解缠"):tr("干涉图"))+" · "+QFileInfo(product).dir().dirName().right(6));group->setText(2,tr("雷达"));
     group->setToolTip(1,product);group->setData(0,RadarRole,product);
     group->setFlags(Qt::ItemIsEnabled|Qt::ItemIsSelectable);
@@ -187,6 +191,7 @@ void LayerPanel::registerRadar(QString product,QStringList paths,bool activate){
                 nodes.insert(stem,node);
             }
             auto item=new QTreeWidgetItem(nodes[stem]);
+            if (!path.contains("_validity.")) item->setIcon(1, IconManager::icon("sar/wave-sine"));
             item->setText(1,path.contains("_validity.")?tr("有效掩膜"):tr("幅度 / 复数"));
             item->setData(0,RadarRole,path);item->setToolTip(1,path);
         }
@@ -392,7 +397,7 @@ void LayerPanel::onContextMenu(const QPoint& pos)
         mTree->setCurrentItem(item);
         auto root=item;while(root->parent())root=root->parent();
         auto product=root->data(0,RadarRole).toString();
-        QAction* exportAction=product.endsWith("burst.qsar")?menu.addAction(tr("导出 Burst 质量包")):nullptr;
+        QAction* exportAction=product.endsWith("burst.qsar")?menu.addAction(IconManager::icon("project/file-export"), tr("导出 Burst 质量包")):nullptr;
         auto remove=menu.addAction(tr("移除雷达产品（保留磁盘文件）"));
         auto choice=menu.exec(mTree->viewport()->mapToGlobal(pos));
         if(choice==remove)onRemoveLayer();
@@ -403,13 +408,13 @@ void LayerPanel::onContextMenu(const QPoint& pos)
         return;
     }
     mTree->setCurrentItem(item);
-    if(item->parent())menu.addAction(tr("仅显示当前波段（本产品）"),this,[this,item]{soloBand(item);});
+    if(item->parent())menu.addAction(IconManager::icon("map/eye"), tr("仅显示当前波段（本产品）"),this,[this,item]{soloBand(item);});
     auto top=item->parent()?item->parent():item;
     if(top->text(1).startsWith(tr("地理编码"))){
         menu.addAction(tr("临时对照 · 下一地理编码产品   F7"),this,[this]{compareMaps();});
-        menu.addAction(tr("恢复对照前可见性   F8"),this,[this]{compareMaps(true);});
+        menu.addAction(IconManager::icon("map/eye"), tr("恢复对照前可见性   F8"),this,[this]{compareMaps(true);});
     }
-    QAction* actZoom = menu.addAction(QStringLiteral("缩放到图层"));
+    QAction* actZoom = menu.addAction(IconManager::icon("map/zoom-in"), QStringLiteral("缩放到图层"));
     menu.addSeparator();
     QAction* actRemove = nullptr;
     QAction* actUp     = menu.addAction(QStringLiteral("上移"));
@@ -423,7 +428,7 @@ void LayerPanel::onContextMenu(const QPoint& pos)
 
     QAction* elevation=nullptr;
     if(!item->parent() && id!="__group__")
-        elevation=menu.addAction(QStringLiteral("DEM / DSM 属性…"));
+        elevation=menu.addAction(IconManager::icon("terrain/mountain"), QStringLiteral("DEM / DSM 属性…"));
     QAction* selected = menu.exec(mTree->viewport()->mapToGlobal(pos));
     if (!selected) return;
 
@@ -450,6 +455,7 @@ QTreeWidgetItem* LayerPanel::ensureGroup(const QString& groupName)
 
     auto* group = new QTreeWidgetItem();
     group->setCheckState(0, Qt::Checked);
+    group->setIcon(1, IconManager::icon("map/stack-2"));
     group->setText(1, groupName);group->setToolTip(1,groupName);
     group->setText(2, QStringLiteral("地图"));
     group->setData(0, Qt::UserRole, "__group__");

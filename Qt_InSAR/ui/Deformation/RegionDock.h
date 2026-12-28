@@ -1,4 +1,5 @@
 #pragma once
+#include "../../IconManager.h"
 #include "PointDock.h"
 #include <QTabBar>
 #include <QScrollArea>
@@ -505,6 +506,11 @@ class Regions : public QDockWidget {
         top->addLayout(row);
         auto button = [&](QString text, std::function<void()> fn) {
             auto b = new QPushButton(text);
+            if (text == QStringLiteral("矩形")) b->setIcon(IconManager::icon("los/rectangle"));
+            if (text == QStringLiteral("多边形")) b->setIcon(IconManager::icon("los/polygon"));
+            if (text == QStringLiteral("CSV")) b->setIcon(IconManager::icon("asf/table-export"));
+            if (text == QStringLiteral("PNG")) b->setIcon(IconManager::icon("asf/photo"));
+            
             row->addWidget(b);
             connect(b, &QPushButton::clicked, this, [this, fn] { guard(fn); });
         };

@@ -17,6 +17,7 @@
 #include "services/IRegistrationService.h"
 #include <QDialogButtonBox>
 #include "mainwindow.h"
+#include "IconManager.h"
 #include "SARibbonBar.h"
 #include "SARibbonButtonGroupWidget.h"
 #include "SARibbonCategory.h"
@@ -603,6 +604,7 @@ QAction* MainWindow::createAction(const QString& text, const QString& iconurl, c
 {
     QAction* act = new QAction(QIcon(iconurl), text, this);
     act->setObjectName(objName);
+    IconManager::apply(act, objName);
     return act;
 }
 

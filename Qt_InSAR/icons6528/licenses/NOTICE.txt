@@ -1,0 +1,8 @@
+Tabler Icons — https://github.com/tabler/tabler-icons
+MIT. Retain the accompanying copyright and license.
+Font-GIS — Jean-Marc Viglino and contributors
+https://github.com/Viglino/font-gis
+SVG: CC BY 4.0 https://creativecommons.org/licenses/by/4.0/
+Changes: resized, recolored, normalized Tabler strokes, removed editor metadata.
+Original paths in mapping.csv. Retain original credit and license files.
+wave-sine: https://raw.githubusercontent.com/tabler/tabler-icons/main/icons/outline/wave-sine.svg (MIT, stroke color and width adjusted)

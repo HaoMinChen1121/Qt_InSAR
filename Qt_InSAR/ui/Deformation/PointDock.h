@@ -1,4 +1,5 @@
 #pragma once
+#include "../../IconManager.h"
 #include "algorithms/LosProbe.h"
 #include <qgsmapcanvas.h>
 #include <qgsmaptoolemitpoint.h>
@@ -209,7 +210,10 @@ public:
         for(int n:{1,3,5,9})window->addItem(QString("%1×%1").arg(n),n);
         shape->addItems({"圆形","方形"});row->addWidget(new QLabel("邻域"));row->addWidget(window);row->addWidget(shape);row->addWidget(diameter);
         auto button=[&](QString name,std::function<void()> fn){
-            auto b=new QPushButton(name);row->addWidget(b);connect(b,&QPushButton::clicked,this,[this,fn]{attempt(fn);});
+            auto b=new QPushButton(name);
+            if (name == QStringLiteral("导出 CSV")) b->setIcon(IconManager::icon("asf/table-export"));
+            if (name == QStringLiteral("保存")) b->setIcon(IconManager::icon("project/device-floppy"));
+            row->addWidget(b);connect(b,&QPushButton::clicked,this,[this,fn]{attempt(fn);});
         };
         button("颜色",[this]{auto v=QColorDialog::getColor(color,this);if(v.isValid())color=v;});
         button("删除",[this]{remove(table->currentRow());});

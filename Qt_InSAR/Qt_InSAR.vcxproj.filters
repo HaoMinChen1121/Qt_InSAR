@@ -33,7 +33,10 @@
   <!-- project root -->
   <ItemGroup>
     <QtRcc Include="Qt_InSAR.qrc" />
+    <QtRcc Include="icons6528\insar.qrc" />
     <None Include="Qt_InSAR.ui" />
+    <ClInclude Include="IconManager.h" />
+    <ClInclude Include="icons6528\InsarIcon.h" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="mainwindow.cpp" />
     <ClCompile Include="ApplicationWidget.cpp" />

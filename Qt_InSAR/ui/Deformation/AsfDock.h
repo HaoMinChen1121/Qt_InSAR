@@ -1,4 +1,5 @@
 #pragma once
+#include "../../IconManager.h"
 #include "AsfView.h"
 #include "PointDock.h"
 #include <QCheckBox>
@@ -334,6 +335,11 @@ class AsfDock : public QDockWidget {
         layout->addLayout(row);
         auto button = [&](QString name, std::function<void()> fn) {
             auto b = new QPushButton(name);
+            if (name == QStringLiteral("新建诊断")) b->setIcon(IconManager::icon("asf/arrows-diff"));
+            if (name == QStringLiteral("高清 PNG")) b->setIcon(IconManager::icon("asf/photo"));
+            if (name == QStringLiteral("质量报告")) b->setIcon(IconManager::icon("asf/report-analytics"));
+            if (name == QStringLiteral("全景")) b->setIcon(IconManager::icon("map/maximize"));
+            
             row->addWidget(b);
             connect(b, &QPushButton::clicked, this, fn);
         };
