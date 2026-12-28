@@ -11,8 +11,10 @@ struct TerrainProfile {
     QString kind="DEM",datum="unknown",grid,source;
     double metres=1;
     QString userProduct;
+    bool gridBlocked=false;
     bool needsGrid() const { return datum=="EGM96" || datum=="EGM2008" || datum=="normal"; }
     bool ready() const {
+        if(gridBlocked && (datum!="ellipsoid"||metres!=1||!grid.isEmpty()))return false;
         return (datum=="ellipsoid" || (needsGrid() && !grid.isEmpty()))
             && (metres==1 || metres==0.3048 || metres==1200./3937.);
     }
@@ -21,6 +23,7 @@ struct TerrainProfile {
             {"correctionGrid",grid},{"conversion",datum=="ellipsoid"?"identity":datum=="normal"?"h=Hnormal+zeta":
                 needsGrid()?"h=H+N":"unconfirmed"}};
         if(!userProduct.isEmpty())obj["userProduct"]=userProduct;
+        if(gridBlocked)obj["gridBlocked"]=true;
         return obj;
     }
     static QString key(const QString& path){
@@ -42,6 +45,7 @@ struct TerrainProfile {
         if(m.isEmpty())return false;
         p.kind=m["kind"].toString();p.datum=m["verticalDatum"].toString();
         p.metres=m["metresPerUnit"].toDouble();p.grid=m["correctionGrid"].toString();
+        p.gridBlocked=m.value("gridBlocked").toBool();
         p.userProduct=m["userProduct"].toString();
         p.source=m["source"].toString();
         return true;

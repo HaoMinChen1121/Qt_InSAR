@@ -37,6 +37,8 @@ public:
         Raster input;
         require(!p.path.isEmpty() && input.open(p.path),"无法读取单波段地形或空间参考 "+file);
         const auto& m=input.m;
+        p.profile.gridBlocked|=m.evidence.protectedHeight();
+        require(m.evidence.allows(profile)&&(!p.profile.gridBlocked||profile.datum=="unknown"||p.profile.ready()),"高程历史冲突或可能重复改正，请以仅显示方式重新导入");
         const auto identity=TerrainReaderFactory::identify(p.path,m);
         require(profile.userProduct.isEmpty() || identity.compatible.contains(profile.userProduct),"用户指定产品与当前栅格不兼容");
         p.identification=identity.json(profile.userProduct);
@@ -70,7 +72,7 @@ public:
             require(previous->digest==p.digest && previous->grid.json()==p.grid.json(),"高程文件已变化，请重新导入");
             p.id=previous->id;p.history=previous->history;
         }
-        auto settings=profile.json();
+        auto settings=p.profile.json();
         settings["correctionGrid"]="";
         if(profile.needsGrid()&&!profile.grid.isEmpty()){
             require(QFileInfo(profile.grid)!=QFileInfo(file),"不能以高程文件作为改正格网");
@@ -109,6 +111,7 @@ public:
         auto s=o["profile"].toObject();
         TerrainProfile q;
         q.kind=s["kind"].toString();q.datum=s["verticalDatum"].toString();
+        q.gridBlocked=s.value("gridBlocked").toBool();
         q.userProduct=s.value("userProduct").toString();
         q.source=s["source"].toString();q.metres=s["metresPerUnit"].toDouble();
         validate(q);
@@ -118,6 +121,8 @@ public:
         const auto last=o["history"].toArray().last().toObject();
         require(last["settings"].toObject()==clean && last["gridSha256"]==o["gridSha256"],"清单配置与最近历史不一致");
         auto p=inspect(path,q);
+        if(o["identification"].toObject()["reader"]=="ASF")
+            require(p.identification==o["identification"].toObject(),"ASF 元数据或转换历史已变化，请重新核实");
         require(o["grid"].toObject()==p.grid.json() && o["band"].toObject()==p.band &&
                 o["quality"].toObject()==p.quality.json() && o["currentVerticalReference"]==q.datum &&
                 o["sourceVerticalReference"]==TerrainProduct::declaredDatum(p.reference),"栅格或基准信息不一致");

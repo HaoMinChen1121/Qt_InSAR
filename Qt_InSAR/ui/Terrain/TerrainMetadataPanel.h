@@ -85,6 +85,13 @@ public:
         row(QStringLiteral("宽 × 高"),QString("%1 × %2").arg(m.w).arg(m.h));
         row(QStringLiteral("无效值"),m.hasNoData?QString::number(m.noData,'g',12):QString());
         row(QStringLiteral("比例 / 偏移"),QString("%1 / %2").arg(m.scale).arg(m.offset));
+        if(!m.evidence.family.isEmpty()||m.evidence.protectedHeight()||m.evidence.orthometric||m.evidence.bad||!m.evidence.source.isEmpty()){
+            section(QStringLiteral("高程来源与转换"));
+            row(QStringLiteral("原始 DEM"),m.evidence.source.isEmpty()?QStringLiteral("未声明"):m.evidence.source);
+            row(QStringLiteral("处理历史"),m.evidence.history());
+            row(QStringLiteral("改正格网"),p.gridBlocked||m.evidence.protectedHeight()||m.evidence.conflict()?"禁止叠加":"须核实");
+            if(!m.evidence.notes.isEmpty())row(QStringLiteral("记录"),m.evidence.notes.join("、"));
+        }
         if(info.candidate()){
             section(QStringLiteral("专业产品识别"));
             if(info.matched()){
@@ -97,7 +104,7 @@ public:
                 row(QStringLiteral("标准地表"),info.inferred()?info.spec["surface"].toString():QStringLiteral("待确认"));
                 row(QStringLiteral("规范高程"),info.inferred()?QStringLiteral("%1 正高 · EPSG:%2 · 米（推断）").arg(info.model()).arg(info.spec["verticalEPSG"].toInt()):QStringLiteral("待确认"));
                 row(QStringLiteral("识别依据"),info.passed.join("、"));
-                row(QStringLiteral("处理历史"),QStringLiteral("第三方转换未核实"));
+                if(info.reader!="ASF")row(QStringLiteral("处理历史"),QStringLiteral("第三方转换未核实"));
                 if(!info.qualityLayers.isEmpty()){
                     row(QStringLiteral("MSK 质量掩膜"),info.qualityLayers["MSK"].toString());
                     row(QStringLiteral("STK 叠加次数"),info.qualityLayers["STK"].toString());

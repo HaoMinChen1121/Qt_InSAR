@@ -228,6 +228,7 @@
     <ClInclude Include="ui\Terrain\TerrainDirectory.h" />
     <ClInclude Include="domain\terrain\TerrainProduct.h" />
     <ClInclude Include="domain\terrain\TerrainSpecifications.h" />
+    <ClInclude Include="domain\terrain\HeightEvidence.h" />
     <ClInclude Include="domain\spatial\SpatialReference.h" />
     <ClInclude Include="domain\spatial\RasterGrid.h" />
     <ClInclude Include="dataaccess\terrain\TerrainStore.h" />
@@ -237,6 +238,7 @@
     <ClInclude Include="dataaccess\terrain\HgtReader.h" />
     <ClInclude Include="dataaccess\terrain\HgtImport.h" />
     <ClInclude Include="dataaccess\terrain\Aw3d30Reader.h" />
+    <ClInclude Include="dataaccess\terrain\AsfReader.h" />
     <ClInclude Include="ui\RadarPreview.h" />
     <ClInclude Include="IconManager.h" />
     <ClInclude Include="icons6528\InsarIcon.h" />

@@ -1,5 +1,5 @@
 #pragma once
-#include "domain/terrain/TerrainProfile.h"
+#include "domain/terrain/HeightEvidence.h"
 #include <gdal_priv.h>
 #include <ogr_spatialref.h>
 #include <memory>
@@ -12,6 +12,7 @@
 // Each processing worker owns its dataset, transforms and bounded LRU.
 namespace terrain {
 struct Metadata {
+    HeightEvidence evidence;
     QString xyUnit,crs,unit,vertical,verticalCode,type,pixelConvention;
     int w=0,h=0;
     double gt[6]{},scale=1,offset=0,noData=0;
@@ -101,6 +102,17 @@ public:
         m.type=str(GDALGetDataTypeName(b->GetRasterDataType()));
         m.pixelConvention=str(ds->GetMetadataItem("AREA_OR_POINT"));
         m.unit=str(b->GetUnitType());m.scale=b->GetScale();m.offset=b->GetOffset();
+        m.evidence=HeightEvidence{};
+        auto& ev=m.evidence;
+        ev.read(path);
+        for(auto tag:{"DEM_SOURCE","VERTICAL_DATUM","HEIGHT_REFERENCE","GEOID_CORRECTION","GEOID_CORRECTION_APPLIED"}){
+            ev.field(tag,str(ds->GetMetadataItem(tag)));
+            ev.field(tag,str(b->GetMetadataItem(tag)));
+        }
+        if(m.vertical=="3D / ellipsoidal")ev.ellipsoid=true;
+        else if(!m.vertical.isEmpty()||!m.verticalCode.isEmpty())ev.orthometric=true;
+        const bool nonMetric=!m.unit.isEmpty()&&!QStringList{"m","metre","meter","meters","metres"}.contains(m.unit.trimmed().toLower());
+        if(ev.protectedHeight()&&(nonMetric||m.scale!=1||m.offset!=0))ev.bad=true;
         int has=0;m.noData=b->GetNoDataValue(&has);m.hasNoData=has!=0;
         OGRSpatialReference earth;
         if(earth.importFromEPSG(4978)!=OGRERR_NONE)return false;
@@ -154,7 +166,7 @@ public:
         dem.reset();grid.reset();valid=missing=missingGrid=0;profile=p;
         if(!p.ready())return false;
         auto input=std::make_unique<terrain::Raster>();
-        if(!input->open(path,map))return false;
+        if(!input->open(path,map)||!input->m.evidence.allows(p))return false;
         if(p.needsGrid()){
             if(path==p.grid || (QFileInfo(path).exists() && QFileInfo(path)==QFileInfo(p.grid)))return false;
             grid=std::make_unique<terrain::Raster>();

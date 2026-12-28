@@ -2,6 +2,7 @@
 #include "CopernicusReader.h"
 #include "HgtReader.h"
 #include "Aw3d30Reader.h"
+#include "AsfReader.h"
 #include <QDirIterator>
 #include <QSet>
 #include <atomic>
@@ -30,6 +31,7 @@ public:
         static const CopernicusReader cop;
         static const HgtReader hgt;
         static const Aw3d30Reader aw;
+        static const AsfReader asf;
         static const GenericTerrainReader generic;
         static const QVector<ReaderRegistration> list={
             {&cop,"Copernicus","Copernicus DEM",{"Copernicus_DSM_*_DEM.tif","Copernicus_DSM_*_DEM.tiff"},
@@ -39,12 +41,15 @@ public:
               {"nasadem","NASADEM","NASADEM_HGT",{}},{"hgt","通用 HGT","HGT",{}}}},
             {&aw,"AW3D30","ALOS AW3D30",{"ALPSMLC30_*_DSM.tif","ALPSMLC30_*_DSM.tiff"},
              {{"aw3d30","AW3D30","AW3D30",{}}}},
+            {&asf,"ASF","ASF DEM",{"*_dem.tif","*_dem.tiff","*.dem.tif","*.dem.tiff"},
+             {{"asf","ASF DEM","ASF",{}}}},
             {&generic,"generic","通用高程栅格",{"*.tif","*.tiff","*.vrt","*.img","*.asc"},{}}
         };
         return list;
     }
     static Identification identify(const QString& path,const Metadata& m){
         QFileInfo file(path);
+        if(!m.evidence.family.isEmpty())return AsfReader().identify(file,m);
         for(const auto& r:registry())if(r.reader->accepts(file))return r.reader->identify(file,m);
         return {};
     }
@@ -75,7 +80,7 @@ public:
         QStringList paths;
         for(const auto& r:registry())if(!r.entries.isEmpty())
             for(auto dir:{QDir(folder),QDir(QDir(folder).filePath("DEM"))})
-                for(const auto& name:dir.entryList(r.patterns,QDir::Files))paths<<dir.absoluteFilePath(name);
+                for(const auto& name:dir.entryList(r.patterns,QDir::Files))if(r.reader->accepts(QFileInfo(dir,name)))paths<<dir.absoluteFilePath(name);
         paths.removeDuplicates();
         return paths;
     }

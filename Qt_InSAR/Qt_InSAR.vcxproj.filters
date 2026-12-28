@@ -117,6 +117,7 @@
     <ClInclude Include="dataaccess\terrain\HgtReader.h"><Filter>dataaccess\terrain</Filter></ClInclude>
     <ClInclude Include="dataaccess\terrain\HgtImport.h"><Filter>dataaccess\terrain</Filter></ClInclude>
     <ClInclude Include="dataaccess\terrain\Aw3d30Reader.h"><Filter>dataaccess\terrain</Filter></ClInclude>
+    <ClInclude Include="dataaccess\terrain\AsfReader.h"><Filter>dataaccess\terrain</Filter></ClInclude>
   </ItemGroup>
   <!-- dataaccess\impl -->
   <ItemGroup>
@@ -213,6 +214,7 @@
     <ClInclude Include="domain\terrain\TerrainProfile.h"><Filter>domain\terrain</Filter></ClInclude>
     <ClInclude Include="domain\terrain\TerrainProduct.h"><Filter>domain\terrain</Filter></ClInclude>
     <ClInclude Include="domain\terrain\TerrainSpecifications.h"><Filter>domain\terrain</Filter></ClInclude>
+    <ClInclude Include="domain\terrain\HeightEvidence.h"><Filter>domain\terrain</Filter></ClInclude>
   </ItemGroup>
   <!-- preprocess -->
   <ItemGroup>

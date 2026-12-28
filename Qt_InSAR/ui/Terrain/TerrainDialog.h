@@ -31,8 +31,7 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool
         return false;
     }
     bool known=restored || TerrainProfile::load(path,p);
-    const bool named=Aw3d30Reader().accepts(QFileInfo(path)) || HgtReader().accepts(QFileInfo(path)) || CopernicusReader().accepts(QFileInfo(path));
-    if(processing && known && p.ready() && !named)return true;
+
     Raster input;
     if(!input.open(path)){
         QMessageBox::warning(parent,QStringLiteral("地形数据"),QStringLiteral("需要有水平坐标系和仿射参数的单波段高程栅格。请检查文件和 PROJ 数据目录。\n")+path);
@@ -45,12 +44,16 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool
         p.userProduct=choice=="generic"?QString():choice;
         p.datum="unknown";p.grid.clear();p.metres=1;p.kind="DEM";
     }
-    const bool conflict=id.candidate()&&!id.matched();
+    const auto& history=m.evidence;
+    p.gridBlocked|=history.protectedHeight();
+    if(!history.allows(p)||(p.gridBlocked&&!p.ready())){p.datum="unknown";p.grid.clear();}
+    const bool conflict=history.conflict()||(id.candidate()&&!id.matched());
+    if(id.reader=="ASF"&&p.source.isEmpty())p.source="ASF "+history.family+" · "+history.source;
     if(conflict && processing){
-        QMessageBox::warning(parent,QStringLiteral("地形识别冲突"),id.errors.join("、")+QStringLiteral("。请核实原始产品，本次计算已停止。"));
+        QMessageBox::warning(parent,QStringLiteral("地形识别冲突"),(history.conflict()?history.history():id.errors.join("、"))+QStringLiteral("。请核实原始产品，本次计算已停止。"));
         return false;
     }
-    if(processing && known && p.ready() && id.matched() && (!id.inferred() || (p.datum==id.model() && p.metres==1)))return true;
+    if(processing && known && p.ready() && (!id.candidate()||id.matched()) && (!id.inferred() || (p.datum==id.model() && p.metres==1)))return true;
     if(id.inferred() && p.source.trimmed().isEmpty())p.source=id.title()+QStringLiteral("（规格推断）");
     if(!known){
         if(!conflict && QFileInfo(path).baseName().contains("DSM",Qt::CaseInsensitive))p.kind="DSM";
@@ -62,7 +65,7 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool
         if(m.unit.toLower().contains("ft") || m.unit.toLower().contains("foot") || m.unit.toLower().contains("feet"))
             p.metres=m.unit.contains("us",Qt::CaseInsensitive)?1200./3937.:.3048;
     }
-    if(conflict || (!known && id.matched())){p.datum="unknown";p.grid.clear();}
+    if(conflict || (!known && (id.matched()||p.gridBlocked))){p.datum="unknown";p.grid.clear();}
     QDialog dlg(parent);
     dlg.setWindowTitle(QStringLiteral("DEM / DSM · 高程设置"));
     auto f=new QFormLayout(&dlg);
@@ -73,7 +76,9 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool
         auto report=new QLabel;
         report->setTextFormat(Qt::PlainText);
         report->setWordWrap(true);
-        if(conflict){
+        if(id.reader=="ASF"){
+            report->setText(id.title()+"\n原始 DEM  "+(history.source.isEmpty()?QStringLiteral("未声明"):history.source)+"\n"+history.history()+"\n"+history.notes.join("、"));
+        }else if(conflict){
             report->setText(QStringLiteral("识别冲突，仅浏览 · ")+id.errors.join("、"));
             report->setStyleSheet("color:#9a3412;background:#fff3dc;padding:6px");
         }else{
@@ -100,6 +105,7 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool
     datum->addItem(QStringLiteral("EGM96 正高 + N"),"EGM96");
     datum->addItem(QStringLiteral("EGM2008 正高 + N"),"EGM2008");
     datum->addItem(QStringLiteral("正常高 + 高程异常 ζ"),"normal");
+    if(p.gridBlocked||conflict)while(datum->count()>(conflict?1:2))datum->removeItem(datum->count()-1);
     datum->setCurrentIndex(qMax(0,datum->findData(p.datum)));
     auto units=new QComboBox;
     units->addItems({QStringLiteral("米"),QStringLiteral("国际英尺"),QStringLiteral("美国测量英尺")});
@@ -123,6 +129,7 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool
         p.metres=units->currentIndex()==0?1:units->currentIndex()==1?.3048:1200./3937.;
         p.grid=p.needsGrid()?grid->text().trimmed():QString();
         auto warn=[&](QString msg){QMessageBox::warning(&dlg,QStringLiteral("地形设置"),msg);};
+        if(!history.allows(p))return warn(QStringLiteral("与当前高程声明或转换历史冲突"));
         if(restored && p.datum!="unknown"){
             QString declared;
             if(m.verticalCode=="5773")declared="EGM96";
