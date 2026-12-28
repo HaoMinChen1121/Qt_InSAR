@@ -121,8 +121,17 @@ public:
         const auto last=o["history"].toArray().last().toObject();
         require(last["settings"].toObject()==clean && last["gridSha256"]==o["gridSha256"],"清单配置与最近历史不一致");
         auto p=inspect(path,q);
-        if(o["identification"].toObject()["reader"]=="ASF")
-            require(p.identification==o["identification"].toObject(),"ASF 元数据或转换历史已变化，请重新核实");
+        auto oldId=o["identification"].toObject();
+        if(oldId["reader"]=="ASF"){
+            auto oldEv=oldId["specification"].toObject()["heightEvidence"].toObject();
+            if(oldEv.contains("parser"))require(p.identification==oldId,"ASF 元数据或转换历史已变化，请重新核实");
+            else{
+                auto now=p.identification["specification"].toObject()["heightEvidence"].toObject();
+                auto hashes=now["sidecarSha256"].toObject();
+                for(auto key:hashes.keys())if(key.endsWith(".log"))hashes.remove(key);
+                require(now["family"]==oldEv["family"]&&hashes==oldEv["sidecarSha256"].toObject(),"旧版 ASF 配套文件不一致");
+            }
+        }
         require(o["grid"].toObject()==p.grid.json() && o["band"].toObject()==p.band &&
                 o["quality"].toObject()==p.quality.json() && o["currentVerticalReference"]==q.datum &&
                 o["sourceVerticalReference"]==TerrainProduct::declaredDatum(p.reference),"栅格或基准信息不一致");

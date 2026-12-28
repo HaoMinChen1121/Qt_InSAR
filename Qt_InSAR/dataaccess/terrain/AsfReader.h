@@ -7,10 +7,17 @@ public:
     Identification identify(const QFileInfo& f,const Metadata& m)const override{
         Identification r;
         const auto& h=m.evidence;
-        r.reader="ASF";r.format=h.family;r.tile=h.scene.right(12);
-        r.spec={{"name","ASF DEM"},{"provider","ASF DAAC"},{"surface","DEM"},{"spacingCode","ASF"},
+        r.reader="ASF";r.format=h.family;r.tile=h.details.value("产品 ID").toString(h.scene.section('_',-1));
+        const auto parts=h.scene.split('_');
+        QString caption;
+        if(!h.details.isEmpty()&&h.details.contains("规格"))
+            caption=h.details["规格"].toString()+" · "+h.details["获取时间 UTC"].toString().left(8);
+        else if(h.family=="HyP3 InSAR"&&parts.size()>2)
+            caption="InSAR · "+parts[1].left(8)+" / "+parts[2].left(8);
+        r.spec={{"caption",caption},{"name","ASF DEM"},{"provider","ASF DAAC"},{"surface","DEM"},{"spacingCode","ASF"},
                 {"unit","m"},{"ruleVersion","6.6.2.6"},{"heightEvidence",h.json()}};
         r.assets=h.files;
+        if(h.completed)r.passed<<"场景日志和格网读取完成";
         r.passed<<"场景命名"<<"单波段空间栅格";
         if(h.family.isEmpty()||!f.suffix().startsWith("tif",Qt::CaseInsensitive))r.errors<<"需要 ASF DEM TIFF";
         if(h.conflict())r.errors<<h.history();

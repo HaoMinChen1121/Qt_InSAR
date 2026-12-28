@@ -11,13 +11,14 @@ struct Identification {
     QStringList compatible;
     QString status(const QString& user={})const{
         if(!matched())return candidate()?"conflict":"generic";
-        if(reader=="ASF")return "asfCandidate";
+        if(reader=="ASF")return spec["heightEvidence"].toObject()["completed"].toBool()?"asfLog":"asfCandidate";
         if(compatible.contains(user))return "user";
         if(inferred())return "inferred";
         return hints.isEmpty()?"structure":"candidate";
     }
     QString confidence(const QString& user={})const{
         auto s=status(user);
+        if(s=="asfLog")return "场景匹配，日志记录已改正";
         if(s=="asfCandidate")return "ASF 候选，转换历史需核实";
         if(s=="user")return "用户指定 · "+user+"（来源未核实）";
         if(s=="candidate")return "目录提示，来源待核实";

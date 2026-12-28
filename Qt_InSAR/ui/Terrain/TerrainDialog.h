@@ -48,7 +48,8 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool
     p.gridBlocked|=history.protectedHeight();
     if(!history.allows(p)||(p.gridBlocked&&!p.ready())){p.datum="unknown";p.grid.clear();}
     const bool conflict=history.conflict()||(id.candidate()&&!id.matched());
-    if(id.reader=="ASF"&&p.source.isEmpty())p.source="ASF "+history.family+" · "+history.source;
+    if(id.reader=="ASF"&&(p.source.isEmpty()||p.source.trimmed()=="ASF "+history.family+" ·"))
+        p.source="ASF "+history.family+(history.source.isEmpty()?QString():" · "+history.source);
     if(conflict && processing){
         QMessageBox::warning(parent,QStringLiteral("地形识别冲突"),(history.conflict()?history.history():id.errors.join("、"))+QStringLiteral("。请核实原始产品，本次计算已停止。"));
         return false;

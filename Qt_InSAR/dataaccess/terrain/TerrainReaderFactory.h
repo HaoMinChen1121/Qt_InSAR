@@ -55,6 +55,8 @@ public:
     }
     static QString shortName(const QString& path,const Identification& id){
         if(id.matched()){
+            const auto label=id.spec.value("caption").toString();
+            if(!label.isEmpty())return label;
             for(const auto& r:registry())if(r.family==id.reader)
                 for(const auto& e:r.entries)
                     if(!e.spacing.isEmpty() && id.spec.value("spacingCode").toString()==e.spacing)

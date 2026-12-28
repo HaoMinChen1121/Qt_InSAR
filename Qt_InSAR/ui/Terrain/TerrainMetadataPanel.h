@@ -89,6 +89,8 @@ public:
             section(QStringLiteral("高程来源与转换"));
             row(QStringLiteral("原始 DEM"),m.evidence.source.isEmpty()?QStringLiteral("未声明"):m.evidence.source);
             row(QStringLiteral("处理历史"),m.evidence.history());
+            for(auto it=m.evidence.details.constBegin();it!=m.evidence.details.constEnd();++it)
+                row(it.key(),it.value().toString());
             row(QStringLiteral("改正格网"),p.gridBlocked||m.evidence.protectedHeight()||m.evidence.conflict()?"禁止叠加":"须核实");
             if(!m.evidence.notes.isEmpty())row(QStringLiteral("记录"),m.evidence.notes.join("、"));
         }
@@ -101,8 +103,8 @@ public:
                 row(QStringLiteral("产品规格"),info.spec["name"].toString());
                 row(QStringLiteral("组织 / 瓦片"),info.format+" / "+info.tile);
                 row(QStringLiteral("规范来源"),info.reader=="Copernicus"?QStringLiteral("Copernicus · WorldDEM"):info.spec["provider"].toString("待确认"));
-                row(QStringLiteral("标准地表"),info.inferred()?info.spec["surface"].toString():QStringLiteral("待确认"));
-                row(QStringLiteral("规范高程"),info.inferred()?QStringLiteral("%1 正高 · EPSG:%2 · 米（推断）").arg(info.model()).arg(info.spec["verticalEPSG"].toInt()):QStringLiteral("待确认"));
+                row(QStringLiteral("标准地表"),(info.inferred()||info.reader=="ASF")?info.spec["surface"].toString():QStringLiteral("待确认"));
+                row(QStringLiteral("规范高程"),m.evidence.completed?QStringLiteral("椭球高（日志）"):info.inferred()?QStringLiteral("%1 正高 · EPSG:%2 · 米（推断）").arg(info.model()).arg(info.spec["verticalEPSG"].toInt()):QStringLiteral("待确认"));
                 row(QStringLiteral("识别依据"),info.passed.join("、"));
                 if(info.reader!="ASF")row(QStringLiteral("处理历史"),QStringLiteral("第三方转换未核实"));
                 if(!info.qualityLayers.isEmpty()){
