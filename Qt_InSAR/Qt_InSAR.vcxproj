@@ -225,6 +225,7 @@
     <ClInclude Include="ui\Terrain\TerrainDialog.h" />
     <ClInclude Include="ui\Terrain\TerrainMetadataPanel.h" />
     <ClInclude Include="ui\Terrain\TerrainProducts.h" />
+    <ClInclude Include="ui\Terrain\TerrainDirectory.h" />
     <ClInclude Include="domain\terrain\TerrainProduct.h" />
     <ClInclude Include="domain\terrain\TerrainSpecifications.h" />
     <ClInclude Include="domain\spatial\SpatialReference.h" />

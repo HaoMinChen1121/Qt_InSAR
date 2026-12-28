@@ -45,7 +45,7 @@ public:
     explicit TerrainMetadataPanel(QWidget* parent):QScrollArea(parent){
         setWidgetResizable(true);setFrameShape(QFrame::NoFrame);display({},{},{},{});
     }
-    void display(const QString& id,const QString& path,const terrain::Metadata& m,const TerrainProfile& p){
+    void display(const QString& id,const QString& path,const terrain::Metadata& m,const TerrainProfile& p,const terrain::Identification* known=nullptr){
         layerId=id;
         if(!id.isEmpty()&&!path.isEmpty())loaded.insert(id,path);
         auto body=new QWidget;
@@ -79,7 +79,7 @@ public:
             row(QStringLiteral("栅格 SHA-256"),product->digest);
             row(QStringLiteral("本机状态"),product->profile.json()==p.json()?QStringLiteral("已加载"):QStringLiteral("设置已改变，需另存"));
         }else row(QStringLiteral("清单"),QStringLiteral("本机栅格，尚未关联清单"));
-        const auto info=terrain::TerrainReaderFactory::identify(path,m);
+        const auto info=known?*known:terrain::TerrainReaderFactory::identify(path,m);
         row(QStringLiteral("类型"),p.kind+" / "+m.type);
         row(QStringLiteral("数据来源"),p.source);
         row(QStringLiteral("宽 × 高"),QString("%1 × %2").arg(m.w).arg(m.h));

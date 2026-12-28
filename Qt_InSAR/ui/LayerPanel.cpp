@@ -537,6 +537,17 @@ void LayerPanel::onLayerError(const QString& errorMsg)
     Q_UNUSED(errorMsg);
 }
 
+void LayerPanel::setTerrainCaption(const QString& id,const QString& caption,const QString& path){
+    QSignalBlocker guard(mTree);
+    for(QTreeWidgetItemIterator it(mTree);*it;++it){
+        auto item=*it;
+        if(item->data(0,Qt::UserRole).toString()!=id)continue;
+        item->setText(1,caption);
+        item->setToolTip(1,caption+"\n"+path);
+        return;
+    }
+}
+
 void LayerPanel::focusTerrain(const QString& id,const QString& kind){
     for(int i=0;i<mTree->topLevelItemCount();++i){
         auto item=mTree->topLevelItem(i);

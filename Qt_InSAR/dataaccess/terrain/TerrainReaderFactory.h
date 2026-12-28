@@ -1,24 +1,105 @@
 #pragma once
 #include "CopernicusReader.h"
+#include <QDirIterator>
+#include <QSet>
+#include <atomic>
+
 namespace terrain {
+struct ProductEntry {
+    QString key,label,spacing,format;
+};
+struct ReaderRegistration {
+    const ITerrainReader* reader;
+    QString family,menu;
+    QStringList patterns;
+    QVector<ProductEntry> entries;
+};
+struct DirectoryItem {
+    QString path;
+    Identification id;
+    int width=0,height=0;
+    QString problem;
+    bool selectable()const{return problem.isEmpty() && width>0;}
+};
 class TerrainReaderFactory {
 public:
-    static Identification identify(const QString& path,const Metadata& m){
+    // One registration per family. The generic fallback must stay last.
+    static const QVector<ReaderRegistration>& registry(){
         static const CopernicusReader cop;
         static const GenericTerrainReader generic;
-        const ITerrainReader* readers[]={&cop,&generic};
-        QFileInfo f(path);
-        for(auto reader:readers)if(reader->accepts(f))return reader->identify(f,m);
+        static const QVector<ReaderRegistration> list={
+            {&cop,"Copernicus","Copernicus DEM",{"Copernicus_DSM_*_DEM.tif","Copernicus_DSM_*_DEM.tiff"},
+             {{"cop30","GLO-30","10",{}},{"cop90","GLO-90","30",{}},{"copDGED","DGED 产品目录",{},"DGED"}}},
+            {&generic,"generic","通用高程栅格",{"*.tif","*.tiff","*.vrt","*.hgt","*.img","*.asc"},{}}
+        };
+        return list;
+    }
+    static Identification identify(const QString& path,const Metadata& m){
+        QFileInfo file(path);
+        for(const auto& r:registry())if(r.reader->accepts(file))return r.reader->identify(file,m);
         return {};
+    }
+    static QString shortName(const QString& path,const Identification& id){
+        if(id.matched()){
+            for(const auto& r:registry())if(r.family==id.reader)
+                for(const auto& e:r.entries)
+                    if(!e.spacing.isEmpty() && id.spec.value("spacingCode").toString()==e.spacing)
+                        return e.label+" · "+id.tile;
+            return id.title();
+        }
+        return QFileInfo(path).completeBaseName();
+    }
+    static bool acceptsEntry(const QString& key,const Identification& id){
+        if(key.isEmpty())return true;
+        for(const auto& r:registry())for(const auto& e:r.entries)if(e.key==key)
+            return id.matched() && id.reader==r.family &&
+                (e.spacing.isEmpty()||id.spec.value("spacingCode").toString()==e.spacing) &&
+                (e.format.isEmpty()||id.format==e.format);
+        return false;
     }
     static QStringList candidates(const QString& folder){
         QStringList paths;
-        for(auto dir:{QDir(folder),QDir(QDir(folder).filePath("DEM"))}){
-            for(const auto& name:dir.entryList({"Copernicus_DSM_*_DEM.tif","Copernicus_DSM_*_DEM.tiff"},QDir::Files))
-                paths<<dir.absoluteFilePath(name);
-        }
+        for(const auto& r:registry())if(!r.entries.isEmpty())
+            for(auto dir:{QDir(folder),QDir(QDir(folder).filePath("DEM"))})
+                for(const auto& name:dir.entryList(r.patterns,QDir::Files))paths<<dir.absoluteFilePath(name);
         paths.removeDuplicates();
         return paths;
+    }
+    static QVector<DirectoryItem> scan(const QString& folder,bool recursive,const QString& key={},
+                                       const std::atomic_bool* stop=nullptr){
+        QVector<DirectoryItem> rows;
+        if(folder.isEmpty()||!QDir(folder).exists())return rows;
+        QStringList filters;
+        for(const auto& r:registry())filters+=r.patterns;
+        QDirIterator it(folder,filters,QDir::Files|QDir::NoSymLinks,
+                        recursive?QDirIterator::Subdirectories:QDirIterator::NoIteratorFlags);
+        QSet<QString> seen;
+        while(it.hasNext()){
+            if(stop && stop->load())break;
+            it.next();
+            const auto f=it.fileInfo();
+            const auto path=f.canonicalFilePath();
+            if(path.isEmpty()||seen.contains(path))continue;
+            if(QStringList{"AUXFILES","PREVIEW","INFO"}.contains(f.dir().dirName(),Qt::CaseInsensitive))continue;
+            const auto& regs=registry();
+            auto owner=&regs.last();
+            for(const auto& r:regs)if(r.reader->accepts(f)){owner=&r;break;}
+            if(!QDir::match(owner->patterns,f.fileName()))continue;
+            if(!key.isEmpty() && owner->entries.isEmpty())continue;
+            seen.insert(path);
+            DirectoryItem row;
+            row.path=path;
+            Raster raster;
+            if(!raster.open(path))row.problem="不可读取或非单波段空间栅格";
+            else{
+                row.width=raster.m.w;row.height=raster.m.h;
+                row.id=identify(path,raster.m);
+                if(row.id.candidate()&&!row.id.matched())row.problem=row.id.errors.join("、");
+                else if(!acceptsEntry(key,row.id))continue;
+            }
+            rows.append(row);
+        }
+        return rows;
     }
 };
 }

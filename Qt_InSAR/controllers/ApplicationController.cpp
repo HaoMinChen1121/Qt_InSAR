@@ -581,9 +581,16 @@ void ApplicationController::wireConnections()
             auto path=layer->source();
             TerrainProfile profile;terrain::Raster input;
             if(!TerrainProfile::load(path,profile))profile.kind=layer->customProperty("terrainKind","DEM").toString();
-            mMainWindow->setActiveTerrain(path);
-            if(input.open(path))mMainWindow->terrainPanel()->display(id,path,input.m,profile);
-            else mMainWindow->terrainPanel()->display({},{},{},{});
+            if(input.open(path)){
+                const auto info=terrain::TerrainReaderFactory::identify(path,input.m);
+                const auto caption=terrain::TerrainReaderFactory::shortName(path,info);
+                mMainWindow->setActiveTerrain(path,caption);
+                mMainWindow->layerPanel()->setTerrainCaption(id,caption,path);
+                mMainWindow->terrainPanel()->display(id,path,input.m,profile,&info);
+            }else{
+                mMainWindow->setActiveTerrain({});
+                mMainWindow->terrainPanel()->display({},{},{},{});
+            }
             mMainWindow->showTerrainTab(true);
             return;
         }

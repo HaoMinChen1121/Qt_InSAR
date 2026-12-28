@@ -51,7 +51,7 @@ public:
     ProcessingMonitorPanel* processingMonitorPanel() const { return mMonitorPanel; }
     OverviewWidget* overviewWidget() const { return mOverviewWidget; }
     TerrainMetadataPanel* terrainPanel() const {return mTerrainPanel;}
-    void setActiveTerrain(const QString& path);
+    void setActiveTerrain(const QString& path,const QString& caption=QString());
     void clearPhaseMetadata();
     bool showPhaseMetadata(const QString& path);
     void showTerrainTab(bool terrain);

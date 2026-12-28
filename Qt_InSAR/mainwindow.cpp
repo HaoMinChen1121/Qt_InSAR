@@ -12,6 +12,7 @@
 #include <QDir>
 #include "ui/Terrain/TerrainMetadataPanel.h"
 #include "ui/Terrain/TerrainDialog.h"
+#include "ui/Terrain/TerrainDirectory.h"
 #include <QInputDialog>
 #include "auxdata/Settings.h"
 #include "services/IRegistrationService.h"
@@ -106,31 +107,54 @@ void MainWindow::initUI()
     auto terrainPage=ribbonBar->addCategoryPage(QStringLiteral("DEM / DSM"));
     terrainPage->setObjectName("catTerrain");
     auto terrainPanel=terrainPage->addPanel(QStringLiteral("高程产品"));
-    auto openTerrain=createAction(QStringLiteral("导入或设置\nDEM / DSM"),":/icon/icon/folder-stats.svg","actTerrainOpen");
+    auto managementPanel=terrainPage->addPanel(tr("产品管理"));
+    auto directoryPanel=terrainPage->addPanel(tr("数据目录"));
+    auto projection=terrainPage->addPanel(tr("空间参考"));
+    auto geometryPanel=terrainPage->addPanel(tr("SAR 几何"));
+    auto openTerrain=createAction(tr("自动识别"),":/icon/icon/folder-stats.svg","actTerrainOpen");
+    openTerrain->setToolTip(tr("导入或重新设置单个 DEM / DSM / DTM"));
     terrainPanel->addLargeAction(openTerrain);
-    mTerrainLabel=new QLabel(QStringLiteral("未指定地形"),this);
-    mTerrainLabel->setMaximumWidth(250);terrainPanel->addSmallWidget(mTerrainLabel);
     connect(openTerrain,&QAction::triggered,this,[this](){
-        auto path=QFileDialog::getOpenFileName(this,QStringLiteral("打开或重新配置高程产品"),{},
-            QStringLiteral("地形栅格 (*.tif *.tiff *.vrt *.hgt *.img);;所有文件 (*)"));
+        auto path=QFileDialog::getOpenFileName(this,tr("打开或重新配置高程产品"),{},
+            tr("地形栅格 (*.tif *.tiff *.vrt *.hgt *.img *.asc);;所有文件 (*)"));
         TerrainProfile p;
         if(!terrain::configure(this,path,p,false))return;
         setActiveTerrain(path);
         if(mAppController)mAppController->loadTerrain(path);
     });
-    auto folderAction=createAction(tr("Copernicus 目录"),":/icon/icon/folder-stats.svg","actTerrainDirectory");
-    terrainPanel->addSmallAction(folderAction);
-    connect(folderAction,&QAction::triggered,this,[this]{
-        auto dir=QFileDialog::getExistingDirectory(this,tr("选择 Copernicus 瓦片目录或 DGED 产品根目录"));
-        if(dir.isEmpty())return;
-        auto files=terrain::TerrainReaderFactory::candidates(dir);
-        if(files.isEmpty()){QMessageBox::information(this,tr("高程产品"),tr("目录和 DEM 子目录中未找到 Copernicus 主高程 TIFF"));return;}
-        auto path=files.size()==1?files.first():QInputDialog::getItem(this,tr("选择瓦片"),tr("高程文件"),files,0,false);
-        TerrainProfile profile;
-        if(!path.isEmpty() && terrain::configure(this,path,profile,false) && mAppController)mAppController->loadTerrain(path);
-    });
+    auto scanTerrain=[this](const QString& key){
+        auto dir=QFileDialog::getExistingDirectory(this,tr("选择地形产品目录"));
+        if(dir.isEmpty() || !mAppController)return;
+        terrain::TerrainDirectory dialog(this,dir,key);
+        if(dialog.exec()!=QDialog::Accepted)return;
+        const auto files=dialog.selected();
+        for(const auto& path:files)
+            if(terrain::prepareSelection(this,path,key))mAppController->loadTerrain(path);
+    };
+    auto professional=terrain::professionalButton(this,IconManager::icon("terrain/building",openTerrain->icon()),
+        [this,scanTerrain](terrain::ProductEntry entry){
+            if(!entry.format.isEmpty()){scanTerrain(entry.key);return;}
+            auto path=QFileDialog::getOpenFileName(this,entry.label,{},tr("高程产品 (*.*)"));
+            if(path.isEmpty()||!mAppController)return;
+            terrain::Raster input;
+            if(!input.open(path)||!terrain::TerrainReaderFactory::acceptsEntry(entry.key,
+                    terrain::TerrainReaderFactory::identify(path,input.m))){
+                QMessageBox::warning(this,entry.label,tr("文件与所选规格不匹配，请通过自动识别查看详情。"));
+                return;
+            }
+            TerrainProfile profile;
+            if(terrain::configure(this,path,profile,false))mAppController->loadTerrain(path);
+        });
+    terrainPanel->addLargeWidget(professional);
+    auto folderAction=createAction(tr("打开地形目录"),":/icon/icon/folder-stats.svg","actTerrainDirectory");
+    directoryPanel->addLargeAction(folderAction);
+    connect(folderAction,&QAction::triggered,this,[scanTerrain]{scanTerrain({});});
+    mTerrainLabel=new QLabel(tr("未指定地形"),this);
+    mTerrainLabel->setTextFormat(Qt::PlainText);
+    mTerrainLabel->setFixedWidth(mTerrainLabel->fontMetrics().horizontalAdvance("GLO-90 · N19W156")+24);
+    geometryPanel->addSmallWidget(mTerrainLabel);
     auto manageTerrain=createAction(tr("地形产品列表"),":/icon/icon/layout.svg","actManageTerrain");
-    terrainPanel->addSmallAction(manageTerrain);
+    managementPanel->addSmallAction(manageTerrain);
     connect(manageTerrain,&QAction::triggered,this,[this]{
         auto path=mTerrainPanel->chooseTerrain(this);
         if(path.isEmpty() || !mAppController)return;
@@ -140,20 +164,21 @@ void MainWindow::initUI()
         mAppController->loadTerrain(path);
     });
     auto openManifest=createAction(tr("打开地形产品"),":/icon/icon/folder-stats.svg","actOpenTerrainProduct");
-    terrainPanel->addSmallAction(openManifest);
+    managementPanel->addSmallAction(openManifest);
     connect(openManifest,&QAction::triggered,this,[this]{
         auto file=QFileDialog::getOpenFileName(this,tr("打开地形清单"),{},tr("地形产品 (terrain.qsar)"));
         if(!file.isEmpty() && mLayerPanel)emit mLayerPanel->layerAddRequested({file});
     });
     auto saveManifest=createAction(tr("另存地形产品"),":/icon/icon/save.svg","actSaveTerrainProduct");
-    terrainPanel->addSmallAction(saveManifest);
+    managementPanel->addSmallAction(saveManifest);
     connect(saveManifest,&QAction::triggered,this,[this]{
         const auto path=mTerrainPath;
         if(path.isEmpty()){QMessageBox::information(this,tr("地形"),tr("请先选中高程图层"));return;}
         if(mTerrainPanel->products.saveAs(this,path) && mAppController)mAppController->loadTerrain(path);
     });
-    auto useTerrain=createAction(QStringLiteral("用于配准、干涉和地理编码"),":/icon/icon/save.svg","actTerrainUse");
-    terrainPanel->addSmallAction(useTerrain);
+    auto useTerrain=createAction(tr("设为处理地形"),":/icon/icon/save.svg","actTerrainUse");
+    useTerrain->setToolTip(tr("将当前地形关联到配准、干涉和地理编码任务"));
+    geometryPanel->addSmallAction(useTerrain);
     connect(useTerrain,&QAction::triggered,this,[this](){
         const auto path=mTerrainPath;TerrainProfile p;
         if(path.isEmpty()){QMessageBox::information(this,tr("地形"),tr("请先导入地形产品"));return;}
@@ -161,7 +186,7 @@ void MainWindow::initUI()
         mRegParams.demPath=path;mIfgParams.demPath=path;
         mMonitorPanel->appendLog(tr("已关联高程文件，干涉阶段沿用所选参考相位模式  ")+path,"#4A90D9");
     });
-    auto projection=terrainPage->addPanel(QStringLiteral("地图显示"));
+
     auto change=createAction(QStringLiteral("设置画布\nEPSG"),":/icon/icon/layout.svg","actTerrainCrs");
     projection->addLargeAction(change);
     connect(change,&QAction::triggered,this,[this](){
@@ -310,10 +335,12 @@ void MainWindow::initSarMetadataPanel()
     mSarMetadataDock->raise();
 }
 
-void MainWindow::setActiveTerrain(const QString& path){
+void MainWindow::setActiveTerrain(const QString& path,const QString& caption){
     mTerrainPath=path;
-    mTerrainLabel->setText(path.isEmpty()?tr("未指定地形"):QFileInfo(path).fileName());
-    mTerrainLabel->setToolTip(path);
+    const auto title=caption.isEmpty()?QFileInfo(path).completeBaseName():caption;
+    mTerrainLabel->setText(path.isEmpty()?tr("未指定地形"):
+        mTerrainLabel->fontMetrics().elidedText(title,Qt::ElideMiddle,mTerrainLabel->width()-4));
+    mTerrainLabel->setToolTip(path.isEmpty()?QString():title+"\n"+path);
 }
 
 #include <qgsrubberband.h>

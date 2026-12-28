@@ -18,6 +18,7 @@ public:
 
     explicit LayerPanel(QWidget* parent = nullptr);
 
+    void setTerrainCaption(const QString& id,const QString& caption,const QString& path);
     void focusTerrain(const QString& id,const QString& kind);
     QStringList orderedLayerIds() const;
 
