@@ -279,6 +279,8 @@ class AsfDock : public QDockWidget {
             return;
         }
         if (view->data && QDir(view->data->path) == QDir(path)) {
+            if (refresh)
+                refresh(path, view->data->report);
             show();
             raise();
             return;
@@ -341,7 +343,8 @@ class AsfDock : public QDockWidget {
                 *flag = true;
         });
         mode->addItems({"左右卷帘", "共同基准本地", "共同基准 ASF", "差值", "差异分级", "散点密度",
-                        "差值直方图", "累计概率", "高程散点", "相干性散点", "边界距离", "可靠等级"});
+                        "差值直方图", "累计概率", "高程散点", "相干性散点", "边界距离", "可靠等级",
+                        "绝对差累计概率", "等级超限率"});
         row->addWidget(mode);
         auto slider = new QSlider(Qt::Horizontal);
         slider->setRange(0, 100);
@@ -362,12 +365,12 @@ class AsfDock : public QDockWidget {
             if (view->data)
                 QDesktopServices::openUrl(QUrl::fromLocalFile(view->data->path));
         });
-        button("PNG", [this] {
+        button("高清 PNG", [this] {
             if (!view->data)
                 return;
             auto f = QFileDialog::getSaveFileName(this, "保存当前视图", view->data->path + "/preview.png",
                                                   "PNG (*.png)");
-            if (!f.isEmpty() && (!f.endsWith(".png", Qt::CaseInsensitive) || !view->grab().save(f, "PNG")))
+            if (!f.isEmpty() && (!f.endsWith(".png", Qt::CaseInsensitive) || !view->hd().save(f, "PNG")))
                 QMessageBox::warning(this, "PNG", "保存失败，请使用 .png");
         });
         button("退出", [this] { hide(); });

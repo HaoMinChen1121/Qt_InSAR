@@ -282,6 +282,46 @@ inline void distribution(Result &r) {
         b.append(n);
     r.report["histogram"] = a;
     r.report["levels"] = b;
+    auto groups = r.report["groups"].toObject();
+    int excess[6] = {};
+    for (const auto &p : r.patches)
+        for (int i = 1; i <= 5; ++i)
+            excess[i] += p.grades[i];
+    for (int i = 1; i <= 5; ++i) {
+        QString key = "grade_" + num(i);
+        auto g = groups[key].toObject();
+        int n = g["pixels"].toInt();
+        if (!n)
+            continue;
+        g["excess"] = excess[i];
+        g["ratePct"] = 100. * excess[i] / n;
+        groups[key] = g;
+    }
+    r.report["groups"] = groups;
+    Grid signedValues;
+    signedValues.reserve(r.report["paired"].toInt());
+    for (float v : r.delta)
+        if (std::isfinite(v))
+            signedValues << v;
+    ensure(!signedValues.isEmpty(), "无有效配对");
+    std::sort(signedValues.begin(), signedValues.end());
+    int n = signedValues.size();
+    for (int pct : {5, 50, 95}) {
+        double idx = (n - 1) * (pct / 100.);
+        int l = int(idx);
+        r.report["signedP" + num(pct)] =
+            signedValues[l] + (idx - l) * (signedValues[qMin(n - 1, l + 1)] - signedValues[l]);
+    }
+    QJsonArray signedCdf, absCdf;
+    for (int i = -100; i <= 100; ++i) {
+        float x = float(i / 20.);
+        auto end = std::upper_bound(signedValues.cbegin(), signedValues.cend(), x);
+        signedCdf.append(int(end - signedValues.cbegin()));
+        if (i >= 0)
+            absCdf.append(int(end - std::lower_bound(signedValues.cbegin(), signedValues.cend(), -x)));
+    }
+    r.report["signedCdf"] = signedCdf;
+    r.report["absCdf"] = absCdf;
 }
 
 inline void run(Result &r, const std::atomic_bool &cancel) {

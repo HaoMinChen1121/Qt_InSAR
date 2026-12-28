@@ -71,38 +71,5 @@ inline void restore(Result &r, QString path) {
     ensure(valid == q["paired"].toInt(), "配对数量不符");
     distribution(r);
 }
-inline QString reportHtml(const Result &r) {
-    auto q = r.report;
-    QString s =
-        "<meta charset=utf-8><style>body{font:16px sans-serif;margin:5%;color:#15354b}td,th{padding:6px "
-        "15px;border-bottom:1px solid #ddd;text-align:right}</style><h2>ASF 差异诊断 · " +
-        QDir(r.path).dirName().toHtmlEscaped() +
-        "</h2>共同参考后本地减 ASF（mm） · 正值朝向卫星 · 仅评价一致性<table>";
-    for (QString k : QStringList{"paired", "commonReferencePixels", "biasMm", "maeMm", "rmseMm", "p95AbsMm",
-                                 "maxAbsMm", "thresholdMm", "anomalies", "areaKm2", "patches", "candidates",
-                                 "periodMm", "toleranceMm", "minimumPixels"})
-        s += "<tr><td>" + k + "</td><td>" + num(q[k].toDouble()) + "</td></tr>";
-    s += "</table><h3>绝对差分级</h3><table><tr><th>mm（右闭）</th><th>像元</th><th>km²</th><th>%</th></tr>";
-    int i = 0;
-    for (QString k : QStringList{"0–0.5", "0.5–1", "1–2", "2–5", "5–10", "10–20", ">20"}) {
-        int n = q["levels"].toArray().at(i++).toInt();
-        s += "<tr><td>" + k + "</td><td>" + num(n) + "</td><td>" + num(n * r.area) + "</td><td>" +
-             num(100. * n / q["paired"].toInt()) + "</td></tr>";
-    }
-    s += "</table><h3>分组统计</h3><table><tr><th>组</th><th>像元</th><th>Bias mm</th><th>RMSE mm</th></tr>";
-    auto g = q["groups"].toObject();
-    for (auto k : g.keys()) {
-        auto v = g[k].toObject();
-        s += "<tr><td>" + k.toHtmlEscaped() + "</td><td>" + num(v["pixels"].toInt()) + "</td><td>" +
-             num(v["biasMm"].toDouble()) + "</td><td>" + num(v["rmseMm"].toDouble()) + "</td></tr>";
-    }
-    int edge = 0, single = 0;
-    for (auto &p : r.patches) {
-        edge += p.edge == 1;
-        single += p.count == 1;
-    }
-    return s + "</table><p>紧邻边界斑块 " + num(edge) + " · 单像元斑块 " + num(single) + "</p>" +
-           q["asfLosM"].toString().toHtmlEscaped();
-}
 } // namespace asf
 } // namespace losprobe
