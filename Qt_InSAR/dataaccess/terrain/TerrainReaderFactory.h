@@ -53,7 +53,13 @@ public:
         for(const auto& r:registry())if(r.reader->accepts(file))return r.reader->identify(file,m);
         return {};
     }
-    static QString shortName(const QString& path,const Identification& id){
+    static QString shortName(const QString& path,const Identification& id,const QString& user={}){
+        // Presentation only. Never promote a manual choice to verified provenance.
+        if(id.status(user)=="user"){
+            for(const auto& family:registry())if(family.family==id.reader)
+                for(const auto& entry:family.entries)
+                    if(entry.spacing==user)return entry.label+" · "+id.tile;
+        }
         if(id.matched()){
             const auto label=id.spec.value("caption").toString();
             if(!label.isEmpty())return label;

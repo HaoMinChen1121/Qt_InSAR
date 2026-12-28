@@ -56,6 +56,7 @@ inline bool confirmProduct(QWidget* parent,const ProductEntry& entry,const Ident
     if(!id.hints.isEmpty())box.setInformativeText(id.hints.join("、"));
     auto assign=box.addButton("按 "+entry.label+" 导入",QMessageBox::AcceptRole);
     auto generic=box.addButton("作为通用 HGT 打开",QMessageBox::ActionRole);
+    box.button(QMessageBox::Cancel)->setText(QStringLiteral("取消"));
     box.setDefaultButton(QMessageBox::Cancel);
     box.exec();
     if(box.clickedButton()==assign)choice=code;

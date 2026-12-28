@@ -1,6 +1,7 @@
 #pragma once
 #include "algorithms/TerrainGrid.h"
 #include <QScrollArea>
+#include <QPushButton>
 #include <QVBoxLayout>
 #include "TerrainProducts.h"
 #include <QFormLayout>
@@ -12,7 +13,9 @@ public:
     terrain::TerrainProducts products;
     QString layerId;
     QHash<QString,QString> loaded;
+    QHash<QString,QString> captions;
     void forgetLayer(const QString& id){
+        captions.remove(id);
         const auto path=loaded.take(id);
         if(!loaded.values().contains(path))products.forget(path);
     }
@@ -26,7 +29,7 @@ public:
             const auto product=products.find(it.value());
             TerrainProfile settings;
             TerrainProfile::load(it.value(),settings);
-            auto item=new QListWidgetItem(settings.kind+"  ·  "+QFileInfo(it.value()).fileName()+
+            auto item=new QListWidgetItem(settings.kind+"  ·  "+captions.value(it.key(),QFileInfo(it.value()).fileName())+
                 "  ·  "+settings.datum+"\n"+it.value(),list);
             item->setToolTip(product?product->manifest:QStringLiteral("本机引用"));
             item->setData(Qt::UserRole,it.key());
@@ -34,6 +37,8 @@ public:
         }
         if(!list->count())layout->addWidget(new QLabel(QStringLiteral("请先导入高程栅格或打开地形产品")));
         auto buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
+        buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("确定"));
+        buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
         layout->addWidget(buttons);
         connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
         connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
@@ -77,6 +82,10 @@ public:
         }
         if(!issues.isEmpty())row(QStringLiteral("未关联"),issues);
         section(QStringLiteral("地形产品"));
+        const auto info=known?*known:terrain::TerrainReaderFactory::identify(path,m);
+        const auto caption=terrain::TerrainReaderFactory::shortName(path,info,p.userProduct);
+        if(!id.isEmpty())captions.insert(id,caption);
+        row(QStringLiteral("产品名称"),caption);
         row(QStringLiteral("文件"),QFileInfo(path).fileName());
         const auto product=products.find(path);
         if(product){
@@ -85,7 +94,7 @@ public:
             row(QStringLiteral("栅格 SHA-256"),product->digest);
             row(QStringLiteral("本机状态"),product->profile.json()==p.json()?QStringLiteral("已加载"):QStringLiteral("设置已改变，需另存"));
         }else row(QStringLiteral("清单"),QStringLiteral("本机栅格，尚未关联清单"));
-        const auto info=known?*known:terrain::TerrainReaderFactory::identify(path,m);
+        
         row(QStringLiteral("类型"),p.kind+" / "+m.type);
         row(QStringLiteral("数据来源"),p.source);
         row(QStringLiteral("宽 × 高"),QString("%1 × %2").arg(m.w).arg(m.h));
@@ -106,11 +115,15 @@ public:
                 row(QStringLiteral("识别状态"),info.confidence(p.userProduct));
                 if(!info.hints.isEmpty())row(QStringLiteral("目录线索"),info.hints.join("、"));
                 if(!info.compatible.isEmpty())row(QStringLiteral("兼容规格"),info.compatible.join(" / "));
-                row(QStringLiteral("产品规格"),info.spec["name"].toString());
+                if(info.status(p.userProduct)=="user"){
+                    row(QStringLiteral("指定规格"),p.userProduct);
+                    row(QStringLiteral("栅格结构"),info.spec["name"].toString());
+                    row(QStringLiteral("来源核验"),QStringLiteral("缺少发行标识，用户指定不确认高程基准"));
+                }else row(QStringLiteral("产品规格"),info.spec["name"].toString());
                 row(QStringLiteral("组织 / 瓦片"),info.format+" / "+info.tile);
                 row(QStringLiteral("规范来源"),info.reader=="Copernicus"?QStringLiteral("Copernicus · WorldDEM"):info.spec["provider"].toString("待确认"));
                 row(QStringLiteral("标准地表"),(info.inferred()||info.reader=="ASF")?info.spec["surface"].toString():QStringLiteral("待确认"));
-                row(QStringLiteral("规范高程"),m.evidence.completed?QStringLiteral("椭球高（日志）"):info.inferred()?QStringLiteral("%1 正高 · EPSG:%2 · 米（推断）").arg(info.model()).arg(info.spec["verticalEPSG"].toInt()):QStringLiteral("待确认"));
+                row(QStringLiteral("规范高程"),info.reader=="HGT" && info.status(p.userProduct)=="user"?QStringLiteral("EGM96 正高（指定规格参考，文件基准未核实）"):m.evidence.completed?QStringLiteral("椭球高（日志）"):info.inferred()?QStringLiteral("%1 正高 · EPSG:%2 · 米（推断）").arg(info.model()).arg(info.spec["verticalEPSG"].toInt()):QStringLiteral("待确认"));
                 row(QStringLiteral("识别依据"),info.passed.join("、"));
                 if(info.reader!="ASF")row(QStringLiteral("处理历史"),QStringLiteral("第三方转换未核实"));
                 if(!info.qualityLayers.isEmpty()){

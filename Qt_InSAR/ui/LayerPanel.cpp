@@ -318,6 +318,16 @@ void LayerPanel::onItemChanged(QTreeWidgetItem* item, int column)
     const bool on=item->checkState(0)==Qt::Checked;
     auto parent=item->parent();
     if(id=="__group__"){
+        if(item->data(0,TerrainOwner).isValid()){
+            QSignalBlocker guard(mTree);
+            item->setText(2,on?QString():tr("已隐藏"));
+            if(on && !checkedBand(item)){
+                const auto owner=item->data(0,TerrainOwner).toString();
+                for(int i=0;i<item->childCount();++i)
+                    if(item->child(i)->data(0,Qt::UserRole).toString()==owner)
+                        item->child(i)->setCheckState(0,Qt::Checked);
+            }
+        }
         // Parent is a display gate. Child checks remain the user's saved selection.
         for(int i=0;i<item->childCount();++i){
             auto child=item->child(i);
@@ -326,7 +336,14 @@ void LayerPanel::onItemChanged(QTreeWidgetItem* item, int column)
     }else{
         if(on&&parent&&parent->checkState(0)!=Qt::Checked){
             parent->setCheckState(0,Qt::Checked);
-        }else emit layerVisibilityChanged(id,on);
+        }else {
+            emit layerVisibilityChanged(id,on);
+            if(!on && parent && parent->data(0,TerrainOwner).isValid() &&
+               parent->checkState(0)==Qt::Checked && !checkedBand(parent)){
+                parent->setCheckState(0,Qt::Unchecked);
+                return;
+            }
+        }
     }
     auto target=on?item:nullptr;
     if(!target&&parent&&parent->checkState(0)==Qt::Checked)target=checkedBand(parent);
@@ -417,7 +434,19 @@ void LayerPanel::onContextMenu(const QPoint& pos)
     auto owner=item->data(0,TerrainOwner).toString();
     if(!owner.isEmpty()){
         mTree->setCurrentItem(item);
-        if(item->parent()&&!id.isEmpty())menu.addAction(tr("仅显示此图层"),this,[this,item]{soloBand(item);});
+        auto group=item->parent()?item->parent():item;
+        const bool shown=group->checkState(0)==Qt::Checked;
+        menu.addAction(shown?tr("隐藏产品（保留子图层选择）"):tr("显示产品"),this,[group,shown]{
+            group->setCheckState(0,shown?Qt::Unchecked:Qt::Checked);
+        });
+        for(int i=0;i<group->childCount();++i){
+            auto child=group->child(i);
+            if(child->data(0,Qt::UserRole).toString()==owner)
+                menu.addAction(tr("仅显示主高程（本产品）"),this,[this,child]{soloBand(child);});
+            else if(child->data(0,Qt::UserRole).toString().isEmpty())
+                menu.addAction(tr("查看产品元数据"),this,[this,child]{mTree->setCurrentItem(child);});
+        }
+        if(item->parent()&&!id.isEmpty()&&id!=owner)menu.addAction(tr("仅显示此图层"),this,[this,item]{soloBand(item);});
         menu.addAction(tr("缩放到地形产品"),this,[this,owner]{emit zoomToLayerRequested(owner);});
         menu.addAction(tr("高程设置…"),this,[this,owner]{emit configureElevation(owner);});
         menu.addSeparator();
@@ -605,6 +634,7 @@ void LayerPanel::attachTerrainProduct(const terrain::TerrainProductNode& product
         group->setText(1,product.caption);group->setToolTip(1,product.path);
         group->setIcon(1,IconManager::icon("terrain/mountain"));
         group->setCheckState(0,main->checkState(0));
+        if(main->checkState(0)!=Qt::Checked)group->setText(2,tr("已隐藏"));
         mTree->takeTopLevelItem(i);
         mTree->insertTopLevelItem(i,group);
         auto bind=[&](QTreeWidgetItem* node){

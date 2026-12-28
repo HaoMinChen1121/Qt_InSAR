@@ -83,7 +83,7 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool
             report->setText(QStringLiteral("识别冲突，仅浏览 · ")+id.errors.join("、"));
             report->setStyleSheet("color:#9a3412;background:#fff3dc;padding:6px");
         }else{
-            report->setText(id.title()+"\n"+id.confidence(p.userProduct)+(id.hints.isEmpty()?QString():"\n"+id.hints.join("、"))+(id.inferred()?QStringLiteral("\n%1 · 规范推断为 %2 正高（米），未验证处理历史。").arg(id.spec["surface"].toString(),id.model()):QStringLiteral("\n仅确认 HGT 结构，来源和高程基准待确认。"))+QStringLiteral("\n已核对 ")+id.passed.join("、"));
+            report->setText((id.status(p.userProduct)=="user"?TerrainReaderFactory::shortName(path,id,p.userProduct):id.title())+"\n"+id.confidence(p.userProduct)+(id.hints.isEmpty()?QString():"\n"+id.hints.join("、"))+(id.inferred()?QStringLiteral("\n%1 · 规范推断为 %2 正高（米），未验证处理历史。").arg(id.spec["surface"].toString(),id.model()):QStringLiteral("\n仅确认 HGT 结构，来源和高程基准待确认。"))+QStringLiteral("\n已核对 ")+id.passed.join("、"));
             report->setStyleSheet("color:#16466b;background:#eaf4fc;padding:6px");
         }
         f->addRow(report);

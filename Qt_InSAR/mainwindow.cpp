@@ -156,7 +156,7 @@ void MainWindow::initUI()
     connect(folderAction,&QAction::triggered,this,[scanTerrain]{scanTerrain({});});
     mTerrainLabel=new QLabel(tr("未指定地形"),this);
     mTerrainLabel->setTextFormat(Qt::PlainText);
-    mTerrainLabel->setFixedWidth(mTerrainLabel->fontMetrics().horizontalAdvance("GLO-90 · N19W156")+24);
+    mTerrainLabel->setFixedWidth(mTerrainLabel->fontMetrics().horizontalAdvance("NASADEM · N19W156")+24);
     geometryPanel->addSmallWidget(mTerrainLabel);
     auto manageTerrain=createAction(tr("地形产品列表"),":/icon/icon/layout.svg","actManageTerrain");
     managementPanel->addSmallAction(manageTerrain);

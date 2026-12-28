@@ -590,7 +590,7 @@ void ApplicationController::wireConnections()
             if(!TerrainProfile::load(path,profile))profile.kind=layer->customProperty("terrainKind","DEM").toString();
             if(input.open(path)){
                 const auto info=terrain::TerrainReaderFactory::identify(path,input.m);
-                const auto caption=terrain::TerrainReaderFactory::shortName(path,info);
+                const auto caption=terrain::TerrainReaderFactory::shortName(path,info,profile.userProduct);
                 mMainWindow->setActiveTerrain(path,caption);
                 auto panel=mMainWindow->layerPanel();
                 if(panel->canAttachTerrain(mainId)){
