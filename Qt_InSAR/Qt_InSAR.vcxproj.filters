@@ -55,6 +55,7 @@
     <ClCompile Include="algorithms\BaselineEstimator.cpp"><Filter>algorithms</Filter></ClCompile>
     <ClInclude Include="algorithms\TerrainGrid.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\TerrainRaster.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\VerticalAudit.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\TerrainStatistics.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\SarGeometry.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\RadarGeocode.h"><Filter>algorithms</Filter></ClInclude>
@@ -413,6 +414,7 @@
     <ClInclude Include="ui\Terrain\TerrainStatsView.h"><Filter>ui\Terrain</Filter></ClInclude>
     <ClInclude Include="ui\Terrain\GridReview.h"><Filter>ui\Terrain</Filter></ClInclude>
     <ClInclude Include="ui\Terrain\GeoidLibrary.h"><Filter>ui\Terrain</Filter></ClInclude>
+    <ClInclude Include="ui\Terrain\VerticalQuality.h"><Filter>ui\Terrain</Filter></ClInclude>
     <ClInclude Include="ui\Terrain\TerrainProducts.h"><Filter>ui\Terrain</Filter></ClInclude>
     <ClInclude Include="ui\Terrain\TerrainDirectory.h"><Filter>ui\Terrain</Filter></ClInclude>
     <ClInclude Include="ui\Terrain\TerrainProductNode.h"><Filter>ui\Terrain</Filter></ClInclude>

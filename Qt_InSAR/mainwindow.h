@@ -123,6 +123,8 @@ private:
     QDockWidget* mTerrainDock=nullptr;
     QLabel* mTerrainLabel=nullptr;
     QString mTerrainPath;
+    QAction* mVerticalPoint=nullptr;
+    void runVerticalQuality(bool batch,double lon=0,double lat=0);
     QAction *mProjectAction=nullptr,*mCanvasAction=nullptr,*mFollowAction=nullptr;
     QLabel* mGridRows[3]={};
     void initSpatialActions();

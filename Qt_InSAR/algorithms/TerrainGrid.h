@@ -51,20 +51,43 @@ class TerrainGrid {
             if(example.isEmpty()||(col==m.w/2&&row==m.h/2))
                 example={{"row1",row+1},{"column1",col+1},{"sourceM",raw*profile.metres},{"offsetM",n},{"ellipsoidM",h}};
         }
-        preflight={{"samples",total},{"gridHits",hits},{"usable",usable},{"example",example},
+        preflight={{"scope","sampleCentres"},{"gridCoveragePercent",100.*hits/total},{"jointCoveragePercent",100.*usable/total},{"samples",total},{"gridHits",hits},{"usable",usable},{"example",example},
             {"status",hits==0?"inconclusive":hits==total?"sampled":"partial"}};
         return !input.ioError&&!grid->ioError;
     }
     mutable qint64 valid=0,missing=0,missingGrid=0;
-    bool query(bool projected,double x,double y,double z,double& height)const{
+    mutable qint64 invalidHeight=0;
+    bool query(bool projected,double x,double y,double z,double& height,QJsonObject* trace=nullptr)const{
         double raw=0,n=0;
-        if(!dem || !dem->sample(projected,x,y,z,raw)){++missing;return false;}
-        if(grid && (!grid->sample(projected,x,y,z,n) || std::abs(n)>200)){++missingGrid;return false;}
-        if(!terrain::VerticalReference::convert(profile,raw,n,height)){++missing;return false;}
-        if(!(height>=-500 && height<=9000)){++missing;return false;}
-        ++valid;return true;
+        auto fail=[&](const char* code){
+            if(trace)(*trace)["status"]=code;
+            return false;
+        };
+        if(!dem||!dem->sample(projected,x,y,z,raw)){++missing;return fail(failed()?"ioError":"noDEM");}
+        if(trace)(*trace)["sourceM"]=raw*profile.metres;
+        if(grid&&!grid->sample(projected,x,y,z,n)){++missingGrid;return fail(failed()?"ioError":"noGrid");}
+        if(trace)(*trace)["offsetM"]=n;
+        if(std::abs(n)>200){++missingGrid;return fail("invalidOffset");}
+        double h=0;
+        if(!terrain::VerticalReference::convert(profile,raw,n,h)||h< -500||h>9000){
+            ++invalidHeight;return fail("invalidHeight");
+        }
+        if(trace){
+            double back=0;
+            if(!terrain::VerticalReference::convert(profile,h,n,back,true)){++invalidHeight;return fail("inverseFailed");}
+            (*trace)["restoredM"]=back*profile.metres;
+            (*trace)["closureM"]=std::abs(back-raw)*profile.metres;
+            (*trace)["ellipsoidM"]=h;
+            (*trace)["status"]="ok";
+        }
+        height=h;++valid;return true;
     }
 public:
+    QJsonObject inspectMapPoint(double x,double y)const{
+        QJsonObject point;
+        double h=0;query(true,x,y,0,h,&point);
+        return point;
+    }
     QString crs;
     QString issue;
     QJsonObject gridIdentity()const{return identity;}
@@ -83,7 +106,7 @@ public:
         return text;
     }
     bool open(const QString& path,const TerrainProfile& p,const OGRSpatialReference* map=nullptr){
-        decisionRecord={};identity=QJsonObject();issue.clear();preflight=QJsonObject();needsReview=false;crs.clear();gridDeclared=false;dem.reset();grid.reset();valid=missing=missingGrid=0;profile=p;
+        decisionRecord={};identity=QJsonObject();issue.clear();preflight=QJsonObject();needsReview=false;crs.clear();gridDeclared=false;dem.reset();grid.reset();invalidHeight=valid=missing=missingGrid=0;profile=p;
         if(!p.ready()||terrain::isTerrainQuality(path)||terrain::GeoidCatalog::reserved(path)||terrain::GeoidCatalog::identify(path))return false;
         auto input=std::make_unique<terrain::Raster>();
         if(!input->open(path,map)||!input->m.evidence.allows(p))return false;
@@ -124,6 +147,9 @@ public:
         o["gridEvidence"]=identity["evidence"].toString("none");
         if(dem){o["input"]=dem->m.json();o["tileReads"]=double(dem->loads());o["cachedTiles"]=int(dem->resident());}
         if(grid)o["grid"]=grid->m.json();
+        o["invalidHeight"]=double(invalidHeight);
+        const auto attempts=valid+missing+missingGrid+invalidHeight;
+        if(attempts)o["querySuccessPercent"]=100.*valid/attempts;
         o["validQueries"]=double(valid);o["missingDEM"]=double(missing);
         o["missingCorrection"]=double(missingGrid);o["ioError"]=failed();
         return o;

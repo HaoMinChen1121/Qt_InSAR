@@ -1,5 +1,6 @@
 #include "ui/ExitGate.h"
 #include <QCloseEvent>
+#include <QKeyEvent>
 #include <qgsproject.h>
 #include <qgsmapcanvas.h>
 #include "ui/Deformation/LosDialog.h"
@@ -17,6 +18,7 @@
 #include <QDir>
 #include "ui/Terrain/TerrainMetadataPanel.h"
 #include "ui/Terrain/TerrainDialog.h"
+#include "ui/Terrain/VerticalQuality.h"
 #include "ui/Terrain/TerrainDirectory.h"
 #include <QInputDialog>
 #include "auxdata/Settings.h"
@@ -161,6 +163,22 @@ void MainWindow::initUI()
     directoryPanel->addLargeAction(folderAction);
     auto geoidAction=createAction(tr("格网资源库"),":/icon/icon/folder-stats.svg","actGeoidLibrary");
     directoryPanel->addLargeAction(geoidAction);
+    auto quality=terrainPage->addPanel(tr("垂直转换质检"));
+    mVerticalPoint=createAction(tr("高程查询"),":/icon/icon/folder-table.svg","actVerticalPoint");
+    mVerticalPoint->setCheckable(true);
+    mVerticalPoint->setToolTip("点击地图查询当前地形，右键或 Esc 取消");
+    auto audit=createAction(tr("高程质量检查"),":/icon/icon/folder-stats.svg","actVerticalAudit");
+    quality->addLargeAction(mVerticalPoint);quality->addLargeAction(audit);
+    connect(mVerticalPoint,&QAction::triggered,this,[this](bool checked){
+        if(!checked)return;
+        if(mTerrainPath.isEmpty()){
+            mVerticalPoint->setChecked(false);QMessageBox::information(this,"高程查询","请先选中地形产品。");return;
+        }
+        if(auto tabs=qobject_cast<QTabWidget*>(centralWidget()))tabs->setCurrentIndex(0);
+        mMapCanvasWidget->mapCanvas()->setFocus();
+        mMonitorPanel->appendLog("左键点击地图查询当前地形，右键或 Esc 取消。","#4A90D9");
+    });
+    connect(audit,&QAction::triggered,this,[this]{mVerticalPoint->setChecked(false);runVerticalQuality(true);});
     connect(geoidAction,&QAction::triggered,this,[this]{terrain::GeoidLibrary library(this);library.exec();});
     connect(folderAction,&QAction::triggered,this,[scanTerrain]{scanTerrain({});});
     mTerrainLabel=new QLabel(tr("未指定地形"),this);
@@ -238,6 +256,8 @@ void MainWindow::initUI()
 void MainWindow::initMapCanvas()
 {
     mMapCanvasWidget = new MapCanvasWidget(this);
+    mMapCanvasWidget->mapCanvas()->viewport()->installEventFilter(this);
+    mMapCanvasWidget->mapCanvas()->installEventFilter(this);
     auto tabs648=new QTabWidget(this);
     tabs648->addTab(mMapCanvasWidget,tr("地图"));
     setCentralWidget(tabs648);
@@ -397,7 +417,41 @@ void MainWindow::resetLosView(){
 }
 void MainWindow::clearPhaseMetadata(){resetLosView();mPhaseInfo->clear();showOutputGrid({},{});}
 
+void MainWindow::runVerticalQuality(bool batch,double lon,double lat){
+    const auto file=mTerrainPath;TerrainProfile p;
+    if(file.isEmpty()){QMessageBox::information(this,"垂直转换质检","请先选中地形产品。");return;}
+    if(!TerrainProfile::load(file,p)||!p.ready()){
+        QMessageBox::information(this,"垂直转换质检","请先核实高程基准、单位及格网并保存高程设置。");return;
+    }
+    terrain::showVerticalQuality(this,file,p,batch,lon,lat);
+}
+
 bool MainWindow::eventFilter(QObject* obj,QEvent* event){
+    if(mVerticalPoint&&mVerticalPoint->isChecked()&&mMapCanvasWidget){
+        auto canvas=mMapCanvasWidget->mapCanvas();
+        if(event->type()==QEvent::KeyPress&&static_cast<QKeyEvent*>(event)->key()==Qt::Key_Escape){
+            mVerticalPoint->setChecked(false);return true;
+        }
+        if(obj==canvas->viewport()&&event->type()==QEvent::MouseButtonPress){
+            auto mouse=static_cast<QMouseEvent*>(event);
+            mVerticalPoint->setChecked(false);
+            if(mouse->button()!=Qt::LeftButton)return true;
+            try{
+                auto xy=canvas->getCoordinateTransform()->toMapCoordinates(mouse->pos());
+                auto from=canvas->mapSettings().destinationCrs();
+                auto to=QgsCoordinateReferenceSystem::fromEpsgId(4326);
+                QgsCoordinateTransform conversion(from,to,QgsProject::instance());
+                if(!from.isValid()||!to.isValid()||!conversion.isValid()){
+                    QMessageBox::warning(this,"高程查询","请先设置有效的画布坐标系。");return true;
+                }
+                auto ll=conversion.transform(xy);
+                if(!std::isfinite(ll.x())||!std::isfinite(ll.y())||std::abs(ll.x())>180||std::abs(ll.y())>90)
+                    QMessageBox::warning(this,"高程查询","画布坐标超出经纬度范围。");
+                else runVerticalQuality(false,ll.x(),ll.y());
+            }catch(const QgsCsException&){QMessageBox::warning(this,"高程查询","无法转换画布坐标，请检查画布 CRS。");}
+            return true;
+        }
+    }
     if(!burstFrames.isEmpty()&&event->type()==QEvent::MouseButtonPress){
         auto e=static_cast<QMouseEvent*>(event);
         auto canvas=mMapCanvasWidget->mapCanvas();

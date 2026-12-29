@@ -66,6 +66,8 @@ inline void apply(QAction *action, const QString &id)
         {"actTerrainCrs", "terrain/world"},
         {"actExecDef", "los/arrows-diagonal"},
         {"actOpenLosResult", "project/folder-open"},
+        {"actVerticalPoint", "los/map-pin"},
+        {"actVerticalAudit", "los/chart-bar"},
         {"actImportLosTiff", "project/file-import"},
         {"actLosProbe0", "los/map-pin"},
         {"actLosProbe1", "los/note"},
