@@ -72,7 +72,7 @@ inline void show(QWidget* parent){
         if(name.isEmpty())return;
         if(!name.endsWith(".json",Qt::CaseInsensitive)){name+=".json";if(QFileInfo::exists(name)){QMessageBox::warning(&dlg,"导出","目标已存在，请选择其他文件名");return;}}
         if(QFileInfo(name)==QFileInfo(path))return;
-        auto bytes=QJsonDocument(QJsonObject{{"scope","XML headers and summaries only"},{"ipf",data.ipf},{"bands",data.bands}}).toJson();
+        auto bytes=QJsonDocument(QJsonObject{{"scope","XML headers and summaries only"},{"ipf",data.ipf},{"manifestStartUTC",data.period.start},{"manifestStopUTC",data.period.stop},{"bands",data.bands}}).toJson();
         QSaveFile file(name);
         if(!file.open(QIODevice::WriteOnly)||file.write(bytes)!=bytes.size()||!file.commit())QMessageBox::warning(&dlg,"导出失败",file.errorString());
     });

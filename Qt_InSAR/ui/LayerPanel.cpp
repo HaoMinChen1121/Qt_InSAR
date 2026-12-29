@@ -61,7 +61,9 @@ void LayerPanel::addSarBand(const QString& id,const SarProductModel& model,const
     for(int i=0;i<mTree->topLevelItemCount();++i)
         if(mTree->topLevelItem(i)->data(0,SarOwner).toString()==model.source)root=mTree->topLevelItem(i);
     if(!root){
-        root=make(nullptr,model.caption(),model.source,"__group__");
+        auto shortName=model.caption().section(" · ",0,1);
+        if(model.sentinel()&&model.sensor.acquisitionMode=="IW")shortName.replace(" IW "," · ");
+        root=make(nullptr,shortName,model.caption()+"\n"+model.source,"__group__");
         root->setIcon(1,IconManager::icon("map/stack-2"));
         root->setBackground(1,QColor("#e4eef6"));
         auto f=root->font(1);f.setBold(true);root->setFont(1,f);
@@ -72,10 +74,10 @@ void LayerPanel::addSarBand(const QString& id,const SarProductModel& model,const
         for(int i=0;i<root->childCount();++i)
             if(root->child(i)->text(1)==b->polarization)parent=root->child(i);
         if(parent==root)parent=make(root,b->polarization,model.source,"__group__");
-        label=b->subSwath+" · "+b->polarization;
-    }else if(model.type()=="GRD"&&model.sentinel())label=b->polarization+" · "+b->subSwath+" · DN";
+        label=b->subSwath;
+    }else if(model.type()=="GRD"&&model.sentinel())label=b->polarization+" · DN";
     if(parent!=root&&(!parent->childCount()||visible))parent->setCheckState(0,visible?Qt::Checked:Qt::Unchecked);
-    auto leaf=make(parent,label,path,id);
+    auto leaf=make(parent,label,b->polarization+" / "+b->subSwath+"\n"+path,id);
     leaf->setCheckState(0,visible?Qt::Checked:Qt::Unchecked);
     leaf->setText(2,b->burstCount>0?QString("%1 Burst").arg(b->burstCount):b->dataType);
 }
@@ -394,7 +396,7 @@ void LayerPanel::onItemChanged(QTreeWidgetItem* item, int column)
             }
         }
         for(auto leaf:leaves(root))emit layerVisibilityChanged(leaf->data(0,Qt::UserRole).toString(),enabledPath(leaf));
-        auto target=preferred(on?item:root);
+        auto target=item->childCount()?preferred(on?item:root):item;
         {QSignalBlocker guard(mTree);mTree->setCurrentItem(target);}
         onItemSelectionChanged();return;
     }

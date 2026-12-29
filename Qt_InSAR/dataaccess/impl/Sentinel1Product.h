@@ -77,7 +77,7 @@ private:
 
     // 解析状态 (跨函数共享)
     QString mMissionId;
-    QDateTime mAcquisitionStart;
+    QDateTime mAcquisitionStart,mAcquisitionStop;
     QStringList mPolarizations;
     int mOrbitNumberAbs = 0;
     int mOrbitNumberRel = 0;

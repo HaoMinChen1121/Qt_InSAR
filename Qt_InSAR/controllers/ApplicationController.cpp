@@ -590,7 +590,7 @@ void ApplicationController::wireConnections()
                 const auto sar=src==mProductRegistry.constEnd()?SarProductModel{}:src->snapshot();
                 const auto descriptor=sar.find(path);
                 bool visible=!hidden647.contains(path);
-                if(descriptor&&sar.sentinel()&&!firstSar.isEmpty()&&firstSarVV)
+                if(descriptor&&sar.sentinel()&&firstSarVV)
                     visible=descriptor->polarization=="VV";
                 if(!visible)if(auto node=QgsProject::instance()->layerTreeRoot()->findLayer(layer->id()))
                     node->setItemVisibilityChecked(false);
@@ -1381,6 +1381,10 @@ void ApplicationController::rebuildCanvasLayers()
             if (layer) visible.append(layer);
         }
     }
+    QStringList order;
+    for(auto layer:visible)if(!layer->customProperty("sarSource").toString().isEmpty())
+        order<<layer->customProperty("phaseReportSource").toString();
+    if(auto panel=mMainWindow->sarMetadataPanel())panel->setCanvasOrder(order);
     canvas->setLayers(visible);
     canvas->refresh();
 

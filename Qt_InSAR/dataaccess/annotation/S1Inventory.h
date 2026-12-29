@@ -1,5 +1,6 @@
 #pragma once
 #include "SlcAnnotationReader.h"
+#include "SafePeriod.h"
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -14,6 +15,7 @@
 namespace s1meta {
 struct Inventory {
     QString error,ipf;
+    SafePeriod period;
     QJsonArray bands;
     static QByteArray bytes(const QString& file){
         auto f=VSIFOpenL(file.toUtf8().constData(),"rb");
@@ -80,7 +82,9 @@ struct Inventory {
             if(roots.size()!=1){out.error="请选择仅包含一个 SAFE 的 ZIP";return out;}
             root=roots.first();
         }else if(QFileInfo(path).isFile())root=QFileInfo(path).absolutePath();
-        QXmlStreamReader manifest(bytes(root+"/manifest.safe"));
+        const auto rawManifest=bytes(root+"/manifest.safe");
+        out.period=SafePeriod::read(rawManifest);
+        QXmlStreamReader manifest(rawManifest);
         QSet<QString> files;
         while(!manifest.atEnd()){
             manifest.readNext();if(!manifest.isStartElement())continue;

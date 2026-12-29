@@ -115,6 +115,7 @@
     <ClInclude Include="dataaccess\annotation\PreciseOrbit.h"><Filter>dataaccess\annotation</Filter></ClInclude>
     <ClInclude Include="dataaccess\annotation\SlcAnnotation.h"><Filter>dataaccess\annotation</Filter></ClInclude>
     <ClInclude Include="dataaccess\annotation\S1Inventory.h"><Filter>dataaccess\annotation</Filter></ClInclude>
+    <ClInclude Include="dataaccess\annotation\SafePeriod.h"><Filter>dataaccess\annotation</Filter></ClInclude>
     <ClInclude Include="dataaccess\SarProductModel.h"><Filter>dataaccess</Filter></ClInclude>
     <ClInclude Include="ui\S1MetadataView.h"><Filter>ui</Filter></ClInclude>
     <ClInclude Include="dataaccess\annotation\SlcAnnotationReader.h"><Filter>dataaccess\annotation</Filter></ClInclude>

@@ -1,4 +1,5 @@
 #include "Sentinel1Product.h"
+#include "dataaccess/annotation/SafePeriod.h"
 
 #include <QDir>
 #include <QFile>
@@ -60,6 +61,8 @@ Sentinel1Product::~Sentinel1Product() { close(); }
 void Sentinel1Product::close() {
     mIsOpen = false;
     mBands.clear();
+    mSensorInfo=SarSensorInfo{};mAnnotationsBySwath.clear();
+    mAcquisitionStart={};mAcquisitionStop={};
     mOrbitVectors.clear();
     mProductType = SarProductType::Unknown;
     mOriginalPath.clear();
@@ -211,6 +214,7 @@ bool Sentinel1Product::openZip(const QString& zipPath) {
     }
     if (zipParts.size() >= 5) {
         QDateTime startTime = QDateTime::fromString(zipParts[4], "yyyyMMddTHHmmss");
+        startTime.setTimeSpec(Qt::UTC);
         if (startTime.isValid())
             mSensorInfo.acquisitionStart = startTime;
     }
@@ -377,7 +381,8 @@ bool Sentinel1Product::parseManifest(const QString& manifestPath) {
         return false;
 
     QDomDocument doc;
-    if (!doc.setContent(&file)) { file.close(); return false; }
+    const auto manifestBytes=file.readAll();
+    if (!doc.setContent(manifestBytes)) { file.close(); return false; }
     file.close();
 
     // 从目录名推断基本信息 (仅在真实 SAFE 目录时可用)
@@ -407,6 +412,7 @@ bool Sentinel1Product::parseManifest(const QString& manifestPath) {
             QDateTime st = QDateTime::fromString(parts[4], "yyyyMMddTHHmmss");
             if (st.isValid())
                 mSensorInfo.acquisitionStart = st;
+            mSensorInfo.acquisitionStart.setTimeSpec(Qt::UTC);
         }
         // 极化
         if (info.polarization.size() >= 2) {
@@ -472,14 +478,9 @@ bool Sentinel1Product::parseManifest(const QString& manifestPath) {
             mPolarizations = QStringList{"VV"};
     }
 
-    // 采集时间
-    nl = root.elementsByTagName("s1sarl1:productFirstLineUtcTime");
-    if (nl.isEmpty())
-        nl = root.elementsByTagName("productFirstLineUtcTime");
-    if (!nl.isEmpty()) {
-        mAcquisitionStart = QDateTime::fromString(
-            nl.at(0).toElement().text().trimmed(), Qt::ISODate);
-    }
+    const auto period=s1meta::SafePeriod::read(manifestBytes);
+    mAcquisitionStart=s1meta::SafePeriod::utc(period.start);
+    mAcquisitionStop=s1meta::SafePeriod::utc(period.stop);
 
     // 填充 sensorInfo
     mSensorInfo.sensorType      = mSensorType;
@@ -637,8 +638,7 @@ static bool parseAnnotationFromReader(SlcAnnotationReader& reader,
             ? QStringLiteral("Ascending") : QStringLiteral("Descending");
     mSensorInfo.orbitStateVectors = mOrbitVectors;
     mSensorInfo.doppler = mDoppler;
-    if (ann.identity.startTime.isValid()) mSensorInfo.acquisitionStart = ann.identity.startTime;
-    if (ann.identity.stopTime.isValid())  mSensorInfo.acquisitionStop  = ann.identity.stopTime;
+    // Band times belong to the annotation. Aggregate only after all bands are read.
 
     qDebug() << QStringLiteral("[S1Product:stream] swath=%1 nr=%2 aziFreq=%3 bursts=%4 fmRate=%5")
         .arg(swathName).arg(nearRange, 0, 'f', 1)
@@ -685,6 +685,19 @@ bool Sentinel1Product::parseAnnotationStream(const QString& annotationPath)
 
 void Sentinel1Product::finalizeSensorInfo()
 {
+    if(mAcquisitionStart.isValid()&&mAcquisitionStop.isValid()){
+        mSensorInfo.acquisitionStart=mAcquisitionStart;
+        mSensorInfo.acquisitionStop=mAcquisitionStop;
+    }else{
+        QDateTime first,last;
+        for(const auto& a:mAnnotationsBySwath){
+            auto from=a.identity.startTime,to=a.identity.stopTime;
+            if(!from.isValid()||!to.isValid()||to<from)continue;
+            if(!first.isValid()||from<first)first=from;
+            if(!last.isValid()||to>last)last=to;
+        }
+        if(first.isValid()){mSensorInfo.acquisitionStart=first;mSensorInfo.acquisitionStop=last;}
+    }
     // 选择中间子条带作为传感器级代表（IW模式优先IW2, 否则取第一个可用）
     QStringList preferred = {"IW2", "IW1", "IW3"};
     QString repSwath;
