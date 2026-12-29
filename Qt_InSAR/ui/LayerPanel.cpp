@@ -7,6 +7,7 @@
 #include <QFileInfo>
 #include <QDir>
 #include "LayerPanel.h"
+#include "dataaccess/SarProductModel.h"
 #include "Terrain/TerrainProductNode.h"
 namespace {constexpr int TerrainOwner=Qt::UserRole+95;}
 #include <QVBoxLayout>
@@ -24,6 +25,60 @@ namespace {constexpr int TerrainOwner=Qt::UserRole+95;}
 #include <QFont>
 #include <QColor>
 
+namespace {
+constexpr int SarOwner=Qt::UserRole+103;
+QList<QTreeWidgetItem*> leaves(QTreeWidgetItem* node){
+    QList<QTreeWidgetItem*> result;
+    if(!node->childCount())result<<node;
+    else for(int i=0;i<node->childCount();++i)result.append(leaves(node->child(i)));
+    return result;
+}
+bool enabledPath(QTreeWidgetItem* item){
+    for(;item;item=item->parent())if(item->checkState(0)!=Qt::Checked)return false;
+    return true;
+}
+QTreeWidgetItem* preferred(QTreeWidgetItem* node){
+    const auto items=leaves(node);
+    for(auto i:items)if(enabledPath(i))return i;
+    return items.first();
+}
+}
+void LayerPanel::addSarBand(const QString& id,const SarProductModel& model,const QString& path,bool visible){
+    auto b=model.find(path);
+    if(!b||orderedLayerIds().contains(id))return;
+    QSignalBlocker block(mTree);
+    auto make=[&](QTreeWidgetItem* parent,QString label,QString tip,QString uid){
+        auto node=new QTreeWidgetItem;
+        node->setText(1,label);node->setToolTip(1,tip);
+        node->setData(0,Qt::UserRole,uid);node->setData(0,SarOwner,model.source);
+        node->setFlags(Qt::ItemIsEnabled|Qt::ItemIsSelectable|Qt::ItemIsUserCheckable);
+        node->setCheckState(0,Qt::Checked);
+        if(parent)parent->addChild(node);else mTree->insertTopLevelItem(0,node);
+        node->setExpanded(true);
+        return node;
+    };
+    QTreeWidgetItem* root=nullptr;
+    for(int i=0;i<mTree->topLevelItemCount();++i)
+        if(mTree->topLevelItem(i)->data(0,SarOwner).toString()==model.source)root=mTree->topLevelItem(i);
+    if(!root){
+        root=make(nullptr,model.caption(),model.source,"__group__");
+        root->setIcon(1,IconManager::icon("map/stack-2"));
+        root->setBackground(1,QColor("#e4eef6"));
+        auto f=root->font(1);f.setBold(true);root->setFont(1,f);
+    }
+    auto parent=root;
+    QString label=b->polarization+" · "+b->subSwath;
+    if(model.type()=="SLC"&&!b->polarization.isEmpty()){
+        for(int i=0;i<root->childCount();++i)
+            if(root->child(i)->text(1)==b->polarization)parent=root->child(i);
+        if(parent==root)parent=make(root,b->polarization,model.source,"__group__");
+        label=b->subSwath+" · "+b->polarization;
+    }else if(model.type()=="GRD"&&model.sentinel())label=b->polarization+" · "+b->subSwath+" · DN";
+    if(parent!=root&&(!parent->childCount()||visible))parent->setCheckState(0,visible?Qt::Checked:Qt::Unchecked);
+    auto leaf=make(parent,label,path,id);
+    leaf->setCheckState(0,visible?Qt::Checked:Qt::Unchecked);
+    leaf->setText(2,b->burstCount>0?QString("%1 Burst").arg(b->burstCount):b->dataType);
+}
 LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) { setupUI(); }
 
 void LayerPanel::setupUI()
@@ -71,7 +126,7 @@ void LayerPanel::setupUI()
     const int indent=qMax(16,mTree->fontMetrics().height());
     mTree->setIndentation(indent);
     int check=mTree->style()->pixelMetric(QStyle::PM_IndicatorWidth,nullptr,mTree);
-    mTree->setColumnWidth(0,2*indent+qMax(check,20)+14);
+    mTree->setColumnWidth(0,3*indent+qMax(check,20)+14);
     mTree->setStyleSheet("QTreeWidget::item { padding: 4px 3px; }");
     mTree->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
     mTree->setHeaderHidden(true);
@@ -106,7 +161,8 @@ void LayerPanel::setupUI()
         if (!sel.isEmpty()) {
             auto item=mTree->currentItem();
         if(!item || !item->isSelected())item=sel.first();
-        if(item->childCount()&&!item->data(0,TerrainOwner).isValid())item=item->child(0);
+        if(item->data(0,SarOwner).isValid())item=preferred(item);
+        else if(item->childCount()&&!item->data(0,TerrainOwner).isValid())item=item->child(0);
         QString id=item->data(0,Qt::UserRole).toString();
             if(id=="__group__")id=item->data(0,TerrainOwner).toString();
             if (!id.isEmpty() && id != "__group__")
@@ -247,6 +303,10 @@ void LayerPanel::onRemoveLayer()
     for (auto* item : selected) {
         QString id = item->data(0, Qt::UserRole).toString();
         if (id == "__group__") {
+            if(item->data(0,SarOwner).isValid()){
+                for(auto leaf:leaves(item))ids<<leaf->data(0,Qt::UserRole).toString();
+                continue;
+            }
             // 移除整个产品分组
             for (int i = 0; i < item->childCount(); ++i)
                 ids << item->child(i)->data(0, Qt::UserRole).toString();
@@ -264,6 +324,7 @@ void LayerPanel::onZoomToLayer()
     QList<QTreeWidgetItem*> sel = mTree->selectedItems();
     if (sel.isEmpty()) return;
     QString id = sel.first()->data(0, Qt::UserRole).toString();
+    if(sel.first()->data(0,SarOwner).isValid())id=preferred(sel.first())->data(0,Qt::UserRole).toString();
     if(id=="__group__"||id.isEmpty())id=sel.first()->data(0,TerrainOwner).toString();
     if (!id.isEmpty() && id != "__group__")
         emit zoomToLayerRequested(id);
@@ -306,7 +367,7 @@ static QTreeWidgetItem* checkedBand(QTreeWidgetItem* item){
     if(item->checkState(0)!=Qt::Checked)return nullptr;
     if(!item->childCount())return item;
     for(int i=0;i<item->childCount();++i)
-        if(item->child(i)->checkState(0)==Qt::Checked)return item->child(i);
+        if(auto child=checkedBand(item->child(i)))return child;
     return nullptr;
 }
 
@@ -317,6 +378,26 @@ void LayerPanel::onItemChanged(QTreeWidgetItem* item, int column)
     if(id.isEmpty())return;
     const bool on=item->checkState(0)==Qt::Checked;
     auto parent=item->parent();
+    if(item->data(0,SarOwner).isValid()){
+        auto root=item;
+        {
+            QSignalBlocker guard(mTree);
+            while(root->parent()){
+                root=root->parent();
+                if(on)root->setCheckState(0,Qt::Checked);
+            }
+            if(on&&item->childCount()){
+                bool any=false;
+                for(auto leaf:leaves(item))any|=enabledPath(leaf);
+                if(!any)for(auto leaf:leaves(item))
+                    for(auto p=leaf;p!=item;p=p->parent())p->setCheckState(0,Qt::Checked);
+            }
+        }
+        for(auto leaf:leaves(root))emit layerVisibilityChanged(leaf->data(0,Qt::UserRole).toString(),enabledPath(leaf));
+        auto target=preferred(on?item:root);
+        {QSignalBlocker guard(mTree);mTree->setCurrentItem(target);}
+        onItemSelectionChanged();return;
+    }
     if(id=="__group__"){
         if(item->data(0,TerrainOwner).isValid()){
             QSignalBlocker guard(mTree);
@@ -366,6 +447,20 @@ void LayerPanel::activateMap(const QString& id){
 void LayerPanel::soloBand(QTreeWidgetItem* band){
     auto group=band?band->parent():nullptr;
     if(!group||group->data(0,Qt::UserRole)!="__group__")return;
+    if(band->data(0,SarOwner).isValid()){
+        while(group->parent())group=group->parent();
+        {
+            QSignalBlocker guard(mTree);
+            group->setCheckState(0,Qt::Checked);
+            for(auto leaf:leaves(group)){
+                bool show=leaf==band||leaf->parent()==band;
+                leaf->setCheckState(0,show?Qt::Checked:Qt::Unchecked);
+                if(leaf->parent()!=group)leaf->parent()->setCheckState(0,
+                    (leaf->parent()==band||leaf->parent()==band->parent())?Qt::Checked:Qt::Unchecked);
+            }
+        }
+        onItemChanged(group,0);return;
+    }
     {
         QSignalBlocker block(mTree);
         group->setCheckState(0,Qt::Checked);
@@ -410,7 +505,8 @@ void LayerPanel::onItemSelectionChanged()
             emit layerSelectionChanged(item->data(0,TerrainOwner).toString());return;
         }
         if(item->childCount()){
-            if(item->data(0,RadarRole).isValid()){while(item->childCount())item=item->child(0);}
+            if(item->data(0,SarOwner).isValid())item=preferred(item);
+            else if(item->data(0,RadarRole).isValid()){while(item->childCount())item=item->child(0);}
             else if(auto band=checkedBand(item))item=band;
             else {emit layerSelectionChanged({});return;}
         }
@@ -472,7 +568,7 @@ void LayerPanel::onContextMenu(const QPoint& pos)
         return;
     }
     mTree->setCurrentItem(item);
-    if(item->parent())menu.addAction(IconManager::icon("map/eye"), tr("仅显示当前波段（本产品）"),this,[this,item]{soloBand(item);});
+    if(item->parent())menu.addAction(IconManager::icon("map/eye"), item->childCount()?tr("仅显示当前极化"):tr("仅显示当前波段（本产品）"),this,[this,item]{soloBand(item);});
     auto top=item->parent()?item->parent():item;
     if(top->text(1).startsWith(tr("地理编码"))){
         menu.addAction(tr("临时对照 · 下一地理编码产品   F7"),this,[this]{compareMaps();});
@@ -487,7 +583,7 @@ void LayerPanel::onContextMenu(const QPoint& pos)
     actRemove = menu.addAction(QStringLiteral("移除"));
 
     if (id == "__group__") {
-        actRemove->setText(QStringLiteral("移除整个产品"));
+        actRemove->setText(item->parent()?tr("移除当前极化"):tr("移除整个产品"));
     }
 
     QAction* elevation=nullptr;
@@ -580,6 +676,15 @@ void LayerPanel::onLayerRemoved(const QString& id)
 {
     for (int i = 0; i < mTree->topLevelItemCount(); ++i) {
         QTreeWidgetItem* item = mTree->topLevelItem(i);
+        if(item->data(0,SarOwner).isValid()){
+            for(auto leaf:leaves(item))if(leaf->data(0,Qt::UserRole).toString()==id){
+                auto p=leaf->parent();delete leaf;
+                if(p!=item&&!p->childCount())delete p;
+                if(!item->childCount())delete item;
+                return;
+            }
+            continue;
+        }
         if (item->data(0,TerrainOwner).toString()==id || item->data(0, Qt::UserRole).toString() == id) {
             delete mTree->takeTopLevelItem(i);
             return;

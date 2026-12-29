@@ -9,11 +9,13 @@ class QTreeWidgetItem;
 class QToolBar;
 class QSlider;
 class QLabel;
+struct SarProductModel;
 
 class LayerPanel : public QWidget
 {
     Q_OBJECT
 public:
+    void addSarBand(const QString& id,const SarProductModel& model,const QString& path,bool visible);
     void focusBurst(QString path);
     void registerRadar(QString product,QStringList paths,bool activate);
 

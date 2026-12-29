@@ -19,6 +19,7 @@ class QToolButton;
 #include "domain/params/FilterUnwrapParams.h"
 #include "domain/product/ProductManager.h"
 #include "dataaccess/ISarProduct.h"
+#include "dataaccess/SarProductModel.h"
 #include "dataaccess/annotation/SlcAnnotation.h"
 
 namespace spatial { class PixelProbe; }
@@ -34,6 +35,7 @@ class IGeocodingService;
 
 // 已加载产品的来源信息
 struct ProductSourceInfo {
+    SarProductModel snapshot() const {return {productPath,sensorInfo,bands};}
     QString   productPath;            // SAFE/zip 根路径
     QString   displayName;            // 显示名 (如 "S1A_0605 Orbit87")
     QList<SarBandDescriptor> bands;   // 所有波段
@@ -78,7 +80,7 @@ public:
 private:
     void createServices();
     void wireConnections();
-    void displaySar(const QString& path);
+    void displaySar(const QString& path,QString raster={},bool reload=false);
     void rebuildCanvasLayers();
     // 滤波→解缠链: 逐极化推进 (filter finished → unwrap → 下一极化)
     void runNextFilterUnwrap();

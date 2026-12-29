@@ -475,6 +475,7 @@ void ApplicationController::wireConnections()
 
         const bool firstLoad=QgsProject::instance()->mapLayers().isEmpty();
         QList<QgsMapLayer*> newLayers;
+        QString firstSar;bool firstSarVV=false;
         for (const QString& path : expandedFiles) {
             groupName=fileGroups.value(path,originalGroup);
             QFileInfo fi(path);
@@ -584,14 +585,23 @@ void ApplicationController::wireConnections()
                     }
                     layer->setRenderer(new QgsPalettedRasterRenderer(layer->dataProvider(),1,palette));
                 }
+                const auto owner=layer->customProperty("sarSource").toString();
+                const auto src=mProductRegistry.constFind(owner);
+                const auto sar=src==mProductRegistry.constEnd()?SarProductModel{}:src->snapshot();
+                const auto descriptor=sar.find(path);
                 bool visible=!hidden647.contains(path);
+                if(descriptor&&sar.sentinel()&&!firstSar.isEmpty()&&firstSarVV)
+                    visible=descriptor->polarization=="VV";
                 if(!visible)if(auto node=QgsProject::instance()->layerTreeRoot()->findLayer(layer->id()))
                     node->setItemVisibilityChecked(false);
                 QString displayName=name;
  if(fi.dir().exists("asfdiagnostic.qsar")){
  QMap<QString,QString> titles={{"difference_mm","本地 − ASF (mm)"},{"pairedlocal_mm","共同基准本地 (mm)"},{"pairedasf_mm","共同基准 ASF (mm)"},{"patchid","异常斑块编号"},{"differencelevel","绝对差等级"},{"candidatecycle","疑似整周异常"}};
  displayName=titles.value(stem,name);layerType=stem.startsWith("paired")?"配对":stem.endsWith("_mm")?"差值":stem=="differencelevel"?"分级":"异常";}
- layerPanel->onLayerLoaded(layer->id(), displayName,
+                if(descriptor){
+                    layerPanel->addSarBand(layer->id(),sar,path,visible);
+                    if(firstSar.isEmpty()){firstSar=layer->id();firstSarVV=descriptor->polarization=="VV";}
+                }else layerPanel->onLayerLoaded(layer->id(), displayName,
                     layerType, groupName,visible);
                 if(isTerrain)layerPanel->focusTerrain(layer->id(),profile.kind);
                 qDebug() << "[InSAR] Layer loaded:" << name;
@@ -639,6 +649,7 @@ void ApplicationController::wireConnections()
  break;
             }
         }
+        if(!firstSar.isEmpty())layerPanel->activateMap(firstSar);
         mPendingGroupName.clear();
         if (mPendingLoadCount > 0) --mPendingLoadCount;
     });
@@ -681,8 +692,9 @@ void ApplicationController::wireConnections()
         }
         rebuildCanvasLayers();
         auto view=mMainWindow->mapCanvasWidget()->mapCanvas();
-        if(!QgsProject::instance()->mapLayer(view->property("sampleId").toString()))
-            mMainWindow->clearPhaseMetadata();
+        if(!QgsProject::instance()->mapLayer(view->property("sampleId").toString())){
+            mMainWindow->clearPhaseMetadata();displaySar({});
+        }
     });
 
     connect(layerPanel, &LayerPanel::fullExtentRequested, this,
@@ -762,7 +774,7 @@ void ApplicationController::wireConnections()
         if(id!=mProbeId){mProbe.reset();mProbeId.clear();}
         canvas->setProperty("sampleId",id);
         mMainWindow->clearPhaseMetadata();
-        if(id.isEmpty())return;
+        if(id.isEmpty()){displaySar({});return;}
         if(auto current=QgsProject::instance()->mapLayer(id)){
             auto path=current->customProperty("geoManifest").toString();
             if(!path.isEmpty()){
@@ -824,48 +836,17 @@ void ApplicationController::wireConnections()
             return;
         }
         if(mMainWindow->showPhaseMetadata(layer->customProperty("phaseReportSource").toString()))return;
-        displaySar(layer->customProperty("sarSource").toString());
+        displaySar(layer->customProperty("sarSource").toString(),layer->customProperty("phaseReportSource").toString());
     });
 }
 
-void ApplicationController::displaySar(const QString& path){
+void ApplicationController::displaySar(const QString& path,QString raster,bool reload){
     mSarPanelPath=path;
     auto it=mProductRegistry.constFind(path);
-    if(it==mProductRegistry.constEnd()){
-        mMainWindow->sarMetadataPanel()->clearMetadata();mMainWindow->showTerrainTab(false);return;
-    }
-    const auto& sensorInfo=it->sensorInfo;
-    const auto& bands=it->bands;
     mMainWindow->showTerrainTab(false);
-    // 元数据面板
-    SarMetadataPanel* metaPanel = mMainWindow->sarMetadataPanel();
-    if (metaPanel) {
-        metaPanel->setMetadata(sensorInfo.sensorType,
-            sensorInfo.acquisitionStart.toString("yyyy-MM-dd hh:mm"),
-            sarProductTypeToString(sensorInfo.productType),
-            sensorInfo.polarizations.join(","), sensorInfo.wavelength,
-            sensorInfo.rangeSpacing, sensorInfo.azimuthSpacing,
-            sensorInfo.nearRange, sensorInfo.farRange, sensorInfo.prf,
-            sensorInfo.centerFreq, sensorInfo.orbitDirection,
-            sensorInfo.relativeOrbit, sensorInfo.acquisitionMode);
-        metaPanel->showAbsoluteOrbit(sensorInfo.absoluteOrbit);
-        metaPanel->showOrbit(mOrbitSummaries.value(path));
-        QVector<QString> swNames;
-        QVector<double> swNearR, swFarR, swRgSpac;
-        for (const auto& b : bands) {
-            if (b.nearRange <= 0) continue;
-            if (!swNames.contains(b.subSwath)) {
-                swNames.append(b.subSwath);
-                swNearR.append(b.nearRange);
-                double farR = b.nearRange + (b.samplesPerBurst - 1) * b.rangeSpacing;
-                swFarR.append(farR);
-                swRgSpac.append(b.rangeSpacing);
-            }
-        }
-        if (swNames.size() > 1)
-            metaPanel->setBandRangeInfo(swNames, swNearR, swFarR, swRgSpac);
-    }
-
+    auto panel=mMainWindow->sarMetadataPanel();
+    if(it==mProductRegistry.constEnd()){panel->clearMetadata();return;}
+    panel->display(it->snapshot(),raster,mOrbitSummaries.value(path),reload);
 }
 
 void ApplicationController::geocodeRadar(const QString& path,bool smooth){
@@ -1280,6 +1261,18 @@ void ApplicationController::onSarProductOpenRequested(const QString& path)
 {
     if (mShuttingDown) return;
 
+    if(mProductRegistry.contains(path)){
+        auto project=QgsProject::instance();
+        for(auto id:mMainWindow->layerPanel()->orderedLayerIds()){
+            auto existing=project->mapLayer(id);
+            if(!existing||existing->customProperty("sarSource").toString()!=path)continue;
+            mMainWindow->layerPanel()->activateMap(id);
+            if(mPendingAutoSelect==1)onMasterProductSelected(path);
+            else if(mPendingAutoSelect==0)onSlaveProductSelected(path);
+            mPendingAutoSelect=-1;
+            return;
+        }
+    }
     qDebug() << "[Controller] onSarProductOpenRequested called with:" << path;
 
     ProcessingMonitorPanel* monitor = mMainWindow->processingMonitorPanel();
@@ -1330,11 +1323,10 @@ void ApplicationController::onSarProductOpenRequested(const QString& path)
     // 图层
     LayerPanel* layerPanel = mMainWindow->layerPanel();
     if (layerPanel && !bands.isEmpty()) {
-        mPendingGroupName = QStringLiteral("%1 %2 %3 Orbit%4")
-            .arg(sensorInfo.missionId.isEmpty() ? sensorInfo.sensorType : sensorInfo.missionId)
-            .arg(sensorInfo.acquisitionMode)
-            .arg(sensorInfo.acquisitionStart.toString("yyyy-MM-dd"))
-            .arg(sensorInfo.relativeOrbit);
+        mPendingGroupName=prodInfo.snapshot().caption()+" · "+sensorInfo.acquisitionStart.toString("hhmmss");
+        while(QgsProject::instance()->layerTreeRoot()->findGroup(mPendingGroupName))mPendingGroupName+=" +";
+        mSarPanelPath.clear();
+        mMainWindow->sarMetadataPanel()->clearMetadata();
         QgsProject::instance()->layerTreeRoot()->insertGroup(0, mPendingGroupName);
 
         QStringList paths;
@@ -1342,10 +1334,14 @@ void ApplicationController::onSarProductOpenRequested(const QString& path)
             paths.append(b.rasterPath);
             mPendingProductRegistry[b.rasterPath] = path;
         }
+        if(prodInfo.snapshot().sentinel()){
+            QStringList preferred,others;
+            for(const auto& b:bands)(b.polarization=="VV"?preferred:others).append(b.rasterPath);
+            paths=preferred+others;
+        }
         emit layerPanel->layerAddRequested(paths);
-    }
-
-    displaySar(path);
+        for(const auto& f:paths)mPendingProductRegistry.remove(f);
+    }else displaySar(path,{},true);
 
     // 监控面板
     if (monitor) {
