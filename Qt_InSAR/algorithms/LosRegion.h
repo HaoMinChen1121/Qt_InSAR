@@ -120,6 +120,7 @@ inline RegionResult analyzeRegion(Product &p, Zone z, Limits l, const std::atomi
     QVector<double> a[4], buf[5];
     QVector<uchar> selected(p.w, 1);
     QStringList keys = {"displacement", "mask", "grade", "reason", "difference"};
+    ensure(!p.imported||l.grade==1,"独立位移没有质量等级，请将等级阈值设为 1，仅按有效像元统计");
     bool compare = p.layers.count("difference") && std::isfinite(p.offset);
     double sum = 0, absSum = 0, squares = 0;
     for (int y = 0; y < p.h; y++) {
@@ -131,7 +132,7 @@ inline RegionResult analyzeRegion(Product &p, Zone z, Limits l, const std::atomi
             if (!selected.contains(1))
                 continue;
         }
-        for (int i = 0; i < (compare ? 5 : 4); i++) {
+        for (int i = 0; i < (p.imported ? 1 : compare ? 5 : 4); i++) {
             auto band = p.layers.at(keys[i])->GetRasterBand(1);
             buf[i].resize(p.w);
             ensure(band->RasterIO(GF_Read, 0, y, p.w, 1, buf[i].data(), p.w, 1, GDT_Float64, 0, 0) == CE_None,
@@ -147,7 +148,7 @@ inline RegionResult analyzeRegion(Product &p, Zone z, Limits l, const std::atomi
             if (selected[x]) {
                 ++r.total;
                 double v = buf[0][x];
-                if (buf[1][x] != 1 || buf[3][x] != 5 || !(buf[2][x] >= l.grade) || !std::isfinite(v))
+                if (!std::isfinite(v) || (!p.imported && (buf[1][x] != 1 || buf[3][x] != 5 || !(buf[2][x] >= l.grade))))
                     continue;
                 ++r.valid;
                 if (l.filter && (v < l.lo || v > l.hi))

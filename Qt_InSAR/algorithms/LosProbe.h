@@ -20,6 +20,7 @@ inline QByteArray csv(QStringList cells){
 }
 struct Close{void operator()(GDALDataset* p)const{GDALClose(p);}};
 struct Product {
+    bool imported=false;
     QString path,identity,wkt;
     int w=0,h=0;
     double gt[6]={},inv[6]={},offset=NAN;
@@ -47,7 +48,9 @@ struct Product {
             }
             ensure(w==d->GetRasterXSize()&&h==d->GetRasterYSize()&&wkt==QString::fromUtf8(d->GetProjectionRef())&&std::equal(t,t+6,gt),"波段网格不同 "+file);
         }
-        for(auto k:{"displacement","mask","grade","reason","reference"})ensure(layers.count(k),"缺少 LOS 波段");
+        imported=root["externalLos"].toBool()&&q["externalLos"].toBool()&&q["qualityBasis"]=="finite_mask_only";
+        if(imported)ensure(layers.size()==1&&layers.count("displacement"),"独立位移产品波段不一致");
+        else for(auto k:{"displacement","mask","grade","reason","reference"})ensure(layers.count(k),"缺少 LOS 波段");
         ensure(w==q["width"].toInt()&&h==q["height"].toInt(),"报告尺寸不符");
     }
     QStringList sample(double east,double north,int size){
@@ -66,7 +69,7 @@ struct Product {
             return values;
         };
         auto a=read("displacement"),m=read("mask"),grade=read("grade"),reason=read("reason"),ref=read("reference"),delta=read("difference");
-        auto valid=[&](int i){return m[i]==1&&reason[i]==5&&grade[i]>0&&std::isfinite(a[i]);};
+        auto valid=[&](int i){return std::isfinite(a[i])&&(imported||(m[i]==1&&reason[i]==5&&grade[i]>0));};
         QVector<double> vals;double mean=0,m2=0,median=NAN;
         for(int i=0;i<a.size();++i)if(valid(i)){
             vals<<a[i];double d=a[i]-mean;mean+=d/vals.size();m2+=d*(a[i]-mean);

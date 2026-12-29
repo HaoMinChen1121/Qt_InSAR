@@ -73,8 +73,8 @@ struct Profile{
                 qint64 key=qint64(r)*p.w+c;
                 if(seen.contains(key))continue;
                 seen.insert(key);++s.total;
-                if(value(p.layers.at("mask").get(),c,r)!=1||value(p.layers.at("reason").get(),c,r)!=5||
-                   !(value(p.layers.at("grade").get(),c,r)>0))continue;
+                if(!p.imported&&(value(p.layers.at("mask").get(),c,r)!=1||value(p.layers.at("reason").get(),c,r)!=5||
+                   !(value(p.layers.at("grade").get(),c,r)>0)))continue;
                 double a=value(ds,c,r);if(!std::isfinite(a))continue;
                 local<<a;
                 double d=value(diff,c,r);

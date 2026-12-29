@@ -168,6 +168,7 @@ inline QString run(const Options& o,std::function<bool(int)> progress=[](int){re
         DS ds(GetGDALDriverManager()->GetDriverByName("GTiff")->Create(dir.filePath(name).toUtf8(),w,h,1,real?GDT_Float32:GDT_Byte,nullptr),GDALClose);
         ensure(ds&&ds->SetGeoTransform(phase.gt)==CE_None&&ds->SetSpatialRef(phase.ds->GetSpatialRef())==CE_None,"Cannot create "+name);
         auto b=ds->GetRasterBand(1);
+        if(type=="displacement")ds->SetMetadataItem("LOS_POSITIVE","toward_satellite");
         if(real){b->SetNoDataValue(NAN);b->SetUnitType("mm");}
         else b->SetNoDataValue(0);
         bands.append(stage::band(name,pol,type,w,h,out.empty()));out.push_back(std::move(ds));

@@ -3,6 +3,7 @@
 #include <qgsproject.h>
 #include <qgsmapcanvas.h>
 #include "ui/Deformation/LosDialog.h"
+#include "ui/Deformation/LosOpen.h"
 #include <QTabWidget>
 #include <QApplication>
 #include <QClipboard>
@@ -518,7 +519,7 @@ bool MainWindow::showPhaseMetadata(const QString& path){
         if(!first&&(!hadFrames||!canvas->extent().intersects(extent))){extent.scale(1.15);canvas->setExtent(extent);canvas->refresh();}
         mPhaseDock->show();mPhaseDock->raise();return true;
     }
-    if(!file.fileName().startsWith("S1_"))return false;
+    if(!file.fileName().startsWith("S1_")&&file.fileName()!="external_los_disp_mm.tif")return false;
     auto folder=file.dir();
     const bool displacement=folder.exists("displacement_quality.json");
     const bool filtered=folder.exists("filtered_quality.json"),geo=folder.exists("geocoded_quality.json");
@@ -527,7 +528,7 @@ bool MainWindow::showPhaseMetadata(const QString& path){
     QFile report(folder.filePath(displacement?"displacement_quality.json":filtered?"filtered_quality.json":geo?"geocoded_quality.json":unwrap?"unwrap_quality.json":"ifg_geometry.json"));
     if(!report.open(QIODevice::ReadOnly))return false;
     auto doc=QJsonDocument::fromJson(report.readAll()).object();
-    const auto pol=file.fileName().section('_',1,1);
+    const auto pol=doc["externalLos"].toBool()?QStringLiteral("未声明"):file.fileName().section('_',1,1);
     if(!displacement&&!unwrap&&!geo&&!filtered){
         QJsonObject selected;
         for(auto item:doc["products"].toArray())
@@ -578,7 +579,11 @@ bool MainWindow::showPhaseMetadata(const QString& path){
     auto scope=doc["commonScope"].toObject();
     add("统一阈值",scope["threshold"]);add("统一合格像元",scope["pixels"]);add("统一残差点",scope["residues"]);
     if(displacement){
-        section(tr("视线向位移 · 早至晚"));
+        section(doc["externalLos"].toBool()?tr("外部 LOS 位移 · 毫米 · 正值朝向卫星"):tr("视线向位移 · 早至晚"));
+        if(doc["externalLos"].toBool()){
+            add("原始单位",doc["inputUnit"]);add("原始正方向",doc["inputPositive"]);
+            add("质量依据",QStringLiteral("仅有效像元，无质量等级及参考点"));
+        }
         auto obs=doc["observation"].toObject();
         add("主影像",obs["masterTime"]);add("辅影像",obs["slaveTime"]);
         add("波长 (m)",obs["wavelengthM"]);add("mm/rad",doc["mmPerRad"]);
@@ -1317,8 +1322,21 @@ void MainWindow::createCategoryGeocoding(SARibbonCategory* page)
 void MainWindow::createCategoryDeformation(SARibbonCategory* page)
 {
     auto panel=page->addPanel(tr("视线向相对位移"));
-    auto run=createAction(tr("LOS 位移\n选择产品"),":/icon/icon/folder-cog.svg","actExecDef");
+    auto run=createAction(tr("计算 LOS\n位移"),":/icon/icon/folder-cog.svg","actExecDef");
     panel->addLargeAction(run);
+    auto openLos=createAction(tr("打开 LOS 成果"),":/icon/icon/folder-star.svg","actOpenLosResult");
+    auto externalLos=createAction(tr("导入外部 LOS"),":/icon/icon/folder-checkmark.svg","actImportLosTiff");
+    panel->addLargeAction(openLos);panel->addLargeAction(externalLos);
+    auto loadLos=[this](bool external){
+        try{
+            const auto file=losimport::choose(this,external);
+            if(file.isEmpty())return;
+            emit mLayerPanel->layerAddRequested({file});
+            mMonitorPanel->appendLog(tr("LOS 成果  ")+file,"#4A90D9");
+        }catch(const std::exception& e){QMessageBox::warning(this,"打开 LOS 成果",QString::fromUtf8(e.what()));}
+    };
+    connect(openLos,&QAction::triggered,this,[loadLos]{loadLos(false);});
+    connect(externalLos,&QAction::triggered,this,[loadLos]{loadLos(true);});
     losLegend=new LosLegend;
     panel->addLargeWidget(losLegend);
     auto dock=new losprobe::Dock(mMapCanvasWidget->mapCanvas(),this);

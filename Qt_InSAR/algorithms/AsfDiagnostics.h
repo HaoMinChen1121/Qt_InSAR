@@ -327,6 +327,7 @@ inline void run(Result &r, const std::atomic_bool &cancel) {
     auto c = r.cfg;
     QDir dir(c.dir);
     Product p(dir, true);
+    ensure(!p.imported,"独立位移缺少参考点和质量波段，不能执行 ASF 差异诊断");
     auto q = stage::read(dir.filePath("displacement_quality.json"));
     validate(c.input, q);
     r.w = p.w;

@@ -6,6 +6,8 @@
 #include <QFormLayout>
 #include <QDialogButtonBox>
 #include <QSpinBox>
+#include <QSettings>
+#include <QStandardPaths>
 #include <QLabel>
 #include <QLineEdit>
 #include <QCheckBox>
@@ -62,10 +64,14 @@ public:
 };
 inline QString dialog(QWidget* parent){
     Options o;
-    o.input=QFileDialog::getOpenFileName(parent,"选择地图域解缠产品",{},"地理编码 (geocoded.qsar);;QSAR (*.qsar)");
+    QSettings recent(QSettings::IniFormat,QSettings::UserScope,"Qt_InSAR","LOS");
+    o.input=QFileDialog::getOpenFileName(parent,"计算 LOS 位移 · 选择地理编码解缠相位",recent.value("phaseDir",QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)).toString(),"地理编码 (geocoded.qsar)");
     if(o.input.isEmpty())return {};
+    if(stage::read(o.input)["productType"]=="LOSDisplacement")
+        throw std::runtime_error("这是已有的 LOS 成果，请点击「打开 LOS 成果」。");
     auto file=band(o.input,"unw_phase");
     ensure(!file.isEmpty(),"请选择含解缠相位的 geocoded.qsar");
+    recent.setValue("phaseDir",QFileInfo(o.input).absolutePath());
     Raster phase(file);
     QDialog d(parent);d.setWindowTitle("LOS 相对位移  |  正值朝向卫星  ·  mm");
     auto layout=new QHBoxLayout(&d);
