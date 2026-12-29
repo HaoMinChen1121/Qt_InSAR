@@ -1,5 +1,5 @@
 #pragma once
-#include "TerrainProfile.h"
+#include "dataaccess/terrain/VerticalDecision.h"
 #include "domain/spatial/RasterGrid.h"
 #include "domain/spatial/SpatialReference.h"
 #include "domain/Version.h"
@@ -22,6 +22,7 @@ struct TerrainProduct {
     QJsonObject band, identification, display;
     QString maskDigest;
     TerrainQuality quality;
+    VerticalDecision decision;
     QJsonArray history;
 
     static QString declaredDatum(const spatial::SpatialReference& r){

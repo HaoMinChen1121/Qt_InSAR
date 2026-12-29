@@ -33,7 +33,8 @@ struct TerrainMetadataModel {
         caption=terrain::TerrainReaderFactory::shortName(path,info,p.userProduct);
         
         const bool locked=p.gridBlocked||m.evidence.protectedHeight();
-        blocked=m.evidence.conflict()||!m.evidence.allows(p)||isTerrainQuality(path)
+        const auto decision=VerticalDecision::resolve(m,info);
+        blocked=!decision.problem.isEmpty()||!decision.accepts(p)||m.evidence.conflict()||!m.evidence.allows(p)||isTerrainQuality(path)
             ||(info.candidate()&&!info.matched())||(locked&&p.needsGrid());
         const QString declared=m.verticalCode=="5773"?"EGM96":m.verticalCode=="3855"?"EGM2008":
             m.verticalCode=="5737"?"normal":m.vertical=="3D / ellipsoidal"?"ellipsoid":"";
@@ -134,7 +135,12 @@ struct TerrainMetadataModel {
         section(QStringLiteral("高程基准"));
         row(QStringLiteral("文件声明"),(m.vertical+" "+m.verticalCode).trimmed());
         row(QStringLiteral("波段单位"),m.unit);
-        if(m.evidence.completed&&!m.evidence.conflict())row("交付高程","椭球高（处理日志确认）");
+        row("原始基准",decision.original=="unknown"?QStringLiteral("待核实"):decision.original+"（规范推断）");
+        row("计算目标","WGS 84 椭球高（米）");
+        row("判定依据",decision.problem.isEmpty()?(decision.basis=="unknown"?QStringLiteral("需人工核实"):decision.basis):decision.problem);
+        if(!decision.problem.isEmpty())row("交付高程","证据冲突，待核验");
+        else if(decision.basis=="产品规范推断")row("交付高程",decision.delivery+" 正高（推荐）");
+        else if(m.evidence.completed&&!m.evidence.conflict())row("交付高程","椭球高（处理日志确认）");
         else if(m.evidence.conflict())row("交付高程","证据冲突，待核验");
         else if(m.evidence.ellipsoid)row("交付高程","椭球高（声明）");
         else row("交付高程",declared.isEmpty()?QStringLiteral("待核实"):declared);

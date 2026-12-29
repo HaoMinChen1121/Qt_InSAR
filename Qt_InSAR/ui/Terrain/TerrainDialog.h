@@ -1,4 +1,5 @@
 #pragma once
+#include "algorithms/TerrainGrid.h"
 #include "TerrainProductNode.h"
 #include "GridReview.h"
 #include "GeoidLibrary.h"
@@ -26,7 +27,8 @@ inline QString describe(const QString& path,const Metadata& m,const TerrainProfi
     if(!p.source.isEmpty())lines<<p.source;
     return lines.join('\n');
 }
-inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool processing,bool restored=false,const QString& choice={}){
+inline bool configure(QWidget* parent,const QString& path,TerrainProfile& result,bool processing,bool restored=false,const QString& choice={}){
+    TerrainProfile p=result;
     if(path.isEmpty())return false;
     if(GeoidCatalog::reserved(path)||GeoidCatalog::identify(path)){
         QMessageBox::warning(parent,"格网资源库","这是大地水准面格网，请在格网资源库中登记，不能用作主高程。");
@@ -38,6 +40,7 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool
     }
     bool known=restored || TerrainProfile::load(path,p);
 
+    if(!known)p=TerrainProfile{};
     Raster input;
     if(!input.open(path)){
         QMessageBox::warning(parent,QStringLiteral("地形数据"),QStringLiteral("需要有水平坐标系和仿射参数的单波段高程栅格。请检查文件和 PROJ 数据目录。\n")+path);
@@ -53,26 +56,25 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool
     const auto& history=m.evidence;
     p.gridBlocked|=history.protectedHeight();
     if(!history.allows(p)||(p.gridBlocked&&!p.ready())){p.datum="unknown";p.grid.clear();}
-    const bool conflict=history.conflict()||(id.candidate()&&!id.matched());
+    const auto decision=VerticalDecision::resolve(m,id);
+    const bool conflict=!decision.problem.isEmpty();
     if(id.reader=="ASF"&&(p.source.isEmpty()||p.source.trimmed()=="ASF "+history.family+" ·"))
         p.source="ASF "+history.family+(history.source.isEmpty()?QString():" · "+history.source);
     if(conflict && processing){
-        QMessageBox::warning(parent,QStringLiteral("地形识别冲突"),(history.conflict()?history.history():id.errors.join("、"))+QStringLiteral("。请核实原始产品，本次计算已停止。"));
+        QMessageBox::warning(parent,QStringLiteral("地形识别冲突"),decision.problem+QStringLiteral("。请核实原始产品，本次计算已停止。"));
         return false;
     }
-    if(processing && known && p.ready() && !p.needsGrid() && (!id.candidate()||id.matched()) && (!id.inferred() || (p.datum==id.model() && p.metres==1)))return true;
+    if(processing && known && decision.accepts(p) && p.ready() && !p.needsGrid() && (!id.candidate()||id.matched()) && (!id.inferred() || (p.datum==id.model() && p.metres==1))){result=p;return true;}
     if(id.inferred() && p.source.trimmed().isEmpty())p.source=id.title()+QStringLiteral("（规格推断）");
     if(!known){
         if(!conflict && QFileInfo(path).baseName().contains("DSM",Qt::CaseInsensitive))p.kind="DSM";
         if(QFileInfo(path).completeBaseName().endsWith("_dtm",Qt::CaseInsensitive))p.kind="DTM";
-        if(m.verticalCode=="5773")p.datum="EGM96";
-        if(m.verticalCode=="3855")p.datum="EGM2008";
-        if(m.verticalCode=="5737")p.datum="normal";
-        if(m.vertical=="3D / ellipsoidal")p.datum="ellipsoid";
+        if(id.inferred())p.kind=id.spec["surface"].toString(p.kind);
+        p.datum=decision.delivery;
         if(m.unit.toLower().contains("ft") || m.unit.toLower().contains("foot") || m.unit.toLower().contains("feet"))
             p.metres=m.unit.contains("us",Qt::CaseInsensitive)?1200./3937.:.3048;
     }
-    if(conflict || (!known && (id.matched()||p.gridBlocked))){p.datum="unknown";p.grid.clear();}
+    if(conflict || !decision.accepts(p)){p.datum="unknown";p.grid.clear();}
     QDialog dlg(parent);
     dlg.setWindowTitle(QStringLiteral("DEM / DSM · 高程设置"));
     auto f=new QFormLayout(&dlg);
@@ -128,16 +130,64 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool
     });
     auto library=new QPushButton("格网资源库…");
     auto status=new QLabel;status->setWordWrap(true);
-    f->addRow(library,status);
+    auto restore=new QPushButton("恢复推荐格网");
+    auto actions=new QHBoxLayout;
+    actions->addWidget(restore);actions->addWidget(status,1);
+    f->addRow(library,actions);
+    auto evidence=new QLabel(conflict?decision.problem:decision.delivery=="unknown"?QStringLiteral("无可靠推荐，请核实交付基准"):
+        decision.basis+" · "+VerticalReference::name(decision.delivery));
+    evidence->setWordWrap(true);f->addRow("判定依据",evidence);
+    QObject::connect(restore,&QPushButton::clicked,&dlg,[&]{
+        const auto model=datum->currentData().toString();
+        const auto file=geoidCheck(&dlg,[model]{return GeoidCatalog::match(model,false);});
+        if(file.isEmpty()){status->setText("未找到已核验的推荐格网，保留原配置");return;}
+        TerrainProfile proposed=p;
+        proposed.datum=model;proposed.grid=file;
+        proposed.metres=units->currentIndex()==0?1:units->currentIndex()==1?.3048:1200./3937.;
+        proposed.reviewedGrid.clear();
+        const auto prior=grid->text().trimmed();
+        const auto preview=geoidCheck(&dlg,[path,proposed,prior]()->QString{
+            TerrainGrid next;
+            if(!next.open(path,proposed))return {};
+            QString message=QFileInfo(proposed.grid).fileName()+"\n"+next.preview();
+            if(!prior.isEmpty()&&prior!=proposed.grid){
+                auto old=proposed;old.grid=prior;
+                TerrainGrid current;
+                if(current.open(path,old)||current.needsReview){
+                    auto a=current.coverage()["example"].toObject(),b=next.coverage()["example"].toObject();
+                    if(!a.isEmpty()&&a["row1"]==b["row1"]&&a["column1"]==b["column1"])
+                        message+=QStringLiteral("\n该点原椭球高 %1 米，变化 %2 米").arg(a["ellipsoidM"].toDouble(),0,'f',3)
+                            .arg(b["ellipsoidM"].toDouble()-a["ellipsoidM"].toDouble(),0,'f',3);
+                }
+            }
+            return message;
+        });
+        if(preview.isEmpty()){status->setText("推荐格网预检未通过，保留原配置");return;}
+        QMessageBox confirm(QMessageBox::Question,"恢复推荐格网",preview,QMessageBox::Ok|QMessageBox::Cancel,&dlg);
+        confirm.button(QMessageBox::Ok)->setText("使用推荐格网");
+        confirm.button(QMessageBox::Cancel)->setText("取消");
+        confirm.setDefaultButton(QMessageBox::Cancel);
+        if(confirm.exec()!=QMessageBox::Ok)return;
+        grid->setText(file);status->setText("已恢复 "+model+" 参考格网，确定时复核");
+    });
     auto match=[&]{
         auto model=datum->currentData().toString();
         bool available=!p.gridBlocked&&!conflict&&(model=="EGM96"||model=="EGM2008");
-        library->setEnabled(available);status->clear();
+        restore->setEnabled(available);library->setEnabled(available);status->clear();
         if(!available)return;
-        if(!grid->text().isEmpty()){status->setText("保留已选格网，确定时复核");return;}
+        if(!grid->text().isEmpty()){
+            const auto selected=grid->text();
+            const auto current=geoidCheck(&dlg,[selected]()->QString{
+                auto ref=GeoidCatalog::identify(selected);
+                if(ref&&!GeoidCatalog::external(selected))return ref->model+" 参考格网";
+                return QFileInfo::exists(selected)?QStringLiteral("自定义或待核验"):QStringLiteral("文件缺失");
+            });
+            status->setText("当前使用 "+current+"，保留原路径。推荐 "+model+" 参考格网");
+            return;
+        }
         auto file=geoidCheck(&dlg,[model]{return GeoidCatalog::match(model,false);});
         grid->setText(file);
-        status->setText(file.isEmpty()?"无已核验资源，可手动选择格网":"已自动匹配 "+model+" 参考格网");
+        status->setText(file.isEmpty()?"未登记可用资源，请选择格网或改为未知仅显示":"已自动匹配 "+model+" 参考格网");
     };
     QObject::connect(grid,&QLineEdit::textChanged,&dlg,[&]{status->setText(grid->text().isEmpty()?"":"已选格网，确定时复核");});
     QObject::connect(library,&QPushButton::clicked,&dlg,[&]{GeoidLibrary lib(&dlg);lib.exec();match();});
@@ -160,18 +210,7 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool
         p.grid=p.needsGrid()?grid->text().trimmed():QString();
         auto warn=[&](QString msg){QMessageBox::warning(&dlg,QStringLiteral("地形设置"),msg);};
         if(!history.allows(p))return warn(QStringLiteral("与当前高程声明或转换历史冲突"));
-        if(p.datum!="unknown"){
-            QString declared;
-            if(m.verticalCode=="5773")declared="EGM96";
-            if(m.verticalCode=="3855")declared="EGM2008";
-            if(m.verticalCode=="5737")declared="normal";
-            if(m.vertical=="3D / ellipsoidal")declared="ellipsoid";
-            if(!declared.isEmpty() && declared!=p.datum)
-                return warn(QStringLiteral("设置与文件垂直声明冲突，请复核或选择未知仅显示。"));
-        }
-        if(conflict && p.datum!="unknown")return warn(QStringLiteral("识别冲突，请保留未知仅显示"));
-        if(id.inferred() && p.datum!="unknown" && (p.datum!=id.model() || p.metres!=1))
-            return warn(QStringLiteral("与产品规范不一致，请复核来源。已转换的派生产品请使用独立名称导入。"));
+        if(!decision.accepts(p))return warn("与交付基准、产品规范或单位冲突，请核实来源。");
         if(processing && p.datum=="unknown")return warn(QStringLiteral("请先确认高程单位和垂直基准，或取消本次计算"));
         if(p.datum!="unknown"){
             TerrainGrid test;
@@ -201,6 +240,7 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool
     buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("确定"));
     buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
     dlg.resize(660,id.candidate()?640:510);
-    return dlg.exec()==QDialog::Accepted;
+    if(dlg.exec()!=QDialog::Accepted)return false;
+    result=p;return true;
 }
 }

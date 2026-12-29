@@ -221,6 +221,7 @@
     <ClInclude Include="ui\Deformation\AsfDock.h" />
     <ClInclude Include="ui\Deformation\AsfView.h" />
     <ClInclude Include="algorithms\TerrainGrid.h" />
+    <ClInclude Include="algorithms\TerrainRaster.h" />
     <ClInclude Include="domain\terrain\TerrainProfile.h" />
     <ClInclude Include="ui\Terrain\TerrainDialog.h" />
     <ClInclude Include="ui\Terrain\TerrainMetadataPanel.h" />
@@ -250,6 +251,7 @@
     <ClInclude Include="ui\ExitGate.h" />
     <ClInclude Include="ui\Terrain\GeoidLibrary.h" />
     <ClInclude Include="dataaccess\terrain\TerrainStore.h" />
+    <ClInclude Include="dataaccess\terrain\VerticalDecision.h" />
     <ClInclude Include="dataaccess\terrain\ITerrainReader.h" />
     <ClInclude Include="dataaccess\terrain\TerrainReaderFactory.h" />
     <ClInclude Include="dataaccess\terrain\CopernicusReader.h" />

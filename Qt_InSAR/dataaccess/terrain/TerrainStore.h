@@ -1,6 +1,6 @@
 #pragma once
 #include "domain/terrain/TerrainProduct.h"
-#include "TerrainReaderFactory.h"
+#include "algorithms/TerrainGrid.h"
 #include <QJsonDocument>
 #include <QSaveFile>
 #include <QDir>
@@ -53,6 +53,7 @@ public:
         require(m.evidence.allows(profile)&&(!p.profile.gridBlocked||profile.datum=="unknown"||p.profile.ready()),"高程历史冲突或可能重复改正，请以仅显示方式重新导入");
         const auto identity=TerrainReaderFactory::identify(p.path,m);
         require(profile.userProduct.isEmpty() || identity.compatible.contains(profile.userProduct),"用户指定产品与当前栅格不兼容");
+        p.decision=VerticalDecision::resolve(m,identity);
         p.identification=identity.json(profile.userProduct);
         p.grid.width=m.w;p.grid.height=m.h;p.grid.registration=m.pixelConvention;
         std::copy_n(m.gt,6,p.grid.affine.begin());
@@ -95,9 +96,14 @@ public:
             p.gridDigest=hash(profile.grid);
             settings["correctionGrid"]=out.dir().relativeFilePath(QFileInfo(profile.grid).absoluteFilePath());
         }
+        require(p.decision.accepts(p.profile),"交付基准与保存设置冲突");
+        for(const auto& e:GeoidCatalog::entries())
+            if(p.gridDigest==QString::fromLatin1(e.digest))
+                require(e.model==profile.datum&&!GeoidCatalog::external(profile.grid),"参考格网与基准不匹配或存在外置文件");
         p.record(previous?"saveAs":"importProfile");
         QJsonObject o{{"productType","Terrain"},{"schemaVersion",1},{"id",p.id},
             {"raster",out.dir().relativeFilePath(p.path)},{"sha256",p.digest},{"gridSha256",p.gridDigest},
+            {"verticalDecision",p.decision.record(p.profile,p.gridDigest)},
             {"verticalContext",VerticalReference::context(p.profile)},
             {"horizontalContext",QJsonObject{{"role","product"},{"version",1},{"reference",p.reference.json()}}},
             {"spatialReference",p.reference.json()},{"grid",p.grid.json()},{"quality",p.quality.json()},
@@ -192,6 +198,10 @@ public:
             require(q.needsGrid() && QFileInfo(p.profile.grid)!=QFileInfo(path) &&
                     hash(p.profile.grid)==p.gridDigest,"改正格网文件不匹配");
         }else require(p.gridDigest.isEmpty(),"缺少格网路径");
+        if(o.contains("verticalDecision")){
+            require(p.decision.accepts(p.profile)&&o["verticalDecision"].toObject()==p.decision.record(p.profile,p.gridDigest),
+                "高程判定依据或格网来源已变化，请重新核验");
+        }
         return p;
     }
 };

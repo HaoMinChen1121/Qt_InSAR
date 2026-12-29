@@ -9,7 +9,7 @@
 namespace terrain {
 // Product history and current vertical reference are independent of the source DEM.
 struct HeightEvidence {
-    QString family,source,scene;
+    QString family,source,scene,declaredModel;
     QStringList files,notes;
     QJsonObject digests;
     bool applied=false,ellipsoid=false,orthometric=false,negative=false,bad=false;
@@ -103,6 +103,12 @@ struct HeightEvidence {
         }else if(key=="verticaldatum"||key=="heightreference"||key=="heighttype"){
             if(t.contains("ellipsoid")||t=="epsg:4979")ellipsoid=true;
             if(t.contains("orthometric")||t.contains("egm96")||t.contains("egm2008")||t=="epsg:5773"||t=="epsg:3855")orthometric=true;
+            for(auto model:QStringList{"EGM96","EGM2008"}){
+                if(t.contains(model,Qt::CaseInsensitive)||t==(model=="EGM96"?"epsg:5773":"epsg:3855")){
+                    if(!declaredModel.isEmpty()&&declaredModel!=model)bad=true;
+                    declaredModel=model;
+                }
+            }
             notes<<"高程声明 "+v;
         }
     }

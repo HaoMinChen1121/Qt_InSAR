@@ -54,6 +54,7 @@
     <ClCompile Include="algorithms\SincInterpolator.cpp"><Filter>algorithms</Filter></ClCompile>
     <ClCompile Include="algorithms\BaselineEstimator.cpp"><Filter>algorithms</Filter></ClCompile>
     <ClInclude Include="algorithms\TerrainGrid.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\TerrainRaster.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\TerrainStatistics.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\SarGeometry.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\RadarGeocode.h"><Filter>algorithms</Filter></ClInclude>
@@ -113,6 +114,7 @@
   <!-- dataaccess\terrain -->
   <ItemGroup>
     <ClInclude Include="dataaccess\terrain\TerrainStore.h"><Filter>dataaccess\terrain</Filter></ClInclude>
+    <ClInclude Include="dataaccess\terrain\VerticalDecision.h"><Filter>dataaccess\terrain</Filter></ClInclude>
     <ClInclude Include="dataaccess\terrain\ITerrainReader.h"><Filter>dataaccess\terrain</Filter></ClInclude>
     <ClInclude Include="dataaccess\terrain\TerrainReaderFactory.h"><Filter>dataaccess\terrain</Filter></ClInclude>
     <ClInclude Include="dataaccess\terrain\CopernicusReader.h"><Filter>dataaccess\terrain</Filter></ClInclude>
