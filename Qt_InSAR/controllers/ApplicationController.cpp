@@ -708,8 +708,10 @@ void ApplicationController::wireConnections()
     connect(layerPanel,&LayerPanel::configureElevation,this,[this](const QString& id){
         auto layer=QgsProject::instance()->mapLayer(id);
         if(!layer)return;
-        auto path=layer->source();TerrainProfile p;
-        if(terrain::configure(mMainWindow,path,p,false))loadTerrain(path);
+        mMainWindow->editTerrainHeight(layer->source());
+    });
+    connect(layerPanel,&LayerPanel::exportElevation,this,[this](const QString& id){
+        if(auto layer=QgsProject::instance()->mapLayer(id))mMainWindow->exportTerrainHeight(layer->source());
     });
     connect(canvas,&QgsMapCanvas::xyCoordinates,this,[this,canvas](const QgsPointXY& p){
         if(mShuttingDown)return;

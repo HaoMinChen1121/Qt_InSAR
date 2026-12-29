@@ -55,6 +55,8 @@ public:
     QAction* canvasAction() const{return mCanvasAction;}
     QAction* followAction() const{return mFollowAction;}
     void showOutputGrid(const QString& file,const QJsonObject& report);
+    void editTerrainHeight(QString path);
+    void exportTerrainHeight(QString path);
     void setActiveTerrain(const QString& path,const QString& caption=QString());
     void clearPhaseMetadata();
     bool showPhaseMetadata(const QString& path);

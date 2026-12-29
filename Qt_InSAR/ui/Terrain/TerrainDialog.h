@@ -4,6 +4,11 @@
 #include "GridReview.h"
 #include "GeoidLibrary.h"
 #include <QDialog>
+#include <QScrollArea>
+#include <QGroupBox>
+#include <QTimer>
+#include <QScreen>
+#include <QGuiApplication>
 #include <QFormLayout>
 #include <QLabel>
 #include <QDialogButtonBox>
@@ -77,7 +82,16 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& result
     if(conflict || !decision.accepts(p)){p.datum="unknown";p.grid.clear();}
     QDialog dlg(parent);
     dlg.setWindowTitle(QStringLiteral("DEM / DSM · 高程设置"));
-    auto f=new QFormLayout(&dlg);
+    auto outer=new QVBoxLayout(&dlg);
+    auto scroll=new QScrollArea;scroll->setWidgetResizable(true);
+    auto content=new QWidget;auto stack=new QVBoxLayout(content);
+    scroll->setWidget(content);outer->addWidget(scroll);
+    auto group=[&](const QString& title){
+        auto box=new QGroupBox(title);stack->addWidget(box);
+        auto form=new QFormLayout(box);form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+        return form;
+    };
+    auto f=group("产品与识别依据");
     auto info=new QLabel(describe(path,m,TerrainProfile{}).section('\n',1));
     info->setTextFormat(Qt::PlainText);info->setWordWrap(true);info->setTextInteractionFlags(Qt::TextSelectableByMouse);
     f->addRow(new QLabel(QFileInfo(path).fileName()));f->addRow(info);
@@ -108,6 +122,10 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& result
     auto source=new QLineEdit(p.source);source->setPlaceholderText(QStringLiteral("来源、版本、采集时间（可选）"));
     source->setCursorPosition(0);source->setToolTip(p.source);
     f->addRow(QStringLiteral("产品类型"),kind);f->addRow(QStringLiteral("数据来源"),source);
+    f=group("高程基准与单位");
+    f->addRow("原始基准",new QLabel(VerticalReference::name(decision.original)));
+    f->addRow("交付判定",new QLabel(VerticalReference::name(decision.delivery)));
+    f->addRow("计算基准",new QLabel("WGS 84 椭球高（米）"));
     auto datum=new QComboBox;
     datum->addItem(QStringLiteral("未知 · 只显示"),"unknown");
     datum->addItem(QStringLiteral("WGS 84 椭球高（含已改正产品）"),"ellipsoid");
@@ -120,6 +138,7 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& result
     units->addItems({QStringLiteral("米"),QStringLiteral("国际英尺"),QStringLiteral("美国测量英尺")});
     units->setCurrentIndex(p.metres==1?0:p.metres==.3048?1:2);
     f->addRow(QStringLiteral("输入高程单位"),units);f->addRow(QStringLiteral("输入高程基准"),datum);
+    f=group("改正格网与资源来源");
     auto grid=new QLineEdit(p.grid);
     auto choose=new QPushButton(QStringLiteral("改正格网…"));auto recent=new QPushButton("最近使用");
     auto line=new QHBoxLayout;line->addWidget(grid,1);line->addWidget(recent);f->addRow(choose,line);
@@ -191,6 +210,7 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& result
     };
     QObject::connect(grid,&QLineEdit::textChanged,&dlg,[&]{status->setText(grid->text().isEmpty()?"":"已选格网，确定时复核");});
     QObject::connect(library,&QPushButton::clicked,&dlg,[&]{GeoidLibrary lib(&dlg);lib.exec();match();});
+    f=group("转换预览与计算安全");
     auto rule=new QLabel;rule->setWordWrap(true);f->addRow(rule);
     auto enable=[&](int i){
         recent->setEnabled(i>=2);grid->setEnabled(i>=2);choose->setEnabled(i>=2);
@@ -203,7 +223,51 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& result
     auto note=new QLabel(QStringLiteral("计算统一为椭球高（米）。请核对来源、单位及改正格网符号。已改正的 ASF 产品请勿重复改正。原始文件不变。"));
     note->setWordWrap(true);f->addRow(note);
     auto buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
-    f->addRow(buttons);QObject::connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject);
+    auto previewLabel=new QLabel;
+    previewLabel->setWordWrap(true);previewLabel->setTextFormat(Qt::PlainText);
+    previewLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    f->addRow(previewLabel);stack->addStretch();
+    auto timer=new QTimer(&dlg);timer->setSingleShot(true);
+    int revision=0;
+    auto updatePreview=[&]{
+        ++revision;grid->setToolTip(grid->text());timer->start(320);
+        previewLabel->setText("正在检查当前配置…");
+    };
+    QObject::connect(timer,&QTimer::timeout,&dlg,[&]{
+        auto snapshot=p;
+        snapshot.datum=datum->currentData().toString();
+        snapshot.metres=units->currentIndex()==0?1:units->currentIndex()==1?.3048:1200./3937.;
+        snapshot.grid=snapshot.needsGrid()?grid->text().trimmed():QString();
+        if(!snapshot.ready()||!decision.accepts(snapshot)){
+            previewLabel->setText(snapshot.datum=="unknown"?"仅显示，未指定输入高程基准":"配置不完整或与交付声明冲突，请核对单位、基准和格网");return;
+        }
+        auto watcher=new QFutureWatcher<QString>(&dlg);
+        QObject::connect(watcher,&QFutureWatcherBase::finished,&dlg,[&,watcher,request=revision]{
+            if(request==revision)previewLabel->setText(watcher->result());
+            watcher->deleteLater();
+        });
+        watcher->setFuture(QtConcurrent::run([snapshot,path]()->QString{
+            TerrainGrid sample;
+            bool ok=sample.open(path,snapshot);
+            if(!ok&&!sample.needsReview)return "核验失败  "+(sample.issue.isEmpty()?QStringLiteral("请检查源文件及格网"):sample.issue);
+            QString label=ok?"初检通过，计算前复核":"需要人工核对格网模型与方向";
+            if(!snapshot.needsGrid())return label+" · 仅统一为米，禁止叠加改正";
+            auto ref=GeoidCatalog::identify(snapshot.grid);
+            if(ref)label+=" · "+ref->model+"  "+ref->spacing+"  SHA-256 "+QString::fromLatin1(ref->digest.left(12))+"…";
+            else label+=" · 自定义格网";
+            return label+"\n"+sample.preview();
+        }));
+    });
+    QObject::connect(grid,&QLineEdit::textChanged,&dlg,updatePreview);
+    for(auto box:{units,datum})QObject::connect(box,QOverload<int>::of(&QComboBox::currentIndexChanged),&dlg,updatePreview);
+    updatePreview();
+    auto reset=buttons->addButton("恢复打开时设置",QDialogButtonBox::ResetRole);
+    QObject::connect(reset,&QPushButton::clicked,&dlg,[&,initial=p,initialGrid=grid->text()]{
+        p=initial;kind->setCurrentText(p.kind);source->setText(p.source);
+        units->setCurrentIndex(p.metres==1?0:p.metres==.3048?1:2);
+        datum->setCurrentIndex(qMax(0,datum->findData(p.datum)));grid->setText(initialGrid);match();updatePreview();
+    });
+    outer->addWidget(buttons);QObject::connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject);
     QObject::connect(buttons,&QDialogButtonBox::accepted,&dlg,[&](){
         p.kind=kind->currentText();p.datum=datum->currentData().toString();p.source=source->text().trimmed();
         p.metres=units->currentIndex()==0?1:units->currentIndex()==1?.3048:1200./3937.;
@@ -239,7 +303,7 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& result
     });
     buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("确定"));
     buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
-    dlg.resize(660,id.candidate()?640:510);
+    dlg.resize(QSize(755,815).boundedTo(QGuiApplication::primaryScreen()->availableGeometry().size()*0.9));
     if(dlg.exec()!=QDialog::Accepted)return false;
     result=p;return true;
 }

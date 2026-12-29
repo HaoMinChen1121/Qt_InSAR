@@ -225,7 +225,9 @@
     <ClInclude Include="algorithms\TerrainGrid.h" />
     <ClInclude Include="algorithms\TerrainRaster.h" />
     <ClInclude Include="algorithms\VerticalAudit.h" />
+    <ClInclude Include="algorithms\VerticalExport.h" />
     <ClInclude Include="ui\Terrain\VerticalQuality.h" />
+    <ClInclude Include="ui\Terrain\VerticalExportDialog.h" />
     <ClInclude Include="domain\terrain\TerrainProfile.h" />
     <ClInclude Include="ui\Terrain\TerrainDialog.h" />
     <ClInclude Include="ui\Terrain\TerrainMetadataPanel.h" />

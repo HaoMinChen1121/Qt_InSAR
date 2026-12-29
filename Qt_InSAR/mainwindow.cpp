@@ -18,6 +18,7 @@
 #include <QDir>
 #include "ui/Terrain/TerrainMetadataPanel.h"
 #include "ui/Terrain/TerrainDialog.h"
+#include "ui/Terrain/VerticalExportDialog.h"
 #include "ui/Terrain/VerticalQuality.h"
 #include "ui/Terrain/TerrainDirectory.h"
 #include <QInputDialog>
@@ -164,6 +165,11 @@ void MainWindow::initUI()
     auto geoidAction=createAction(tr("格网资源库"),":/icon/icon/folder-stats.svg","actGeoidLibrary");
     directoryPanel->addLargeAction(geoidAction);
     auto quality=terrainPage->addPanel(tr("垂直转换质检"));
+    auto editHeight=createAction(tr("高程设置"),":/icon/icon/folder-table.svg","actEditTerrainHeight");
+    auto convertHeight=createAction(tr("高程转换与输出"),":/icon/icon/save.svg","actExportTerrainHeight");
+    quality->addSmallAction(editHeight);quality->addSmallAction(convertHeight);
+    connect(editHeight,&QAction::triggered,this,[this]{editTerrainHeight(mTerrainPath);});
+    connect(convertHeight,&QAction::triggered,this,[this]{exportTerrainHeight(mTerrainPath);});
     mVerticalPoint=createAction(tr("高程查询"),":/icon/icon/folder-table.svg","actVerticalPoint");
     mVerticalPoint->setCheckable(true);
     mVerticalPoint->setToolTip("点击地图查询当前地形，右键或 Esc 取消");
@@ -416,6 +422,29 @@ void MainWindow::resetLosView(){
     if(losLegend){losLegend->band.clear();losLegend->limit=0;losLegend->update();}
 }
 void MainWindow::clearPhaseMetadata(){resetLosView();mPhaseInfo->clear();showOutputGrid({},{});}
+
+void MainWindow::editTerrainHeight(QString path){
+    if(path.isEmpty()){QMessageBox::information(this,"高程设置","请先选择地形产品。");return;}
+    TerrainProfile p;
+    if(!terrain::configure(this,path,p,false))return;
+    auto sync=[&](auto& task){
+        if(!task.demPath.isEmpty()&&QFileInfo(task.demPath)==QFileInfo(path)){
+            task.terrainProfile=p;
+            if(!p.ready()){
+                task.demPath.clear();
+                mMonitorPanel->appendLog("高程配置仅供显示，已解除任务的处理地形关联。","#BB6600");
+            }
+        }
+    };
+    sync(mRegParams);sync(mIfgParams);
+    if(mAppController)mAppController->loadTerrain(path);
+    mTerrainPanel->refreshProfile(path);
+}
+void MainWindow::exportTerrainHeight(QString path){
+    mVerticalPoint->setChecked(false);
+    auto output=terrain::showVerticalExport(this,path);
+    if(!output.isEmpty()&&mAppController)mAppController->loadTerrain(output);
+}
 
 void MainWindow::runVerticalQuality(bool batch,double lon,double lat){
     const auto file=mTerrainPath;TerrainProfile p;

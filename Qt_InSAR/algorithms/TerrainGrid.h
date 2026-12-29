@@ -57,13 +57,13 @@ class TerrainGrid {
     }
     mutable qint64 valid=0,missing=0,missingGrid=0;
     mutable qint64 invalidHeight=0;
-    bool query(bool projected,double x,double y,double z,double& height,QJsonObject* trace=nullptr)const{
+    bool query(bool projected,double x,double y,double z,double& height,QJsonObject* trace=nullptr,double* original=nullptr,int column=-1,int row=-1)const{
         double raw=0,n=0;
         auto fail=[&](const char* code){
             if(trace)(*trace)["status"]=code;
             return false;
         };
-        if(!dem||!dem->sample(projected,x,y,z,raw)){++missing;return fail(failed()?"ioError":"noDEM");}
+        if(!dem||!(column>=0?dem->atPixel(column,row,raw):dem->sample(projected,x,y,z,raw))){++missing;return fail(failed()?"ioError":"noDEM");}
         if(trace)(*trace)["sourceM"]=raw*profile.metres;
         if(grid&&!grid->sample(projected,x,y,z,n)){++missingGrid;return fail(failed()?"ioError":"noGrid");}
         if(trace)(*trace)["offsetM"]=n;
@@ -80,6 +80,7 @@ class TerrainGrid {
             (*trace)["ellipsoidM"]=h;
             (*trace)["status"]="ok";
         }
+        if(original)*original=raw*profile.metres;
         height=h;++valid;return true;
     }
 public:
@@ -136,6 +137,7 @@ public:
         crs=input->m.crs;dem=std::move(input);return true;
     }
     bool sample(double x,double y,double z,double& h)const{return query(false,x,y,z,h);}
+    bool mapPair(int column,int row,double x,double y,double& original,double& h)const{return query(true,x,y,0,h,nullptr,&original,column,row);}
     bool mapHeight(double x,double y,double& h)const{return query(true,x,y,0,h);}
     bool failed()const{return (dem && dem->ioError) || (grid && grid->ioError);}
     QJsonObject report()const{

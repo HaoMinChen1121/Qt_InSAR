@@ -183,6 +183,13 @@ public:
         return atNative(x,y,value);
     }
     const OGRSpatialReference& horizontal()const{return native;}
+    bool atPixel(int i,int j,double& value)const{
+        if(i<0||j<0||i>=m.w||j>=m.h)return false;
+        auto t=tile(i,j);
+        if(!t)return false;
+        value=t->z[(j%side)*t->width+i%side];
+        return std::isfinite(value);
+    }
     bool atNative(double x,double y,double& value)const{
         double u=inv[0]+inv[1]*x+inv[2]*y-.5,v=inv[3]+inv[4]*x+inv[5]*y-.5;
         if(std::abs(u-std::round(u))<1e-8)u=std::round(u);
