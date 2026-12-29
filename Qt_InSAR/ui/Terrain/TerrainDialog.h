@@ -54,7 +54,7 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool
         QMessageBox::warning(parent,QStringLiteral("地形识别冲突"),(history.conflict()?history.history():id.errors.join("、"))+QStringLiteral("。请核实原始产品，本次计算已停止。"));
         return false;
     }
-    if(processing && known && p.ready() && (!p.needsGrid()||p.reviewed()) && (!id.candidate()||id.matched()) && (!id.inferred() || (p.datum==id.model() && p.metres==1)))return true;
+    if(processing && known && p.ready() && !p.needsGrid() && (!id.candidate()||id.matched()) && (!id.inferred() || (p.datum==id.model() && p.metres==1)))return true;
     if(id.inferred() && p.source.trimmed().isEmpty())p.source=id.title()+QStringLiteral("（规格推断）");
     if(!known){
         if(!conflict && QFileInfo(path).baseName().contains("DSM",Qt::CaseInsensitive))p.kind="DSM";
@@ -153,10 +153,11 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool
         if(p.datum!="unknown"){
             TerrainGrid test;
             bool valid=test.open(path,p);
-            if(!valid&&test.needsReview){
+            const bool manualReview=!valid&&test.needsReview;
+            if(manualReview){
                 QMessageBox ask(QMessageBox::Warning,QStringLiteral("核对改正格网"),
                     QStringLiteral("模型、单位或方向声明不完整。请依据格网说明核对以下内容。\n%1\n%2\n%3\n只有确认格网与本区域、基准和符号一致后才能使用。")
-                    .arg(p.grid,VerticalReference::name(p.datum),VerticalReference::rule(p.datum)),QMessageBox::NoButton,&dlg);
+                    .arg(p.grid,VerticalReference::name(p.datum),VerticalReference::rule(p.datum))+"\n"+test.preview(),QMessageBox::NoButton,&dlg);
                 auto accept=ask.addButton(QStringLiteral("已核对，使用此格网"),QMessageBox::AcceptRole);
                 ask.setDefaultButton(ask.addButton(QStringLiteral("取消"),QMessageBox::RejectRole));
                 ask.exec();
@@ -164,7 +165,18 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool
                 p.reviewedGrid=p.reviewKey();
                 valid=test.open(path,p);
             }
+            if(!valid&&test.coverage()["status"]=="disjoint")return warn(test.preview());
             if(!valid)return warn(QStringLiteral("请检查基准及对应的单波段米制改正格网，不能使用 DEM 自身作为格网"));
+            if(p.needsGrid()&&!manualReview){
+                const bool caution=test.coverage()["usable"].toInt()!=test.coverage()["samples"].toInt();
+                QMessageBox box(caution?QMessageBox::Warning:QMessageBox::Information,
+                    QStringLiteral("高程转换抽检"),test.preview(),QMessageBox::NoButton,&dlg);
+                auto apply=box.addButton(QStringLiteral("继续使用"),QMessageBox::AcceptRole);
+                auto back=box.addButton(QStringLiteral("返回检查"),QMessageBox::RejectRole);
+                box.setDefaultButton(caution?back:apply);
+                box.exec();
+                if(box.clickedButton()!=apply)return;
+            }
         }
         if(!p.userProduct.isEmpty() && p.kind!="DEM")return warn(QStringLiteral("指定的高程产品要求 DEM 类型"));
         if(!p.save(path))return warn(QStringLiteral("无法保存本机配置"));

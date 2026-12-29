@@ -9,6 +9,7 @@
 #include <list>
 #include <unordered_map>
 #include <algorithm>
+#include <array>
 #include <QJsonArray>
 
 // Each processing worker owns its dataset, transforms and bounded LRU.
@@ -155,6 +156,10 @@ public:
         if(!std::isfinite(x)||!std::isfinite(y)||!std::isfinite(z))return false;
         if(!(projected && same) && (!tr || !tr->Transform(1,&x,&y,&z,&ok)||!ok))return false;
         if(!std::isfinite(x)||!std::isfinite(y))return false;
+        return atNative(x,y,value);
+    }
+    const OGRSpatialReference& horizontal()const{return native;}
+    bool atNative(double x,double y,double& value)const{
         double u=inv[0]+inv[1]*x+inv[2]*y-.5,v=inv[3]+inv[4]*x+inv[5]*y-.5;
         if(std::abs(u-std::round(u))<1e-8)u=std::round(u);
         if(std::abs(v-std::round(v))<1e-8)v=std::round(v);
@@ -179,6 +184,56 @@ class TerrainGrid {
     std::unique_ptr<terrain::Raster> dem,grid;
     TerrainProfile profile;
     bool gridDeclared=false;
+    QJsonObject preflight;
+    bool inspectCoverage(const terrain::Raster& input){
+        auto& src=input.horizontal();
+        auto& dst=grid->horizontal();
+        const bool same=src.IsSame(&dst);
+        OGRCoordinateTransformationOptions opts;
+        if(!opts.SetBallparkAllowed(false)||!opts.SetOnlyBest(true))return false;
+        std::unique_ptr<OGRCoordinateTransformation,decltype(&OCTDestroyCoordinateTransformation)>
+            transform(same?nullptr:OGRCreateCoordinateTransformation(&src,&dst,opts),OCTDestroyCoordinateTransformation);
+        if(!same&&!transform)return false;
+        const auto& m=input.m;
+        auto bounds=[](const terrain::Metadata& r){
+            std::array<double,4> b{INFINITY,INFINITY,-INFINITY,-INFINITY};
+            for(double i:{.5,r.w-.5})for(double j:{.5,r.h-.5}){
+                auto g=r.gt;
+                double x=g[0]+i*g[1]+j*g[2],y=g[3]+i*g[4]+j*g[5];
+                b[0]=std::min(b[0],x);b[1]=std::min(b[1],y);
+                b[2]=std::max(b[2],x);b[3]=std::max(b[3],y);
+            }
+            return b;
+        };
+        if(same){
+            auto a=bounds(m),b=bounds(grid->m);
+            if(a[0]>b[2]||a[1]>b[3]||a[2]<b[0]||a[3]<b[1]){
+                preflight={{"status","disjoint"}};
+                return false;
+            }
+        }
+        int total=0,hits=0,usable=0;
+        QJsonObject example;
+        for(int j=0;j<std::min(5,m.h);++j)for(int i=0;i<std::min(5,m.w);++i){
+            int col=int(std::round(double(m.w-1)*i/std::min(4,m.w-1)));
+            int row=int(std::round(double(m.h-1)*j/std::min(4,m.h-1)));
+            double x=m.gt[0]+(col+.5)*m.gt[1]+(row+.5)*m.gt[2];
+            double y=m.gt[3]+(col+.5)*m.gt[4]+(row+.5)*m.gt[5];
+            ++total;
+            double gx=x,gy=y,z=0,n=0,raw=0,h=0;
+            int ok=0;
+            if(transform&&(!transform->Transform(1,&gx,&gy,&z,&ok)||!ok))continue;
+            if(!grid->atNative(gx,gy,n)||std::abs(n)>200)continue;
+            ++hits;
+            if(!input.atNative(x,y,raw)||!terrain::VerticalReference::convert(profile,raw,n,h)||h< -500||h>9000)continue;
+            ++usable;
+            if(example.isEmpty()||(col==m.w/2&&row==m.h/2))
+                example={{"row1",row+1},{"column1",col+1},{"sourceM",raw*profile.metres},{"offsetM",n},{"ellipsoidM",h}};
+        }
+        preflight={{"samples",total},{"gridHits",hits},{"usable",usable},{"example",example},
+            {"status",hits==0?"inconclusive":hits==total?"sampled":"partial"}};
+        return !input.ioError&&!grid->ioError;
+    }
     mutable qint64 valid=0,missing=0,missingGrid=0;
     bool query(bool projected,double x,double y,double z,double& height)const{
         double raw=0,n=0;
@@ -191,8 +246,21 @@ class TerrainGrid {
 public:
     QString crs;
     bool needsReview=false;
+    QJsonObject coverage()const{return preflight;}
+    QString preview()const{
+        if(preflight.isEmpty())return {};
+        if(preflight["status"]=="disjoint")return QStringLiteral("改正格网与 DEM 采样范围不相交，请更换格网。");
+        QString text=QStringLiteral("改正格网抽检命中 %1 / %2，联合有效 %3。抽检不能保证全域覆盖。")
+            .arg(preflight["gridHits"].toInt()).arg(preflight["samples"].toInt()).arg(preflight["usable"].toInt());
+        auto e=preflight["example"].toObject();
+        if(!e.isEmpty())text+=QStringLiteral("\n第 %1 行第 %2 列，输入 %3 米，改正量 %4 米，椭球高 %5 米。")
+            .arg(e["row1"].toInt()).arg(e["column1"].toInt())
+            .arg(e["sourceM"].toDouble(),0,'f',3).arg(e["offsetM"].toDouble(),0,'f',3).arg(e["ellipsoidM"].toDouble(),0,'f',3);
+        else text+=QStringLiteral("\n未找到联合有效样点，请核对目标区域。");
+        return text;
+    }
     bool open(const QString& path,const TerrainProfile& p,const OGRSpatialReference* map=nullptr){
-        needsReview=false;crs.clear();gridDeclared=false;dem.reset();grid.reset();valid=missing=missingGrid=0;profile=p;
+        preflight=QJsonObject();needsReview=false;crs.clear();gridDeclared=false;dem.reset();grid.reset();valid=missing=missingGrid=0;profile=p;
         if(!p.ready()||terrain::isTerrainQuality(path))return false;
         auto input=std::make_unique<terrain::Raster>();
         if(!input->open(path,map)||!input->m.evidence.allows(p))return false;
@@ -208,6 +276,7 @@ public:
             auto u=grid->m.unit.toLower().trimmed();
             if(!u.isEmpty()&&!QStringList{"m","metre","meter","metres","meters"}.contains(u))return false;
             if(!grid->matchesGrid(p.datum,gridDeclared)||grid->m.evidence.protectedHeight())return false;
+            if(!inspectCoverage(*input))return false;
             if(!gridDeclared&&!p.reviewed()){needsReview=true;return false;}
         }
         crs=input->m.crs;dem=std::move(input);return true;
@@ -217,6 +286,7 @@ public:
     bool failed()const{return (dem && dem->ioError) || (grid && grid->ioError);}
     QJsonObject report()const{
         auto o=profile.json();
+        if(!preflight.isEmpty())o["gridPreflight"]=preflight;
         o["verticalContext"]=terrain::VerticalReference::context(profile);
         o["gridEvidence"]=grid?(gridDeclared?"declared":"manual"):"none";
         if(dem){o["input"]=dem->m.json();o["tileReads"]=double(dem->loads());o["cachedTiles"]=int(dem->resident());}

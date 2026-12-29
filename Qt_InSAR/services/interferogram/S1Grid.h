@@ -193,7 +193,10 @@ struct Map {
         }
         limit();
         terrain=std::make_unique<TerrainGrid>();
-        check(terrain->open(dem,profile,&crs),"高程文件、垂直基准或改正格网无效，请检查模型、方向及本机核对状态");
+        if(!terrain->open(dem,profile,&crs)){
+            if(terrain->coverage()["status"]=="disjoint")throw std::runtime_error("改正格网与 DEM 采样范围不相交，请更换格网");
+            throw std::runtime_error("高程文件、垂直基准或改正格网无效，请检查模型、方向及本机核对状态");
+        }
     }
     void limit()const {check(w>0 && h>0 && qint64(w)*h<=85000000,"Map too large. Increase azimuth looks");}
     bool sample(Vec p,double& z) const {
