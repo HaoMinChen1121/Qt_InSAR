@@ -158,6 +158,9 @@ void MainWindow::initUI()
     terrainPanel->addLargeWidget(professional);
     auto folderAction=createAction(tr("打开地形目录"),":/icon/icon/folder-stats.svg","actTerrainDirectory");
     directoryPanel->addLargeAction(folderAction);
+    auto geoidAction=createAction(tr("格网资源库"),":/icon/icon/folder-stats.svg","actGeoidLibrary");
+    directoryPanel->addLargeAction(geoidAction);
+    connect(geoidAction,&QAction::triggered,this,[this]{terrain::GeoidLibrary library(this);library.exec();});
     connect(folderAction,&QAction::triggered,this,[scanTerrain]{scanTerrain({});});
     mTerrainLabel=new QLabel(tr("未指定地形"),this);
     mTerrainLabel->setTextFormat(Qt::PlainText);

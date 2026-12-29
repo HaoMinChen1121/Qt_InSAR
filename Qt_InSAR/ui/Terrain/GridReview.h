@@ -65,7 +65,7 @@ public:
         source->addRow("格网文件",file);
         row(source,"所选基准",VerticalReference::name(p.datum));
         const auto mode=id["evidence"].toString();
-        row(source,"识别依据",mode=="referenceGTX"?"与 EGM96 15′ 参考格网内容一致":
+        row(source,"识别依据",mode.startsWith("reference")?QString("参考文件校验通过 · ")+id["referenceFile"].toString():
             mode=="declared"?"格网声明完整，来源未认证":manual?"声明不完整，需人工核对":"已在本机人工核对");
         row(source,"识别模型",id["model"].toString());
         if(!id["filenameHint"].toString().isEmpty())row(source,"文件名线索",id["filenameHint"].toString()+"（仅供参考）");

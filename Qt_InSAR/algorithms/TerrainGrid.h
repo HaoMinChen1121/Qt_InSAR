@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <QFile>
+#include "domain/terrain/GeoidCatalog.h"
 #include <QJsonArray>
 
 // Each processing worker owns its dataset, transforms and bounded LRU.
@@ -77,6 +78,7 @@ class Raster {
     }
 public:
     Metadata m;
+    bool cyclic=false;
     bool matchesGrid(const QString& datum,bool& declared,const QString& path,QJsonObject& info)const{
         declared=false;
         QString model,type,direction;
@@ -96,20 +98,24 @@ public:
         const auto match=QRegularExpression("(?:^|[^A-Z0-9])EGM[-_]?(2008|08|96)(?:$|[^0-9])").match(stem);
         QString hint;
         if(match.hasMatch())hint=match.captured(1)=="96"?"EGM96":"EGM2008";
-        bool verified=false;
-        if(QFileInfo(path).size()==4153000 && !QFileInfo::exists(path+".aux.xml") &&
-           QString::fromUtf8(ds->GetDriverName())=="GTX" && m.scale==1 && m.offset==0){
-            QFile file(path);
-            QCryptographicHash hash(QCryptographicHash::Sha256);
-            verified=file.open(QIODevice::ReadOnly)&&hash.addData(&file)&&
-                hash.result().toHex()=="c02a6eb70a7a78efebe5adf3ade626eb75390e170bb8b3f36136a2c28f5326a0";
-        }
-        if(verified && datum!="EGM96")return false;
+        const auto ref=GeoidCatalog::identify(path);
+        const bool verified=ref!=nullptr;
+        if(!ref&&GeoidCatalog::reserved(path))return false;
+        if(ref&&(datum!=ref->model||GeoidCatalog::external(path)||m.scale!=1||m.offset!=0||
+           QString::fromUtf8(ds->GetDriverName())!=(ref->gtx?"GTX":"GTiff")))return false;
+        const auto epsg=ds->GetMetadataItem("target_crs_epsg_code");
+        if(epsg&&((QString::fromUtf8(epsg)=="3855"&&datum!="EGM2008")||
+                   (QString::fromUtf8(epsg)=="5773"&&datum!="EGM96")))return false;
         if(!VerticalReference::tags(datum,model,type,direction))return false;
-        if(verified){model="EGM96";type="N";direction="ADD";}
+        if(verified){model=ref->model;type="N";direction="ADD";}
         declared=verified||(!model.isEmpty()&&!type.isEmpty()&&!direction.isEmpty()&&!m.unit.trimmed().isEmpty());
         info={{"model",model},{"filenameHint",hint},{"type",type},{"direction",direction},
-              {"unit",verified?QString("m"):m.unit},{"evidence",verified?"referenceGTX":declared?"declared":"manual"}};
+              {"unit",verified?QString("m"):m.unit},{"evidence",verified?(ref->gtx?"referenceGTX":"referenceGTiff"):declared?"declared":"manual"}};
+        if(ref){
+            info["sha256"]=QString::fromLatin1(ref->digest);
+            info["referenceFile"]=ref->file;info["spacing"]=ref->spacing;
+            info["sourceUrl"]=ref->url();
+        }
         return true;
     }
     mutable bool ioError=false;
@@ -181,15 +187,21 @@ public:
         double u=inv[0]+inv[1]*x+inv[2]*y-.5,v=inv[3]+inv[4]*x+inv[5]*y-.5;
         if(std::abs(u-std::round(u))<1e-8)u=std::round(u);
         if(std::abs(v-std::round(v))<1e-8)v=std::round(v);
-        if(!(u>=0 && v>=0 && u<=m.w-1 && v<=m.h-1))return false;
-        int i=std::min(int(u),m.w-2),j=std::min(int(v),m.h-2);
+        if(cyclic){
+            u=std::fmod(u,double(m.w));
+            if(u<0)u+=m.w;
+            if(u==m.w)u=0;
+        }
+        if(!(u>=0 && v>=0 && (cyclic?u<m.w:u<=m.w-1) && v<=m.h-1))return false;
+        int i=cyclic?int(u):std::min(int(u),m.w-2),j=std::min(int(v),m.h-2);
         value=0;
         for(int b=0;b<2;++b)for(int a=0;a<2;++a){
             double weight=(a?u-i:1-(u-i))*(b?v-j:1-(v-j));
             if(weight==0)continue;
-            const auto t=tile(i+a,j+b);
+            const int column=(i+a)%m.w;
+            const auto t=tile(column,j+b);
             if(!t)return false;
-            double q=t->z[((j+b)%side)*t->width+(i+a)%side];
+            double q=t->z[((j+b)%side)*t->width+column%side];
             if(!std::isfinite(q))return false;
             value+=weight*q;
         }
@@ -225,7 +237,7 @@ class TerrainGrid {
         };
         if(same){
             auto a=bounds(m),b=bounds(grid->m);
-            if(a[0]>b[2]||a[1]>b[3]||a[2]<b[0]||a[3]<b[1]){
+            if((!grid->cyclic&&(a[0]>b[2]||a[2]<b[0]))||a[1]>b[3]||a[3]<b[1]){
                 preflight={{"status","disjoint"}};
                 return false;
             }
@@ -281,7 +293,7 @@ public:
     }
     bool open(const QString& path,const TerrainProfile& p,const OGRSpatialReference* map=nullptr){
         identity=QJsonObject();issue.clear();preflight=QJsonObject();needsReview=false;crs.clear();gridDeclared=false;dem.reset();grid.reset();valid=missing=missingGrid=0;profile=p;
-        if(!p.ready()||terrain::isTerrainQuality(path))return false;
+        if(!p.ready()||terrain::isTerrainQuality(path)||terrain::GeoidCatalog::reserved(path)||terrain::GeoidCatalog::identify(path))return false;
         auto input=std::make_unique<terrain::Raster>();
         if(!input->open(path,map)||!input->m.evidence.allows(p))return false;
         auto code=input->m.verticalCode;
@@ -295,9 +307,11 @@ public:
             if(!grid->open(p.grid,map)){issue="无法读取格网，请检查文件、单波段结构和水平坐标系。";return false;}
             auto u=grid->m.unit.toLower().trimmed();
             if(!u.isEmpty()&&!QStringList{"m","metre","meter","metres","meters"}.contains(u)){issue="改正格网必须使用米。";return false;}
-            if(!grid->matchesGrid(p.datum,gridDeclared,p.grid,identity)||grid->m.evidence.protectedHeight()){
+            if(!grid->matchesGrid(p.datum,gridDeclared,p.grid,identity)||(grid->m.evidence.protectedHeight()&&identity["evidence"]!="referenceGTiff")){
                 issue="格网模型、改正类型、方向或处理历史存在冲突，请更换格网。";return false;
             }
+            grid->cyclic=identity["evidence"].toString().startsWith("reference")&&
+                grid->horizontal().IsGeographic()&&std::abs(grid->m.gt[1]*grid->m.w-360.)<1e-6;
             if(!inspectCoverage(*input))return false;
             if(!gridDeclared&&!p.reviewed()){needsReview=true;return false;}
         }

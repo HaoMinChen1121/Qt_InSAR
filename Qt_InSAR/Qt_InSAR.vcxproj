@@ -246,7 +246,9 @@
     <ClInclude Include="domain\spatial\UtmFootprint.h" />
     <ClInclude Include="domain\spatial\ProjectState.h" />
     <ClInclude Include="domain\terrain\VerticalReference.h" />
+    <ClInclude Include="domain\terrain\GeoidCatalog.h" />
     <ClInclude Include="ui\ExitGate.h" />
+    <ClInclude Include="ui\Terrain\GeoidLibrary.h" />
     <ClInclude Include="dataaccess\terrain\TerrainStore.h" />
     <ClInclude Include="dataaccess\terrain\ITerrainReader.h" />
     <ClInclude Include="dataaccess\terrain\TerrainReaderFactory.h" />

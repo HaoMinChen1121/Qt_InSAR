@@ -1,6 +1,7 @@
 #pragma once
 #include "TerrainProductNode.h"
 #include "GridReview.h"
+#include "GeoidLibrary.h"
 #include <QDialog>
 #include <QFormLayout>
 #include <QLabel>
@@ -27,6 +28,10 @@ inline QString describe(const QString& path,const Metadata& m,const TerrainProfi
 }
 inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool processing,bool restored=false,const QString& choice={}){
     if(path.isEmpty())return false;
+    if(GeoidCatalog::reserved(path)||GeoidCatalog::identify(path)){
+        QMessageBox::warning(parent,"格网资源库","这是大地水准面格网，请在格网资源库中登记，不能用作主高程。");
+        return false;
+    }
     if(TerrainProductNode::quality(path)){
         QMessageBox::warning(parent,QStringLiteral("辅助图层"),QStringLiteral("质量图层不能作为高程输入，请打开对应的主高程文件。"));
         return false;
@@ -121,6 +126,21 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool
         auto file=QFileDialog::getOpenFileName(&dlg,QStringLiteral("选择与基准匹配的米制 N 或 ζ 格网"));
         if(!file.isEmpty())grid->setText(file);
     });
+    auto library=new QPushButton("格网资源库…");
+    auto status=new QLabel;status->setWordWrap(true);
+    f->addRow(library,status);
+    auto match=[&]{
+        auto model=datum->currentData().toString();
+        bool available=!p.gridBlocked&&!conflict&&(model=="EGM96"||model=="EGM2008");
+        library->setEnabled(available);status->clear();
+        if(!available)return;
+        if(!grid->text().isEmpty()){status->setText("保留已选格网，确定时复核");return;}
+        auto file=geoidCheck(&dlg,[model]{return GeoidCatalog::match(model,false);});
+        grid->setText(file);
+        status->setText(file.isEmpty()?"无已核验资源，可手动选择格网":"已自动匹配 "+model+" 参考格网");
+    };
+    QObject::connect(grid,&QLineEdit::textChanged,&dlg,[&]{status->setText(grid->text().isEmpty()?"":"已选格网，确定时复核");});
+    QObject::connect(library,&QPushButton::clicked,&dlg,[&]{GeoidLibrary lib(&dlg);lib.exec();match();});
     auto rule=new QLabel;rule->setWordWrap(true);f->addRow(rule);
     auto enable=[&](int i){
         recent->setEnabled(i>=2);grid->setEnabled(i>=2);choose->setEnabled(i>=2);
@@ -128,8 +148,8 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool
         rule->setText(terrain::VerticalReference::name(d)+" · "+terrain::VerticalReference::rule(d)
             +(i>=2?QStringLiteral("。缺少模型或符号声明时须人工核对。"):QString()));
     };
-    enable(datum->currentIndex());
-    QObject::connect(datum,QOverload<int>::of(&QComboBox::currentIndexChanged),&dlg,[&](int i){grid->clear();enable(i);});
+    enable(datum->currentIndex());match();
+    QObject::connect(datum,QOverload<int>::of(&QComboBox::currentIndexChanged),&dlg,[&](int i){grid->clear();enable(i);match();});
     auto note=new QLabel(QStringLiteral("计算统一为椭球高（米）。请核对来源、单位及改正格网符号。已改正的 ASF 产品请勿重复改正。原始文件不变。"));
     note->setWordWrap(true);f->addRow(note);
     auto buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);

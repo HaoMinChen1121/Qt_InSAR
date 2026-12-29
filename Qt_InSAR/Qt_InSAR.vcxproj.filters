@@ -226,6 +226,7 @@
     <ClInclude Include="domain\terrain\TerrainSpecifications.h"><Filter>domain\terrain</Filter></ClInclude>
     <ClInclude Include="domain\terrain\HeightEvidence.h"><Filter>domain\terrain</Filter></ClInclude>
     <ClInclude Include="domain\terrain\VerticalReference.h"><Filter>domain\terrain</Filter></ClInclude>
+    <ClInclude Include="domain\terrain\GeoidCatalog.h"><Filter>domain\terrain</Filter></ClInclude>
   </ItemGroup>
   <!-- preprocess -->
   <ItemGroup>
@@ -407,6 +408,7 @@
     <ClInclude Include="ui\Terrain\TerrainMetadataModel.h"><Filter>ui\Terrain</Filter></ClInclude>
     <ClInclude Include="ui\Terrain\TerrainStatsView.h"><Filter>ui\Terrain</Filter></ClInclude>
     <ClInclude Include="ui\Terrain\GridReview.h"><Filter>ui\Terrain</Filter></ClInclude>
+    <ClInclude Include="ui\Terrain\GeoidLibrary.h"><Filter>ui\Terrain</Filter></ClInclude>
     <ClInclude Include="ui\Terrain\TerrainProducts.h"><Filter>ui\Terrain</Filter></ClInclude>
     <ClInclude Include="ui\Terrain\TerrainDirectory.h"><Filter>ui\Terrain</Filter></ClInclude>
     <ClInclude Include="ui\Terrain\TerrainProductNode.h"><Filter>ui\Terrain</Filter></ClInclude>
