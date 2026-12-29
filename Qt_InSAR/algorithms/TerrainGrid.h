@@ -10,6 +10,7 @@
 #include <unordered_map>
 #include <algorithm>
 #include <array>
+#include <QFile>
 #include <QJsonArray>
 
 // Each processing worker owns its dataset, transforms and bounded LRU.
@@ -76,7 +77,7 @@ class Raster {
     }
 public:
     Metadata m;
-    bool matchesGrid(const QString& datum,bool& declared)const{
+    bool matchesGrid(const QString& datum,bool& declared,const QString& path,QJsonObject& info)const{
         declared=false;
         QString model,type,direction;
         auto merge=[](QString& dst,const char* src){
@@ -91,8 +92,25 @@ public:
                !merge(type,obj->GetMetadataItem("CORRECTION_TYPE"))||
                !merge(direction,obj->GetMetadataItem("CORRECTION_DIRECTION")))return false;
         }
-        declared=!model.isEmpty()&&!type.isEmpty()&&!direction.isEmpty()&&!m.unit.isEmpty();
-        return VerticalReference::tags(datum,model,type,direction);
+        const auto stem=QFileInfo(path).completeBaseName().toUpper();
+        const auto match=QRegularExpression("(?:^|[^A-Z0-9])EGM[-_]?(2008|08|96)(?:$|[^0-9])").match(stem);
+        QString hint;
+        if(match.hasMatch())hint=match.captured(1)=="96"?"EGM96":"EGM2008";
+        bool verified=false;
+        if(QFileInfo(path).size()==4153000 && !QFileInfo::exists(path+".aux.xml") &&
+           QString::fromUtf8(ds->GetDriverName())=="GTX" && m.scale==1 && m.offset==0){
+            QFile file(path);
+            QCryptographicHash hash(QCryptographicHash::Sha256);
+            verified=file.open(QIODevice::ReadOnly)&&hash.addData(&file)&&
+                hash.result().toHex()=="c02a6eb70a7a78efebe5adf3ade626eb75390e170bb8b3f36136a2c28f5326a0";
+        }
+        if(verified && datum!="EGM96")return false;
+        if(!VerticalReference::tags(datum,model,type,direction))return false;
+        if(verified){model="EGM96";type="N";direction="ADD";}
+        declared=verified||(!model.isEmpty()&&!type.isEmpty()&&!direction.isEmpty()&&!m.unit.trimmed().isEmpty());
+        info={{"model",model},{"filenameHint",hint},{"type",type},{"direction",direction},
+              {"unit",verified?QString("m"):m.unit},{"evidence",verified?"referenceGTX":declared?"declared":"manual"}};
+        return true;
     }
     mutable bool ioError=false;
     qint64 loads()const{return reads;}
@@ -184,7 +202,7 @@ class TerrainGrid {
     std::unique_ptr<terrain::Raster> dem,grid;
     TerrainProfile profile;
     bool gridDeclared=false;
-    QJsonObject preflight;
+    QJsonObject preflight,identity;
     bool inspectCoverage(const terrain::Raster& input){
         auto& src=input.horizontal();
         auto& dst=grid->horizontal();
@@ -245,6 +263,8 @@ class TerrainGrid {
     }
 public:
     QString crs;
+    QString issue;
+    QJsonObject gridIdentity()const{return identity;}
     bool needsReview=false;
     QJsonObject coverage()const{return preflight;}
     QString preview()const{
@@ -260,7 +280,7 @@ public:
         return text;
     }
     bool open(const QString& path,const TerrainProfile& p,const OGRSpatialReference* map=nullptr){
-        preflight=QJsonObject();needsReview=false;crs.clear();gridDeclared=false;dem.reset();grid.reset();valid=missing=missingGrid=0;profile=p;
+        identity=QJsonObject();issue.clear();preflight=QJsonObject();needsReview=false;crs.clear();gridDeclared=false;dem.reset();grid.reset();valid=missing=missingGrid=0;profile=p;
         if(!p.ready()||terrain::isTerrainQuality(path))return false;
         auto input=std::make_unique<terrain::Raster>();
         if(!input->open(path,map)||!input->m.evidence.allows(p))return false;
@@ -272,10 +292,12 @@ public:
             if(terrain::isTerrainQuality(p.grid))return false;
             if(path==p.grid || (QFileInfo(path).exists() && QFileInfo(path)==QFileInfo(p.grid)))return false;
             grid=std::make_unique<terrain::Raster>();
-            if(!grid->open(p.grid,map))return false;
+            if(!grid->open(p.grid,map)){issue="无法读取格网，请检查文件、单波段结构和水平坐标系。";return false;}
             auto u=grid->m.unit.toLower().trimmed();
-            if(!u.isEmpty()&&!QStringList{"m","metre","meter","metres","meters"}.contains(u))return false;
-            if(!grid->matchesGrid(p.datum,gridDeclared)||grid->m.evidence.protectedHeight())return false;
+            if(!u.isEmpty()&&!QStringList{"m","metre","meter","metres","meters"}.contains(u)){issue="改正格网必须使用米。";return false;}
+            if(!grid->matchesGrid(p.datum,gridDeclared,p.grid,identity)||grid->m.evidence.protectedHeight()){
+                issue="格网模型、改正类型、方向或处理历史存在冲突，请更换格网。";return false;
+            }
             if(!inspectCoverage(*input))return false;
             if(!gridDeclared&&!p.reviewed()){needsReview=true;return false;}
         }
@@ -288,7 +310,8 @@ public:
         auto o=profile.json();
         if(!preflight.isEmpty())o["gridPreflight"]=preflight;
         o["verticalContext"]=terrain::VerticalReference::context(profile);
-        o["gridEvidence"]=grid?(gridDeclared?"declared":"manual"):"none";
+        o["gridIdentity"]=identity;
+        o["gridEvidence"]=identity["evidence"].toString("none");
         if(dem){o["input"]=dem->m.json();o["tileReads"]=double(dem->loads());o["cachedTiles"]=int(dem->resident());}
         if(grid)o["grid"]=grid->m.json();
         o["validQueries"]=double(valid);o["missingDEM"]=double(missing);

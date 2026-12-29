@@ -228,6 +228,7 @@
     <ClInclude Include="algorithms\TerrainStatistics.h" />
     <ClInclude Include="algorithms\SarGeometry.h" />
     <ClInclude Include="ui\Terrain\TerrainStatsView.h" />
+    <ClInclude Include="ui\Terrain\GridReview.h" />
     <ClInclude Include="ui\Terrain\TerrainProducts.h" />
     <ClInclude Include="ui\Terrain\TerrainDirectory.h" />
     <ClInclude Include="ui\Terrain\TerrainProductNode.h" />

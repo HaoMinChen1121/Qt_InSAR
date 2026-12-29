@@ -1,5 +1,6 @@
 #pragma once
 #include "TerrainProductNode.h"
+#include "GridReview.h"
 #include <QDialog>
 #include <QFormLayout>
 #include <QLabel>
@@ -113,14 +114,16 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool
     units->setCurrentIndex(p.metres==1?0:p.metres==.3048?1:2);
     f->addRow(QStringLiteral("输入高程单位"),units);f->addRow(QStringLiteral("输入高程基准"),datum);
     auto grid=new QLineEdit(p.grid);
-    auto choose=new QPushButton(QStringLiteral("改正格网…"));f->addRow(choose,grid);
+    auto choose=new QPushButton(QStringLiteral("改正格网…"));auto recent=new QPushButton("最近使用");
+    auto line=new QHBoxLayout;line->addWidget(grid,1);line->addWidget(recent);f->addRow(choose,line);
+    QObject::connect(recent,&QPushButton::clicked,&dlg,[&]{GridHistory::menu(recent,grid,datum->currentData().toString());});
     QObject::connect(choose,&QPushButton::clicked,&dlg,[&](){
         auto file=QFileDialog::getOpenFileName(&dlg,QStringLiteral("选择与基准匹配的米制 N 或 ζ 格网"));
         if(!file.isEmpty())grid->setText(file);
     });
     auto rule=new QLabel;rule->setWordWrap(true);f->addRow(rule);
     auto enable=[&](int i){
-        grid->setEnabled(i>=2);choose->setEnabled(i>=2);
+        recent->setEnabled(i>=2);grid->setEnabled(i>=2);choose->setEnabled(i>=2);
         const auto d=datum->currentData().toString();
         rule->setText(terrain::VerticalReference::name(d)+" · "+terrain::VerticalReference::rule(d)
             +(i>=2?QStringLiteral("。缺少模型或符号声明时须人工核对。"):QString()));
@@ -153,33 +156,26 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool
         if(p.datum!="unknown"){
             TerrainGrid test;
             bool valid=test.open(path,p);
-            const bool manualReview=!valid&&test.needsReview;
-            if(manualReview){
-                QMessageBox ask(QMessageBox::Warning,QStringLiteral("核对改正格网"),
-                    QStringLiteral("模型、单位或方向声明不完整。请依据格网说明核对以下内容。\n%1\n%2\n%3\n只有确认格网与本区域、基准和符号一致后才能使用。")
-                    .arg(p.grid,VerticalReference::name(p.datum),VerticalReference::rule(p.datum))+"\n"+test.preview(),QMessageBox::NoButton,&dlg);
-                auto accept=ask.addButton(QStringLiteral("已核对，使用此格网"),QMessageBox::AcceptRole);
-                ask.setDefaultButton(ask.addButton(QStringLiteral("取消"),QMessageBox::RejectRole));
-                ask.exec();
-                if(ask.clickedButton()!=accept)return;
-                p.reviewedGrid=p.reviewKey();
-                valid=test.open(path,p);
+            if(!valid&&!test.needsReview){
+                if(test.coverage()["status"]=="disjoint")return warn(test.preview());
+                return warn(test.issue.isEmpty()?QStringLiteral("请检查基准及单波段米制格网，不能使用 DEM 自身作为格网。"):test.issue);
             }
-            if(!valid&&test.coverage()["status"]=="disjoint")return warn(test.preview());
-            if(!valid)return warn(QStringLiteral("请检查基准及对应的单波段米制改正格网，不能使用 DEM 自身作为格网"));
-            if(p.needsGrid()&&!manualReview){
-                const bool caution=test.coverage()["usable"].toInt()!=test.coverage()["samples"].toInt();
-                QMessageBox box(caution?QMessageBox::Warning:QMessageBox::Information,
-                    QStringLiteral("高程转换抽检"),test.preview(),QMessageBox::NoButton,&dlg);
-                auto apply=box.addButton(QStringLiteral("继续使用"),QMessageBox::AcceptRole);
-                auto back=box.addButton(QStringLiteral("返回检查"),QMessageBox::RejectRole);
-                box.setDefaultButton(caution?back:apply);
-                box.exec();
-                if(box.clickedButton()!=apply)return;
+            if(p.needsGrid()){
+                auto coverage=test.coverage();
+                const bool complete=coverage["samples"].toInt()>0&&coverage["samples"]==coverage["usable"];
+                if(!processing||test.needsReview||!complete||!known){
+                    auto before=p.reviewKey();
+                    GridReview review(&dlg,p,test);
+                    if(review.exec()!=QDialog::Accepted)return;
+                    if(before!=p.reviewKey())return warn("核验期间格网发生变化，请重新选择。");
+                    if(test.needsReview)p.reviewedGrid=before;
+                    if(!test.open(path,p))return warn("格网复核失败，请检查文件与模型。");
+                }
             }
         }
         if(!p.userProduct.isEmpty() && p.kind!="DEM")return warn(QStringLiteral("指定的高程产品要求 DEM 类型"));
         if(!p.save(path))return warn(QStringLiteral("无法保存本机配置"));
+        if(p.needsGrid())GridHistory::remember(p.datum,p.grid);
         dlg.accept();
     });
     buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("确定"));
