@@ -23,6 +23,7 @@
     <Filter Include="services\registration\steps"><UniqueIdentifier>{A2B3C4D5-E6F7-8901-BCDE-23456789ABCD}</UniqueIdentifier></Filter>
     <Filter Include="services\registration\strategy"><UniqueIdentifier>{C4D5E6F7-A8B9-0123-DEF0-456789ABCDEF}</UniqueIdentifier></Filter>
     <Filter Include="services\registration\types"><UniqueIdentifier>{B3C4D5E6-F7A8-9012-CDEF-3456789ABCDE}</UniqueIdentifier></Filter>
+    <Filter Include="services\grd"><UniqueIdentifier>{E7F8A9B0-C1D2-3456-EFAB-56789012345C}</UniqueIdentifier></Filter>
     <Filter Include="ui"><UniqueIdentifier>{C9D0E1F2-A3B4-5678-CDEF-789012345678}</UniqueIdentifier></Filter>
     <Filter Include="ui\BurstExtract"><UniqueIdentifier>{A1B2C3D4-E5F6-7890-ABCD-EF012345678B}</UniqueIdentifier></Filter>
     <Filter Include="ui\Deformation"><UniqueIdentifier>{B4C5D6E7-F8A9-0123-BCDE-234567890123}</UniqueIdentifier></Filter>
@@ -275,6 +276,11 @@
     <QtMoc Include="services\impl\UnwrappingServiceImpl.h"><Filter>services\impl</Filter></QtMoc>
     <QtMoc Include="services\impl\GeocodingServiceImpl.h"><Filter>services\impl</Filter></QtMoc>
   </ItemGroup>
+  <!-- services\grd -->
+  <ItemGroup>
+    <ClInclude Include="services\grd\GrdLut.h"><Filter>services\grd</Filter></ClInclude>
+    <ClInclude Include="services\grd\GrdProcess.h"><Filter>services\grd</Filter></ClInclude>
+  </ItemGroup>
   <!-- services\interferogram -->
   <ItemGroup>
     <ClCompile Include="services\interferogram\InterferogramServiceImpl.cpp"><Filter>services\interferogram</Filter></ClCompile>
@@ -374,6 +380,7 @@
     <ClInclude Include="ui\RadarPreview.h"><Filter>ui</Filter></ClInclude>
     <ClInclude Include="ui\SpatialControls.h"><Filter>ui</Filter></ClInclude>
     <ClInclude Include="ui\ExitGate.h"><Filter>ui</Filter></ClInclude>
+    <ClInclude Include="ui\GrdWorkbench.h"><Filter>ui</Filter></ClInclude>
   </ItemGroup>
   <!-- ui\BurstExtract -->
   <ItemGroup>

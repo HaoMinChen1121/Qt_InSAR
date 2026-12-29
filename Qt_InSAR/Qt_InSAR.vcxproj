@@ -270,6 +270,7 @@
     <ClInclude Include="dataaccess\terrain\AsfReader.h" />
     <ClInclude Include="ui\RadarPreview.h" />
     <ClInclude Include="ui\SpatialControls.h" />
+    <ClInclude Include="ui\GrdWorkbench.h" />
     <ClInclude Include="IconManager.h" />
     <ClInclude Include="icons6528\InsarIcon.h" />
     <ClInclude Include="algorithms\RadarGeocode.h" />
@@ -366,6 +367,8 @@
     <ClInclude Include="services\registration\steps\PolynomialFitter.h" />
     <ClInclude Include="services\registration\steps\QualityEvaluator.h" />
     <ClInclude Include="services\registration\steps\SincResampler.h" />
+    <ClInclude Include="services\grd\GrdLut.h" />
+    <ClInclude Include="services\grd\GrdProcess.h" />
     <ClInclude Include="dataaccess\ISarProduct.h" />
     <ClInclude Include="dataaccess\SarProductFactory.h" />
     <ClInclude Include="dataaccess\BurstInfo.h" />

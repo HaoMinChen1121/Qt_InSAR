@@ -11,6 +11,7 @@
 #include "ui/Terrain/TerrainDialog.h"
 #include "domain/spatial/CanvasTransform.h"
 #include "ApplicationController.h"
+#include "ui/GrdWorkbench.h"
 #include "domain/Stage.h"
 #include "ui/RadarPreview.h"
 #include <QStatusBar>
@@ -414,6 +415,7 @@ void ApplicationController::wireConnections()
                     }
                     continue;
                 }
+                if(root["productType"]=="GRDBackscatter"){grd::preview(mMainWindow,f);continue;}
                 QsarProduct qsar = QsarIO::read(f);
                 if(root["radar"].toBool()){
                     QStringList paths;

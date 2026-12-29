@@ -14,7 +14,7 @@
 
 namespace s1meta {
 struct Inventory {
-    QString error,ipf;
+    QString error,ipf,safeRoot;
     SafePeriod period;
     QJsonArray bands;
     static QByteArray bytes(const QString& file){
@@ -82,6 +82,7 @@ struct Inventory {
             if(roots.size()!=1){out.error="请选择仅包含一个 SAFE 的 ZIP";return out;}
             root=roots.first();
         }else if(QFileInfo(path).isFile())root=QFileInfo(path).absolutePath();
+        out.safeRoot=root;
         const auto rawManifest=bytes(root+"/manifest.safe");
         out.period=SafePeriod::read(rawManifest);
         QXmlStreamReader manifest(rawManifest);

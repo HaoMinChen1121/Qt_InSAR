@@ -50,6 +50,7 @@
 #include "ui/Deformation/DeformationDialog.h"
 #include "ui/SlcMetadataDialog.h"
 #include "ui/S1MetadataView.h"
+#include "ui/GrdWorkbench.h"
 #include "dataaccess/SarProductFactory.h"
 
 #include "controllers/ApplicationController.h"
@@ -258,6 +259,16 @@ void MainWindow::initUI()
     catBatch->setObjectName("catBatch");
     createCategoryBatch(catBatch);
 
+    auto grdPage=ribbonBar->addCategoryPage(tr("SAR 预处理"));
+    auto grdPanel=grdPage->addPanel(tr("Sentinel-1 GRD"));
+    auto calibrate=createAction(tr("GRD 辐射定标"),":/icon/icon/folder-table.svg","actGrdCalibration");
+    auto viewGrd=createAction(tr("打开定标成果"),":/icon/icon/folder-stats.svg","actGrdView");
+    grdPanel->addLargeAction(calibrate);grdPanel->addLargeAction(viewGrd);
+    connect(calibrate,&QAction::triggered,this,[this]{grd::run(this);});
+    connect(viewGrd,&QAction::triggered,this,[this]{
+        auto f=QFileDialog::getOpenFileName(this,tr("打开 GRD 定标成果"),{},tr("定标产品 (calibrated.qsar)"));
+        if(!f.isEmpty())grd::preview(this,f);
+    });
     SARibbonCategory* catTools = ribbonBar->addCategoryPage(QStringLiteral("工具"));
     catTools->setObjectName("catTools");
     createCategoryTools(catTools);
