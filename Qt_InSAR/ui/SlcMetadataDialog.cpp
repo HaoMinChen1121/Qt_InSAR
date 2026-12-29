@@ -374,15 +374,17 @@ void SlcMetadataDialog::fillImageAnnotation(QTreeWidgetItem* root)
     // 4.2 processingInformation
     auto* proc = addHeader(root, QStringLiteral("4.2 processingInformation"));
     const auto& p = mAnn.processing;
-    addNode(proc, QStringLiteral("rangeBandwidth"),     QStringLiteral("%1 Hz").arg(p.rangeBandwidth, 0, 'e', 6));
-    addNode(proc, QStringLiteral("azimuthBandwidth"),   QStringLiteral("%1 Hz").arg(p.azimuthBandwidth, 0, 'e', 6));
-    addNode(proc, QStringLiteral("windowType"),         p.windowType);
-    addNode(proc, QStringLiteral("windowCoefficient"),  QString::number(p.windowCoefficient, 'f', 2));
-    addNode(proc, QStringLiteral("numberOfLooks"),      QString::number(p.numberOfLooks));
-    addNode(proc, QStringLiteral("orbitSource"),        p.orbitSource);
-    addNode(proc, QStringLiteral("attitudeSource"),     p.attitudeSource);
-    addBoolNode(proc, QStringLiteral("srgrApplied"),             p.srgrApplied);
-    addBoolNode(proc, QStringLiteral("thermalNoiseCorrection"),  p.thermalNoiseCorrection);
+    for(const auto& w:p.swaths){
+        auto sw=addHeader(proc,w.swath);
+        addNode(sw,"距离向 / 方位向处理带宽 (Hz)",QString("%1 / %2").arg(w.rangeHz,0,'g',10).arg(w.azHz));
+        addNode(sw,"距离向 / 方位向视数",QString("%1 / %2").arg(w.rangeLooks).arg(w.azLooks));
+        addNode(sw,"距离向窗",w.rangeWindow+" "+QString::number(w.rangeCoefficient));
+        addNode(sw,"方位向窗",w.azWindow+" "+QString::number(w.azCoefficient));
+    }
+    addNode(proc,"orbitSource",p.orbitSource);
+    addNode(proc,"attitudeSource",p.attitudeSource);
+    addNode(proc,"srgrConversionApplied",p.srgrFlag.isEmpty()?QStringLiteral("未声明"):p.srgrFlag);
+    addNode(proc,"thermalNoiseCorrectionPerformed",p.thermalFlag.isEmpty()?QStringLiteral("未声明"):p.thermalFlag);
 
     // 4.3 ellipsoid
     auto* ell = addHeader(root, QStringLiteral("4.3 ellipsoid"));

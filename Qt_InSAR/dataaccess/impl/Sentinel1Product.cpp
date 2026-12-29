@@ -559,10 +559,10 @@ static bool parseAnnotationFromReader(SlcAnnotationReader& reader,
     mSensorInfo.nearRange = nearRange;
     mParsedNearRangeBySwath[swathName] = nearRange;
     // The annotated time interval defines the actual output raster grid.
-    if (ann.azimuthTimeInterval>0) ann.azimuthFrequency=1./ann.azimuthTimeInterval;
-    if (ann.azimuthFrequency > 0) {
-        mSensorInfo.prf = ann.azimuthFrequency;
-        mParsedAzimuthFreqBySwath[swathName] = ann.azimuthFrequency;
+    const double lineRate=ann.azimuthTimeInterval>0?1./ann.azimuthTimeInterval:ann.azimuthFrequency;
+    if (lineRate > 0) {
+        mSensorInfo.prf = lineRate;
+        mParsedAzimuthFreqBySwath[swathName] = lineRate;
     }
     if (ann.incidenceAngleMidSwath > 1.0) {
         mSensorInfo.incidenceAngleMid = ann.incidenceAngleMidSwath;
@@ -705,6 +705,11 @@ void Sentinel1Product::finalizeSensorInfo()
         mSensorInfo.incidenceAngleMid = mParsedIncidenceMidBySwath[repSwath];
     if (mParsedRangeSpacingBySwath.contains(repSwath))
         mSensorInfo.rangeSpacing = mParsedRangeSpacingBySwath[repSwath];
+    if(mProductType==SarProductType::GRD)return;
+    if(mParsedSamplesPerBurstBySwath.value(repSwath)>0)
+        mSensorInfo.rangeSamples=mParsedSamplesPerBurstBySwath.value(repSwath);
+    if(mParsedLinesPerBurstBySwath.value(repSwath)>0)
+        mSensorInfo.azimuthSamples=mParsedLinesPerBurstBySwath.value(repSwath);
     // 重算远距: nearRange 被覆盖为 IW2 后, farRange 也要跟着更新
     if (mSensorInfo.nearRange > 0 && mSensorInfo.rangeSamples > 0 && mSensorInfo.rangeSpacing > 0)
         mSensorInfo.farRange = mSensorInfo.nearRange

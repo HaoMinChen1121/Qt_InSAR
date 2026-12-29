@@ -165,7 +165,7 @@ ProductIdentity SlcAnnotationReader::readIdentity()
     reset();
     if (!seekToElement("adsHeader")) return id;
 
-    while (!(mXml->isEndElement() && mXml->name() == "adsHeader")) {
+    while (!mXml->atEnd() && !(mXml->isEndElement() && mXml->name() == "adsHeader")) {
         mXml->readNext();
         if (mXml->isStartElement()) {
             QStringRef n = mXml->name();
@@ -194,7 +194,7 @@ QString SlcAnnotationReader::readPassDirection()
     // 先进入 productInformation (pass 的正确父元素)
     if (!seekToElement("productInformation")) return QString();
 
-    while (!(mXml->isEndElement() && mXml->name() == "productInformation")) {
+    while (!mXml->atEnd() && !(mXml->isEndElement() && mXml->name() == "productInformation")) {
         mXml->readNext();
         if (mXml->isStartElement() && mXml->name() == "pass")
             return readElementText();
@@ -223,11 +223,11 @@ QVector<OrbitVector> SlcAnnotationReader::readOrbitVectorsNoReset()
         int expected = attrs.value("count").toInt();
 
         QDateTime refTime; int refUs=0;
-        while (!(mXml->isEndElement() && mXml->name() == "orbitList")) {
+        while (!mXml->atEnd() && !(mXml->isEndElement() && mXml->name() == "orbitList")) {
             mXml->readNext();
             if (mXml->isStartElement() && mXml->name() == "orbit") {
                 OrbitVector ov;
-                while (!(mXml->isEndElement() && mXml->name() == "orbit")) {
+                while (!mXml->atEnd() && !(mXml->isEndElement() && mXml->name() == "orbit")) {
                     mXml->readNext();
                     if (mXml->isStartElement()) {
                         QStringRef n = mXml->name();
@@ -240,7 +240,7 @@ QVector<OrbitVector> SlcAnnotationReader::readOrbitVectorsNoReset()
                         } else if (n == "frame") {
                             ov.frame = readElementText();
                         } else if (n == "position") {
-                            while (!(mXml->isEndElement() && mXml->name() == "position")) {
+                            while (!mXml->atEnd() && !(mXml->isEndElement() && mXml->name() == "position")) {
                                 mXml->readNext();
                                 if (mXml->isStartElement()) {
                                     QStringRef cn = mXml->name();
@@ -251,7 +251,7 @@ QVector<OrbitVector> SlcAnnotationReader::readOrbitVectorsNoReset()
                                 }
                             }
                         } else if (n == "velocity") {
-                            while (!(mXml->isEndElement() && mXml->name() == "velocity")) {
+                            while (!mXml->atEnd() && !(mXml->isEndElement() && mXml->name() == "velocity")) {
                                 mXml->readNext();
                                 if (mXml->isStartElement()) {
                                     QStringRef cn = mXml->name();
@@ -390,11 +390,11 @@ QVector<BurstData> SlcAnnotationReader::readBurstTimingNoReset()
         if (!seekToElement("burstList")) return result;
     }
 
-    while (!(mXml->isEndElement() && mXml->name() == "burstList")) {
+    while (!mXml->atEnd() && !(mXml->isEndElement() && mXml->name() == "burstList")) {
         mXml->readNext();
         if (mXml->isStartElement() && mXml->name() == "burst") {
             BurstData bd;
-            while (!(mXml->isEndElement() && mXml->name() == "burst")) {
+            while (!mXml->atEnd() && !(mXml->isEndElement() && mXml->name() == "burst")) {
                 mXml->readNext();
                 if (mXml->isStartElement()) {
                     QStringRef n = mXml->name();
@@ -447,11 +447,11 @@ QVector<GeolocationPoint> SlcAnnotationReader::readGeolocationGridNoReset()
     if (!mXml) return result;
     if (!seekToElement("geolocationGridPointList")) return result;
 
-    while (!(mXml->isEndElement() && mXml->name() == "geolocationGridPointList")) {
+    while (!mXml->atEnd() && !(mXml->isEndElement() && mXml->name() == "geolocationGridPointList")) {
         mXml->readNext();
         if (mXml->isStartElement() && mXml->name() == "geolocationGridPoint") {
             GeolocationPoint gp;
-            while (!(mXml->isEndElement() && mXml->name() == "geolocationGridPoint")) {
+            while (!mXml->atEnd() && !(mXml->isEndElement() && mXml->name() == "geolocationGridPoint")) {
                 mXml->readNext();
                 if (mXml->isStartElement()) {
                     QStringRef n = mXml->name();
@@ -485,11 +485,11 @@ QVector<DopplerEstimate> SlcAnnotationReader::readDopplerCentroidNoReset()
     if (!mXml) return result;
     if (!seekToElement("dcEstimateList")) return result;
 
-    while (!(mXml->isEndElement() && mXml->name() == "dcEstimateList")) {
+    while (!mXml->atEnd() && !(mXml->isEndElement() && mXml->name() == "dcEstimateList")) {
         mXml->readNext();
         if (mXml->isStartElement() && mXml->name() == "dcEstimate") {
             DopplerEstimate de;
-            while (!(mXml->isEndElement() && mXml->name() == "dcEstimate")) {
+            while (!mXml->atEnd() && !(mXml->isEndElement() && mXml->name() == "dcEstimate")) {
                 mXml->readNext();
                 if (mXml->isStartElement()) {
                     QStringRef n = mXml->name();
@@ -508,11 +508,11 @@ QVector<DopplerEstimate> SlcAnnotationReader::readDopplerCentroidNoReset()
                     } else if (n == "dataDcRmsErrorAboveThreshold") {
                         de.rmsErrorAboveThreshold = (readElementText() == "true");
                     } else if (n == "fineDceList") {
-                        while (!(mXml->isEndElement() && mXml->name() == "fineDceList")) {
+                        while (!mXml->atEnd() && !(mXml->isEndElement() && mXml->name() == "fineDceList")) {
                             mXml->readNext();
                             if (mXml->isStartElement() && mXml->name() == "fineDce") {
                                 double srTime = 0.0, freq = 0.0;
-                                while (!(mXml->isEndElement() && mXml->name() == "fineDce")) {
+                                while (!mXml->atEnd() && !(mXml->isEndElement() && mXml->name() == "fineDce")) {
                                     mXml->readNext();
                                     if (mXml->isStartElement()) {
                                         QStringRef fn = mXml->name();
@@ -545,11 +545,11 @@ QVector<AzimuthFmRate> SlcAnnotationReader::readAzimuthFmRatesNoReset()
     if (!mXml) return result;
     if (!seekToElement("azimuthFmRateList")) return result;
 
-    while (!(mXml->isEndElement() && mXml->name() == "azimuthFmRateList")) {
+    while (!mXml->atEnd() && !(mXml->isEndElement() && mXml->name() == "azimuthFmRateList")) {
         mXml->readNext();
         if (mXml->isStartElement() && mXml->name() == "azimuthFmRate") {
             AzimuthFmRate afr;
-            while (!(mXml->isEndElement() && mXml->name() == "azimuthFmRate")) {
+            while (!mXml->atEnd() && !(mXml->isEndElement() && mXml->name() == "azimuthFmRate")) {
                 mXml->readNext();
                 if (mXml->isStartElement()) {
                     QStringRef n = mXml->name();
@@ -573,50 +573,55 @@ QVector<AzimuthFmRate> SlcAnnotationReader::readAzimuthFmRatesNoReset()
 //  第3层：辅助加载
 // ═══════════════════════════════════════════════════════════
 
-ProcessingConsistency SlcAnnotationReader::readProcessingConsistency()
+// Called on the processingInformation start tag, leaves the reader on its end tag.
+static void readProcessingBlock(QXmlStreamReader& xml,SlcAnnotation& ann)
 {
-    ProcessingConsistency pc;
-    if (!mXml) return pc;
-
-    reset();
-    if (!seekToElement("swathProcParams")) {
-        // 可能嵌套在 processingInformation 中
-        reset();
-        if (!seekToElement("processingInformation")) return pc;
-        if (!seekToElement("swathProcParams")) return pc;
-    }
-
-    while (!(mXml->isEndElement() && mXml->name() == "swathProcParams")) {
-        mXml->readNext();
-        if (mXml->isStartElement()) {
-            QStringRef n = mXml->name();
-            if (n == "rangeProcessingBandwidth")
-                pc.rangeBandwidth = readElementText().toDouble();
-            else if (n == "azimuthProcessingBandwidth")
-                pc.azimuthBandwidth = readElementText().toDouble();
-            else if (n == "windowType")
-                pc.windowType = readElementText();
-            else if (n == "windowCoefficient")
-                pc.windowCoefficient = readElementText().toDouble();
-            else if (n == "numberOfLooks")
-                pc.numberOfLooks = readElementText().toInt();
+    auto& p=ann.processing;
+    while(xml.readNextStartElement()){
+        auto name=xml.name().toString();
+        if(name=="swathProcParamsList"){
+            while(xml.readNextStartElement()){
+                if(xml.name()!="swathProcParams"){xml.skipCurrentElement();continue;}
+                SwathProcessing w;
+                while(xml.readNextStartElement()){
+                    const bool range=xml.name()=="rangeProcessing";
+                    if(xml.name()=="swath"){w.swath=xml.readElementText();continue;}
+                    if(!range&&xml.name()!="azimuthProcessing"){xml.skipCurrentElement();continue;}
+                    while(xml.readNextStartElement()){
+                        auto k=xml.name().toString();
+                        auto v=xml.readElementText(QXmlStreamReader::SkipChildElements);
+                        if(k=="windowType")(range?w.rangeWindow:w.azWindow)=v;
+                        if(k=="windowCoefficient")(range?w.rangeCoefficient:w.azCoefficient)=v.toDouble();
+                        if(k=="processingBandwidth")(range?w.rangeHz:w.azHz)=v.toDouble();
+                        if(k=="numberOfLooks")(range?w.rangeLooks:w.azLooks)=v.toInt();
+                    }
+                }
+                p.swaths.append(w);
+            }
+        }else{
+            auto value=xml.readElementText(QXmlStreamReader::SkipChildElements).trimmed();
+            if(name=="thermalNoiseCorrectionPerformed")p.thermalFlag=value;
+            if(name=="srgrConversionApplied")p.srgrFlag=value;
+            if(name=="orbitSource")p.orbitSource=value;
+            if(name=="attitudeSource")p.attitudeSource=value;
+            if(name=="ellipsoidSemiMajorAxis")ann.ellipsoidSemiMajor=value.toDouble();
+            if(name=="ellipsoidSemiMinorAxis")ann.ellipsoidSemiMinor=value.toDouble();
         }
     }
+    p.srgrApplied=p.srgrFlag=="true"||p.srgrFlag=="1";
+    p.thermalNoiseCorrection=p.thermalFlag=="true"||p.thermalFlag=="1";
+    if(p.swaths.size()==1){
+        const auto& w=p.swaths.first();
+        p.rangeBandwidth=w.rangeHz;p.azimuthBandwidth=w.azHz;
+        p.numberOfLooks=w.rangeLooks;p.windowType=w.rangeWindow;p.windowCoefficient=w.rangeCoefficient;
+    }
+}
 
-    // orbitSource / attitudeSource
-    reset();
-    if (seekToElement("orbitSource"))
-        pc.orbitSource = readElementText();
-    reset();
-    if (seekToElement("attitudeSource"))
-        pc.attitudeSource = readElementText();
-    reset();
-    pc.srgrApplied = seekToElement("srgrConversionApplied") && readElementText() == "true";
-    reset();
-    pc.thermalNoiseCorrection = seekToElement("thermalNoiseCorrectionPerformed")
-        && readElementText() == "true";
-
-    return pc;
+ProcessingConsistency SlcAnnotationReader::readProcessingConsistency()
+{
+    SlcAnnotation a;
+    if(mXml){reset();if(seekToElement("processingInformation"))readProcessingBlock(*mXml,a);}
+    return a.processing;
 }
 
 void SlcAnnotationReader::readEllipsoidParams(double& semiMajor, double& semiMinor)
@@ -644,11 +649,11 @@ QVector<AttitudeData> SlcAnnotationReader::readAttitudeListNoReset()
     if (!mXml) return result;
     if (!seekToElement("attitudeList")) return result;
 
-    while (!(mXml->isEndElement() && mXml->name() == "attitudeList")) {
+    while (!mXml->atEnd() && !(mXml->isEndElement() && mXml->name() == "attitudeList")) {
         mXml->readNext();
         if (mXml->isStartElement() && mXml->name() == "attitude") {
             AttitudeData ad;
-            while (!(mXml->isEndElement() && mXml->name() == "attitude")) {
+            while (!mXml->atEnd() && !(mXml->isEndElement() && mXml->name() == "attitude")) {
                 mXml->readNext();
                 if (mXml->isStartElement()) {
                     QStringRef n = mXml->name();
@@ -732,12 +737,12 @@ ImageStatistics SlcAnnotationReader::readImageStatistics()
     reset();
     if (!seekToElement("imageStatistics")) return s;
 
-    while (!(mXml->isEndElement() && mXml->name() == "imageStatistics")) {
+    while (!mXml->atEnd() && !(mXml->isEndElement() && mXml->name() == "imageStatistics")) {
         mXml->readNext();
         if (mXml->isStartElement()) {
             QStringRef n = mXml->name();
             if (n == "outputDataMean") {
-                while (!(mXml->isEndElement() && mXml->name() == "outputDataMean")) {
+                while (!mXml->atEnd() && !(mXml->isEndElement() && mXml->name() == "outputDataMean")) {
                     mXml->readNext();
                     if (mXml->isStartElement()) {
                         if (mXml->name() == "re") s.outputDataMeanRe = readElementText().toDouble();
@@ -745,7 +750,7 @@ ImageStatistics SlcAnnotationReader::readImageStatistics()
                     }
                 }
             } else if (n == "outputDataStdDev") {
-                while (!(mXml->isEndElement() && mXml->name() == "outputDataStdDev")) {
+                while (!mXml->atEnd() && !(mXml->isEndElement() && mXml->name() == "outputDataStdDev")) {
                     mXml->readNext();
                     if (mXml->isStartElement()) {
                         if (mXml->name() == "re") s.outputDataStdDevRe = readElementText().toDouble();
@@ -804,7 +809,7 @@ SlcAnnotation SlcAnnotationReader::readAll()
     // ═══ 顺序1: adsHeader → identity ═══
     qDebug() << "[SlcReader]   section 1: adsHeader";
     if (seekToElement(QStringLiteral("adsHeader"))) {
-        while (!(mXml->isEndElement() && mXml->name() == "adsHeader")) {
+        while (!mXml->atEnd() && !(mXml->isEndElement() && mXml->name() == "adsHeader")) {
             mXml->readNext();
             if (mXml->isStartElement()) {
                 QStringRef n = mXml->name();
@@ -825,7 +830,7 @@ SlcAnnotation SlcAnnotationReader::readAll()
     // ═══ 顺序2: qualityInformation → quality ═══
     qDebug() << "[SlcReader]   section 2: qualityInformation";
     if (seekToElement(QStringLiteral("qualityInformation"))) {
-        while (!(mXml->isEndElement() && mXml->name() == "qualityInformation")) {
+        while (!mXml->atEnd() && !(mXml->isEndElement() && mXml->name() == "qualityInformation")) {
             mXml->readNext();
             if (mXml->isStartElement()) {
                 QStringRef n = mXml->name();
@@ -863,7 +868,7 @@ SlcAnnotation SlcAnnotationReader::readAll()
         qDebug() << "[SlcReader]     genAnn found";
         // 3a: productInformation → pass, radarFrequency, rangeSamplingRate, azimuthSteeringRate
         if (seekToElement(QStringLiteral("productInformation"))) {
-            while (!(mXml->isEndElement() && mXml->name() == "productInformation")) {
+            while (!mXml->atEnd() && !(mXml->isEndElement() && mXml->name() == "productInformation")) {
                 mXml->readNext();
                 if (mXml->isStartElement()) {
                     QStringRef n = mXml->name();
@@ -896,7 +901,7 @@ SlcAnnotation SlcAnnotationReader::readAll()
         if (seekToElement(QStringLiteral("imageInformation"))) {
             qDebug() << "[SlcReader]     4a: imageInformation found, entering loop";
             int loopCount = 0;
-            while (!(mXml->isEndElement() && mXml->name() == "imageInformation") && !mXml->hasError()) {
+            while (!mXml->atEnd() && !(mXml->isEndElement() && mXml->name() == "imageInformation") && !mXml->hasError()) {
                 mXml->readNext();
                 if (++loopCount % 500 == 0)
                     qDebug() << "[SlcReader]     4a: loopCount=" << loopCount << "line=" << mXml->lineNumber();
@@ -915,12 +920,12 @@ SlcAnnotation SlcAnnotationReader::readAll()
                     else if (n == "zeroDopMinusAcqTime")  ann.zeroDopMinusAcqTime = readElementText().toDouble();
                     else if (n == "imageStatistics") {
                         qDebug() << "[SlcReader]     4a: imageStatistics found";
-                        while (!(mXml->isEndElement() && mXml->name() == "imageStatistics")) {
+                        while (!mXml->atEnd() && !(mXml->isEndElement() && mXml->name() == "imageStatistics")) {
                             mXml->readNext();
                             if (mXml->isStartElement()) {
                                 QStringRef sn = mXml->name();
                                 if (sn == "outputDataMean") {
-                                    while (!(mXml->isEndElement() && mXml->name() == "outputDataMean")) {
+                                    while (!mXml->atEnd() && !(mXml->isEndElement() && mXml->name() == "outputDataMean")) {
                                         mXml->readNext();
                                         if (mXml->isStartElement()) {
                                             if (mXml->name() == "re") ann.stats.outputDataMeanRe = readElementText().toDouble();
@@ -928,7 +933,7 @@ SlcAnnotation SlcAnnotationReader::readAll()
                                         }
                                     }
                                 } else if (sn == "outputDataStdDev") {
-                                    while (!(mXml->isEndElement() && mXml->name() == "outputDataStdDev")) {
+                                    while (!mXml->atEnd() && !(mXml->isEndElement() && mXml->name() == "outputDataStdDev")) {
                                         mXml->readNext();
                                         if (mXml->isStartElement()) {
                                             if (mXml->name() == "re") ann.stats.outputDataStdDevRe = readElementText().toDouble();
@@ -943,13 +948,7 @@ SlcAnnotation SlcAnnotationReader::readAll()
             }
             qDebug() << "[SlcReader]     4a: imageInformation done, loopCount=" << loopCount;
         }
-        // 4b: processingInformation — 跳过嵌套元素解析, 直接用 skipSubtree
-        //     内部 swathProcParamsList/rangeProcessing/azimuthProcessing 等容器元素
-        //     与 QXmlStreamReader 的 seekToElement 模式不兼容
-        qDebug() << "[SlcReader]     4b: skipping processingInformation subtree...";
-        if (seekToElement(QStringLiteral("processingInformation"))) {
-            skipSubtree();  // 跳到 </processingInformation> 之后
-        }
+        if(seekToElement("processingInformation"))readProcessingBlock(*mXml,ann);
     }
 
     qDebug() << "[SlcReader]   section 5: dopplerCentroid";
@@ -963,7 +962,7 @@ SlcAnnotation SlcAnnotationReader::readAll()
     qDebug() << "[SlcReader]     seekToElement(swathTiming) =" << foundSwath
              << "atEnd=" << mXml->atEnd() << "hasError=" << mXml->hasError();
     if (foundSwath) {
-        while (!(mXml->isEndElement() && mXml->name() == "swathTiming") && !mXml->atEnd()) {
+        while (!mXml->atEnd() && !(mXml->isEndElement() && mXml->name() == "swathTiming") && !mXml->atEnd()) {
             mXml->readNext();
             if (mXml->isStartElement()) {
                 QStringRef n = mXml->name();
@@ -985,5 +984,6 @@ SlcAnnotation SlcAnnotationReader::readAll()
 
     qDebug() << "[SlcReader]   readAll done, swath=" << ann.identity.swath
              << "bursts=" << ann.burstList.size() << "grid=" << ann.geolocationGrid.size();
+    if(mXml->hasError())return {};
     return ann;
 }

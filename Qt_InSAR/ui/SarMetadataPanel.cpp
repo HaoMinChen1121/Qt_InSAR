@@ -44,7 +44,7 @@ void SarMetadataPanel::setupUI()
     addRow(QStringLiteral("方位向采样:"), mAzimuthSpacing);
     addRow(QStringLiteral("近距:"), mNearRange);
     addRow(QStringLiteral("远距:"), mFarRange);
-    addRow(QStringLiteral("PRF:"), mPrf);
+    addRow(QStringLiteral("方位行采样率:"), mPrf);
     addRow(QStringLiteral("中心频率:"), mCenterFreq);
     addRow(QStringLiteral("轨道方向:"), mOrbitDirection);
     addRow(QStringLiteral("轨道号:"), mOrbitNumber);

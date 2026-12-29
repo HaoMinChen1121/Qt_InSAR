@@ -49,6 +49,7 @@
 #include "ui/Geocoding/GeocodingDialog.h"
 #include "ui/Deformation/DeformationDialog.h"
 #include "ui/SlcMetadataDialog.h"
+#include "ui/S1MetadataView.h"
 #include "dataaccess/SarProductFactory.h"
 
 #include "controllers/ApplicationController.h"
@@ -888,6 +889,9 @@ void MainWindow::createCategoryFile(SARibbonCategory* page)
     SARibbonPanel* pnlMeta = page->addPanel(QStringLiteral("元数据"));
     QAction* actMeta = createAction(QStringLiteral("SLC XML\n元数据"), ":/icon/icon/help.svg", "actMeta");
     pnlMeta->addLargeAction(actMeta);
+    auto inventory=createAction(tr("SLC / GRD\n元数据核查"),":/icon/icon/folder-table.svg","actS1Inventory");
+    pnlMeta->addLargeAction(inventory);
+    connect(inventory,&QAction::triggered,this,[this]{s1meta::show(this);});
     connect(actMeta, &QAction::triggered, this, &MainWindow::onShowAnnotationDialog);
 }
 
@@ -1605,3 +1609,4 @@ void MainWindow::onShowAnnotationDialog()
     SlcMetadataDialog dlg(products, initialKey, this);
     dlg.exec();
 }
+

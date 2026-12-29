@@ -82,7 +82,14 @@ struct GeolocationPoint {
 };
 
 // ── 处理参数 (主辅一致性检查) ──
+struct SwathProcessing {
+    QString swath,rangeWindow,azWindow;
+    double rangeHz=0,azHz=0,rangeCoefficient=0,azCoefficient=0;
+    int rangeLooks=0,azLooks=0;
+};
 struct ProcessingConsistency {
+    QVector<SwathProcessing> swaths;
+    QString thermalFlag,srgrFlag;
     double  rangeBandwidth     = 0.0;
     double  azimuthBandwidth   = 0.0;
     QString windowType;                  // Hamming 等

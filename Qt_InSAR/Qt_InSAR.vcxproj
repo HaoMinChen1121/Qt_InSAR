@@ -375,6 +375,8 @@
     <ClInclude Include="dataaccess\impl\BurstPackage.h" />
     <ClInclude Include="dataaccess\impl\BurstExtractProduct.h" />
     <ClInclude Include="dataaccess\annotation\SlcAnnotation.h" />
+    <ClInclude Include="dataaccess\annotation\S1Inventory.h" />
+    <ClInclude Include="ui\S1MetadataView.h" />
     <ClInclude Include="dataaccess\annotation\SlcAnnotationReader.h" />
     <ClInclude Include="dataaccess\impl\Sentinel1Product.h" />
     <ClInclude Include="dataaccess\impl\GdalVsiProcessor.h" />
