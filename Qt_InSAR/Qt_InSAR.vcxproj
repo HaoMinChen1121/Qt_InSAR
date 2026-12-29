@@ -252,6 +252,7 @@
     <ClInclude Include="dataaccess\terrain\Aw3d30Reader.h" />
     <ClInclude Include="dataaccess\terrain\AsfReader.h" />
     <ClInclude Include="ui\RadarPreview.h" />
+    <ClInclude Include="ui\SpatialControls.h" />
     <ClInclude Include="IconManager.h" />
     <ClInclude Include="icons6528\InsarIcon.h" />
     <ClInclude Include="algorithms\RadarGeocode.h" />

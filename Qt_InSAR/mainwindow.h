@@ -51,6 +51,10 @@ public:
     ProcessingMonitorPanel* processingMonitorPanel() const { return mMonitorPanel; }
     OverviewWidget* overviewWidget() const { return mOverviewWidget; }
     TerrainMetadataPanel* terrainPanel() const {return mTerrainPanel;}
+    QAction* projectAction() const{return mProjectAction;}
+    QAction* canvasAction() const{return mCanvasAction;}
+    QAction* followAction() const{return mFollowAction;}
+    void showOutputGrid(const QString& file,const QJsonObject& report);
     void setActiveTerrain(const QString& path,const QString& caption=QString());
     void clearPhaseMetadata();
     bool showPhaseMetadata(const QString& path);
@@ -119,6 +123,10 @@ private:
     QDockWidget* mTerrainDock=nullptr;
     QLabel* mTerrainLabel=nullptr;
     QString mTerrainPath;
+    QAction *mProjectAction=nullptr,*mCanvasAction=nullptr,*mFollowAction=nullptr;
+    QLabel* mGridRows[3]={};
+    void initSpatialActions();
+    void addSpatialActions(SARibbonPanel* panel);
     TerrainMetadataPanel* mTerrainPanel=nullptr;
     QDockWidget* mPhaseDock=nullptr;
     QTreeWidget* mPhaseInfo=nullptr;

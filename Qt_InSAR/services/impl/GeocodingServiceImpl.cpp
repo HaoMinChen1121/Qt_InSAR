@@ -9,10 +9,10 @@ void GeocodingServiceImpl::execute(){
     QString output;
     try {
         output=radarGeo::run(mParams.radarPhase,[this](int percent){
-            if(cancelled)throw std::runtime_error("Cancelled");
+            if(cancelled)throw std::runtime_error("操作已取消");
             emit progressChanged(percent,QStringLiteral("解缠相位地理编码"));
         },mParams.phaseSampling==GeocodingParams::PhaseSampling::ComponentBilinear,mParams.targetEpsg);
-    }catch(const std::exception& e){emit errorOccurred(QString::fromUtf8(e.what()));}
+    }catch(const std::exception& e){emit errorOccurred(tr("地理编码未完成：")+QString::fromUtf8(e.what()));}
     mRunning=false;emit finished(!output.isEmpty(),output);
 }
 void GeocodingServiceImpl::cancel(){cancelled=true;}

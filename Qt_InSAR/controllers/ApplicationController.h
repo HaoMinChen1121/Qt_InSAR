@@ -5,7 +5,7 @@
 #include "domain/spatial/ViewPolicy.h"
 class QgsCoordinateReferenceSystem;
 class QgsRectangle;
-class QLabel;
+class QToolButton;
 #include <QFuture>
 #include <QStringList>
 #include <QMap>
@@ -140,7 +140,7 @@ private:
     std::unique_ptr<spatial::PixelProbe> mProbe;
     spatial::ViewPolicy mViewPolicy;
     bool mWritingProject=false;
-    QLabel* mCrsLabel=nullptr;
+    QToolButton *mProjectButton=nullptr,*mCanvasButton=nullptr,*mFollowButton=nullptr;
     void updateCrsLabel();
     bool applyView(spatial::ViewCommand,const QgsCoordinateReferenceSystem&,const QgsRectangle* fit=nullptr);
     bool mShuttingDown = false;

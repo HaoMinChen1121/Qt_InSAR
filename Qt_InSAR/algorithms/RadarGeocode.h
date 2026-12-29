@@ -24,31 +24,31 @@ inline QString run(const QString& path,const std::function<void(int)>& tick,bool
     GDALAllRegister();
     QFileInfo fi(path);
     QFile report(fi.dir().filePath("unwrap_quality.json"));
-    check(report.open(QIODevice::ReadOnly),"Missing unwrap_quality.json");
+    check(report.open(QIODevice::ReadOnly),"缺少或无法读取 unwrap_quality.json");
     auto q=QJsonDocument::fromJson(report.readAll()).object();
     check(q["mapGrid"].isBool() && !q["mapGrid"].toBool() && q["output"].toString()==fi.fileName(),
-          "Select the radar-grid unwrapped phase");
+          "请选择报告对应的雷达网格解缠相位");
     auto lutPath=provenance::resolve(fi.dir(),q,"radarLookup");
-    check(!lutPath.isEmpty() && QFileInfo(lutPath).isFile(),"Missing parent radar lookup");
+    check(!lutPath.isEmpty() && QFileInfo(lutPath).isFile(),"找不到父产品雷达定位表，请检查关联路径");
     using DS=std::unique_ptr<GDALDataset,decltype(&GDALClose)>;
     auto read=[](QString f){return DS(static_cast<GDALDataset*>(GDALOpen(f.toUtf8().constData(),GA_ReadOnly)),GDALClose);};
     auto src=read(path),lut=read(lutPath);
     check(src && lut && src->GetRasterCount()==1 && lut->GetRasterCount()==1 &&
           src->GetRasterBand(1)->GetRasterDataType()==GDT_Float32 && !src->GetSpatialRef() &&
-          lut->GetRasterBand(1)->GetRasterDataType()==GDT_Int32 && lut->GetSpatialRef(),"Invalid radar product");
+          lut->GetRasterBand(1)->GetRasterDataType()==GDT_Int32 && lut->GetSpatialRef(),"相位或定位表波段类型、空间参考无效");
     int w=lut->GetRasterXSize(),h=lut->GetRasterYSize(),rw=src->GetRasterXSize(),rh=src->GetRasterYSize();
     double gt[6];
     check(qint64(rw)*rh<=100000000 && qint64(w)*h<=85000000 &&
           QString::fromUtf8(lut->GetMetadataItem("RADAR_SHAPE"))==QString("%1x%2").arg(rw).arg(rh) &&
-          lut->GetGeoTransform(gt)==CE_None,"Lookup dimensions or georeferencing mismatch");
+          lut->GetGeoTransform(gt)==CE_None,"定位表尺寸或地理参考与雷达数据不符");
     spatial::PixelGrid grid;
     const auto* crs=lut->GetSpatialRef();
-    check(grid.init(gt,w,h)&&(crs->IsProjected()||crs->IsGeographic()),"Invalid parent affine grid/CRS");
+    check(grid.init(gt,w,h)&&(crs->IsProjected()||crs->IsGeographic()),"父产品仿射格网或坐标参考无效");
     if(expectedEPSG){
         OGRSpatialReference requested;
         requested.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
         check(expectedEPSG>0&&requested.importFromEPSG(expectedEPSG)==OGRERR_NONE&&crs->IsSame(&requested),
-              "Target EPSG conflicts with parent Range-Doppler lookup");
+              "目标 EPSG 与父产品距离多普勒格网冲突");
     }
     auto point=[](GDALDataset* ds){return QString::fromUtf8(ds->GetMetadataItem("AREA_OR_POINT"))=="Point";};
     auto aligned=[&](GDALDataset* ds){
@@ -58,32 +58,32 @@ inline QString run(const QString& path,const std::function<void(int)>& tick,bool
             ds->GetSpatialRef()&&crs->IsSame(ds->GetSpatialRef());
     };
     std::vector<float> phase(rw*rh);
-    check(src->GetRasterBand(1)->RasterIO(GF_Read,0,0,rw,rh,phase.data(),rw,rh,GDT_Float32,0,0)==CE_None,"Phase read failed");
-    QTemporaryDir dir(fi.absolutePath()+"/S1_GEO_XXXXXX");check(dir.isValid(),"Cannot create output folder");
+    check(src->GetRasterBand(1)->RasterIO(GF_Read,0,0,rw,rh,phase.data(),rw,rh,GDT_Float32,0,0)==CE_None,"相位读取失败");
+    QTemporaryDir dir(fi.absolutePath()+"/S1_GEO_XXXXXX");check(dir.isValid(),"无法创建输出目录");
     const QString pol=fi.fileName().section('_',1,1),prefix="S1_"+pol+"_";
     auto name=[&](QString suffix){return fi.dir().filePath(prefix+suffix+".tif");};
     QString offsetPath;
     DS offsets(nullptr,GDALClose);
     if(interpolate){
         const QString suffix="_radar_index.tif";
-        check(lutPath.endsWith(suffix,Qt::CaseInsensitive),"Unexpected lookup filename");
+        check(lutPath.endsWith(suffix,Qt::CaseInsensitive),"定位表文件名不符合约定");
         offsetPath=lutPath.left(lutPath.size()-suffix.size())+"_radar_offset.tif";
         offsets=read(offsetPath);
         check(aligned(offsets.get())&&offsets->GetRasterCount()==2&&
               offsets->GetRasterBand(1)->GetRasterDataType()==GDT_Int16&&
-              offsets->GetRasterBand(2)->GetRasterDataType()==GDT_Int16,"Mismatched radar offsets");
+              offsets->GetRasterBand(2)->GetRasterDataType()==GDT_Int16,"偏移表与定位格网不匹配，请核对文件或选择最近邻");
         auto shape=offsets->GetMetadataItem("RADAR_SHAPE");
-        check(!shape||QString::fromUtf8(shape)==QString("%1x%2").arg(rw).arg(rh),"Offset radar shape mismatch");
+        check(!shape||QString::fromUtf8(shape)==QString("%1x%2").arg(rw).arg(rh),"偏移表雷达尺寸不匹配");
     }
-    auto driver=GetGDALDriverManager()->GetDriverByName("GTiff");check(driver,"GTiff unavailable");
+    auto driver=GetGDALDriverManager()->GetDriverByName("GTiff");check(driver,"无法使用 GeoTIFF 驱动");
     QStringList outputs;
     auto output=[&](QString suffix,GDALDataType type){
         DS dst(driver->Create(dir.filePath(prefix+suffix+"_geo.tif").toUtf8(),w,h,1,type,nullptr),GDALClose);
-        check(dst&&dst->SetSpatialRef(lut->GetSpatialRef())==CE_None&&dst->SetGeoTransform(gt)==CE_None,"Output grid failed");
+        check(dst&&dst->SetSpatialRef(lut->GetSpatialRef())==CE_None&&dst->SetGeoTransform(gt)==CE_None,"写入输出格网失败");
         outputs.append(dir.filePath(prefix+suffix+"_geo.tif"));
-        if(point(lut.get()))check(dst->SetMetadataItem("AREA_OR_POINT","Point")==CE_None,"Pixel registration failed");
+        if(point(lut.get()))check(dst->SetMetadataItem("AREA_OR_POINT","Point")==CE_None,"写入像元约定失败");
         auto b=dst->GetRasterBand(1);
-        check(b->SetNoDataValue(type==GDT_Float32?-9999:0)==CE_None,"NoData");
+        check(b->SetNoDataValue(type==GDT_Float32?-9999:0)==CE_None,"写入无效值失败");
         if(type==GDT_Float32)b->SetUnitType("rad");
         return dst;
     };
@@ -97,13 +97,13 @@ inline QString run(const QString& path,const std::function<void(int)>& tick,bool
     for(QString key:QStringList{"conncomp","components","mask","reliability","reason"}){
         if(!QFileInfo(name(key)).isFile())continue;
         auto d=read(name(key));
-        check(d&&d->GetRasterXSize()==rw&&d->GetRasterYSize()==rh&&d->GetRasterCount()==1&&!d->GetSpatialRef(),"Invalid quality grid");
+        check(d&&d->GetRasterXSize()==rw&&d->GetRasterYSize()==rh&&d->GetRasterCount()==1&&!d->GetSpatialRef(),"质量图层格网无效");
         bool labels=key=="conncomp"||key=="components";
         Aux a{key,std::vector<unsigned>(rw*rh),output(key,labels?GDT_UInt32:GDT_Byte)};
-        check(d->GetRasterBand(1)->RasterIO(GF_Read,0,0,rw,rh,a.data.data(),rw,rh,GDT_UInt32,0,0)==CE_None,"Quality read failed");
+        check(d->GetRasterBand(1)->RasterIO(GF_Read,0,0,rw,rh,a.data.data(),rw,rh,GDT_UInt32,0,0)==CE_None,"读取质量波段失败");
         aux.push_back(std::move(a));add(key,key);
     }
-    check(!interpolate||(!aux.empty()&&aux.front().key=="conncomp"),"Interpolation requires SNAPHU components");
+    check(!interpolate||(!aux.empty()&&aux.front().key=="conncomp"),"同域双线性需要 SNAPHU 连通域波段");
     auto dst=output("unw_phase",GDT_Float32);
     int has=0;float nd=float(src->GetRasterBand(1)->GetNoDataValue(&has));
     auto good=[&](int k){return std::isfinite(phase[k])&&(!has||phase[k]!=nd)&&phase[k]!=-9999;};
@@ -125,11 +125,13 @@ inline QString run(const QString& path,const std::function<void(int)>& tick,bool
     CPLErrorReset();
     for(int y=0;y<h;++y){
         if(y%32==0)tick(y*99/h);
-        check(lut->GetRasterBand(1)->RasterIO(GF_Read,0,y,w,1,idx.data(),w,1,GDT_Int32,0,0)==CE_None,"Lookup read failed");
+        check(lut->GetRasterBand(1)->RasterIO(GF_Read,0,y,w,1,idx.data(),w,1,GDT_Int32,0,0)==CE_None,"读取定位表失败");
         if(interpolate)for(int j:{1,2})
-            check(offsets->GetRasterBand(j)->RasterIO(GF_Read,0,y,w,1,j==1?dx.data():dy.data(),w,1,GDT_Int16,0,0)==CE_None,"Offset read failed");
+            check(offsets->GetRasterBand(j)->RasterIO(GF_Read,0,y,w,1,j==1?dx.data():dy.data(),w,1,GDT_Int16,0,0)==CE_None,"读取偏移表失败");
         for(int x=0;x<w;++x){
-            check(idx[x]>=0&&idx[x]<=rw*rh,"Lookup out of bounds");
+            if(idx[x]<0||idx[x]>rw*rh)
+                throw std::runtime_error(QStringLiteral("雷达定位索引越界：第 %1 行第 %2 列，索引 %3，有效范围 1～%4（0 表示无效像元）。请核对定位表和解缠相位。")
+                    .arg(y+1).arg(x+1).arg(idx[x]).arg(rw*rh).toUtf8().constData());
             int k=idx[x]-1;row[x]=-9999;flags[x]=0;
             if(k<0||!good(k))continue;
             row[x]=phase[k];++valid;
@@ -145,7 +147,7 @@ inline QString run(const QString& path,const std::function<void(int)>& tick,bool
             if(cc[k]!=cc[a]||cc[k]!=cc[b]||cc[k]!=cc[c]){flags[x]=6;continue;}
             flags[x]=1;
             double f=std::abs(int(dx[x]))/32768.,g=std::abs(int(dy[x]))/32768.;
-            check(f<=.5&&g<=.5,"Offset outside pixel");
+            check(f<=.5&&g<=.5,"偏移超过半个像元");
             row[x]=float((1-g)*((1-f)*phase[k]+f*phase[a])+g*((1-f)*phase[b]+f*phase[c]));++blended;
         }
         if(interpolate){
@@ -163,16 +165,16 @@ inline QString run(const QString& path,const std::function<void(int)>& tick,bool
                 peak=std::max(peak,std::abs(d));overPi+=std::abs(d)>3.141592653589793;changed+=d!=0;
             }
             check(delta->GetRasterBand(1)->RasterIO(GF_Write,0,y,w,1,diff.data(),w,1,GDT_Float32,0,0)==CE_None &&
-                reason->GetRasterBand(1)->RasterIO(GF_Write,0,y,w,1,flags.data(),w,1,GDT_Byte,0,0)==CE_None,"Interpolation QA write failed");
+                reason->GetRasterBand(1)->RasterIO(GF_Write,0,y,w,1,flags.data(),w,1,GDT_Byte,0,0)==CE_None,"写入插值质量波段失败");
         }
-        check(dst->GetRasterBand(1)->RasterIO(GF_Write,0,y,w,1,row.data(),w,1,GDT_Float32,0,0)==CE_None,"Cannot write phase");
+        check(dst->GetRasterBand(1)->RasterIO(GF_Write,0,y,w,1,row.data(),w,1,GDT_Float32,0,0)==CE_None,"写入相位失败");
         for(auto& a:aux){
             for(int x=0;x<w;++x)codes[x]=idx[x]?a.data[idx[x]-1]:0;
-            check(a.dst->GetRasterBand(1)->RasterIO(GF_Write,0,y,w,1,codes.data(),w,1,GDT_UInt32,0,0)==CE_None,"Cannot write quality");
+            check(a.dst->GetRasterBand(1)->RasterIO(GF_Write,0,y,w,1,codes.data(),w,1,GDT_UInt32,0,0)==CE_None,"写入质量波段失败");
         }
     }
     dst.reset();aux.clear();delta.reset();reason.reset();
-    check(valid&&CPLGetLastErrorType()<CE_Failure,"Empty or incomplete output");
+    check(valid&&CPLGetLastErrorType()<CE_Failure,"没有有效像元或成果写入不完整");
     QJsonObject comparison;
     if(interpolate){
         QJsonObject reasons;
@@ -218,7 +220,7 @@ inline QString run(const QString& path,const std::function<void(int)>& tick,bool
     }
     for(const auto& file:outputs){
         auto d=read(file);
-        check(aligned(d.get()),"Output grid differs from parent radar lookup");
+        check(aligned(d.get()),"输出格网与父产品定位表不一致");
     }
     QJsonArray affine;
     for(double value:gt)affine.append(value);

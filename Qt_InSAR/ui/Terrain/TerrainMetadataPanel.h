@@ -85,9 +85,24 @@ public:
         display({},{},{},{});
     }
     QWidget* widget()const{return scroll->widget();}
+    QString activeBand,activeIssues;
+    QMap<QString,QString> activeBands;
+    bool refreshProfile(const QString& path){
+        if(layerId.isEmpty()||path.isEmpty()||QFileInfo(loaded.value(layerId))!=QFileInfo(path))return false;
+        TerrainProfile saved;
+        terrain::Raster input;
+        if(!TerrainProfile::load(path,saved)||!input.open(path)){
+            safety->setText("无法重新读取地形配置，请重新打开产品核验");
+            return false;
+        }
+        const auto info=terrain::TerrainReaderFactory::identify(path,input.m);
+        display(layerId,path,input.m,saved,&info,activeBand,activeIssues,activeBands);
+        return true;
+    }
     void display(const QString& id,const QString& path,const terrain::Metadata& m,const TerrainProfile& p,
                  const terrain::Identification* known=nullptr,const QString& selectedBand={},
                  const QString& issues={},const QMap<QString,QString>& bands={}){
+        activeBand=selectedBand;activeIssues=issues;activeBands=bands;
         layerId=id;
         sections.clear();
         auto body=new QWidget;

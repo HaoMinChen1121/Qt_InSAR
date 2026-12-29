@@ -357,6 +357,7 @@
     <QtMoc Include="ui\OverviewWidget.h"><Filter>ui</Filter></QtMoc>
     <QtMoc Include="ui\SarMetadataPanel.h"><Filter>ui</Filter></QtMoc>
     <ClInclude Include="ui\RadarPreview.h"><Filter>ui</Filter></ClInclude>
+    <ClInclude Include="ui\SpatialControls.h"><Filter>ui</Filter></ClInclude>
   </ItemGroup>
   <!-- ui\BurstExtract -->
   <ItemGroup>

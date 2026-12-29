@@ -106,6 +106,7 @@ void MainWindow::initUI()
     catFilt->setObjectName("catFilterUnwrap");
     createCategoryFilterUnwrap(catFilt);
 
+    initSpatialActions();
     auto terrainPage=ribbonBar->addCategoryPage(QStringLiteral("DEM / DSM"));
     terrainPage->setObjectName("catTerrain");
     auto terrainPanel=terrainPage->addPanel(QStringLiteral("高程产品"));
@@ -184,38 +185,20 @@ void MainWindow::initUI()
         if(mTerrainPanel->products.saveAs(this,path,mTerrainPanel->displayFor(path)) && mAppController)mAppController->loadTerrain(path);
     });
     auto useTerrain=createAction(tr("设为处理地形"),":/icon/icon/save.svg","actTerrainUse");
-    useTerrain->setToolTip(tr("将当前地形关联到配准、干涉和地理编码任务"));
+    useTerrain->setToolTip(tr("关联配准与干涉任务；地理编码沿用父产品定位表"));
     geometryPanel->addSmallAction(useTerrain);
     connect(useTerrain,&QAction::triggered,this,[this](){
         const auto path=mTerrainPath;TerrainProfile p;
         if(path.isEmpty()){QMessageBox::information(this,tr("地形"),tr("请先导入地形产品"));return;}
         if(!terrain::configure(this,path,p,true))return;
         mRegParams.demPath=path;mIfgParams.demPath=path;
+        mRegParams.terrainProfile=p;mIfgParams.terrainProfile=p;
+        if(!mTerrainPanel->refreshProfile(path))
+            mMonitorPanel->appendLog(tr("高程配置已保存，当前面板未刷新，请重新选择该产品"),"#BB6600");
         mMonitorPanel->appendLog(tr("已关联高程文件，干涉阶段沿用所选参考相位模式  ")+path,"#4A90D9");
     });
 
-    auto change=createAction(tr("设置画布 EPSG"),":/icon/icon/layout.svg","actTerrainCrs");
-    auto projectCrs=createAction(tr("设置工程 EPSG"),":/icon/icon/layout.svg","actProjectCrs");
-    auto follow=createAction(tr("画布跟随工程"),":/icon/icon/layout.svg","actFollowProject");
-    projection->addSmallAction(projectCrs);
-    projection->addSmallAction(change);
-    projection->addSmallAction(follow);
-    change->setToolTip(tr("独立设置画布，不改变工程和产品坐标系"));
-    follow->setToolTip(tr("恢复跟随工程坐标系，保留当前地理中心"));
-    auto chooseCrs=[this](bool project){
-        if(!mAppController)return;
-        auto current=project?QgsProject::instance()->crs():mMapCanvasWidget->mapCanvas()->mapSettings().destinationCrs();
-        int code=current.authid().startsWith("EPSG:")?current.authid().mid(5).toInt():0;
-        bool ok=false;
-        code=QInputDialog::getInt(this,project?tr("工程坐标系"):tr("独立画布坐标系"),
-            tr("水平 EPSG 代码"),code>0?code:4326,1,999999,1,&ok);
-        if(!ok)return;
-        if(project)mAppController->setProjectEpsg(code);
-        else mAppController->setCanvasEpsg(code);
-    };
-    connect(change,&QAction::triggered,this,[chooseCrs]{chooseCrs(false);});
-    connect(projectCrs,&QAction::triggered,this,[chooseCrs]{chooseCrs(true);});
-    connect(follow,&QAction::triggered,this,[this]{if(mAppController)mAppController->followProject();});
+    addSpatialActions(projection);
 
     SARibbonCategory* catGeo = ribbonBar->addCategoryPage(QStringLiteral("地理编码"));
     catGeo->setObjectName("catGeocoding");
@@ -1247,6 +1230,45 @@ void MainWindow::applyFilterUnwrapParamsToRibbon(const FilterUnwrapParams& p)
 // ========================================================================
 // 地理编码
 // ========================================================================
+#include "ui/SpatialControls.h"
+void MainWindow::initSpatialActions(){
+    auto change=createAction(tr("设置画布 EPSG"),":/icon/icon/layout.svg","actTerrainCrs");
+    auto projectCrs=createAction(tr("设置工程 EPSG"),":/icon/icon/layout.svg","actProjectCrs");
+    auto follow=createAction(tr("画布跟随工程"),":/icon/icon/layout.svg","actFollowProject");
+    mProjectAction=projectCrs;mCanvasAction=change;mFollowAction=follow;
+    change->setToolTip(tr("独立设置画布，不改变工程和产品坐标系"));
+    follow->setToolTip(tr("恢复跟随工程坐标系，保留当前地理中心"));
+    auto chooseCrs=[this](bool project){
+        if(!mAppController)return;
+        auto current=project?QgsProject::instance()->crs():mMapCanvasWidget->mapCanvas()->mapSettings().destinationCrs();
+        int code=current.authid().startsWith("EPSG:")?current.authid().mid(5).toInt():0;
+        bool ok=false;
+        code=QInputDialog::getInt(this,project?tr("工程坐标系"):tr("独立画布坐标系"),
+            tr("水平 EPSG 代码"),code>0?code:4326,1,999999,1,&ok);
+        if(!ok)return;
+        if(project)mAppController->setProjectEpsg(code);
+        else mAppController->setCanvasEpsg(code);
+    };
+    connect(change,&QAction::triggered,this,[chooseCrs]{chooseCrs(false);});
+    connect(projectCrs,&QAction::triggered,this,[chooseCrs]{chooseCrs(true);});
+    connect(follow,&QAction::triggered,this,[this]{if(mAppController)mAppController->followProject();});
+
+}
+
+void MainWindow::addSpatialActions(SARibbonPanel* panel){
+    panel->addSmallAction(mProjectAction);
+    panel->addSmallAction(mCanvasAction);
+    panel->addSmallAction(mFollowAction);
+}
+
+void MainWindow::showOutputGrid(const QString& file,const QJsonObject& report){
+    auto rows=spatial::outputRows(report);
+    for(int i=0;i<3;++i){
+        mGridRows[i]->setText(rows.at(i));
+        mGridRows[i]->setToolTip(file+"\n"+rows.join("\n"));
+    }
+}
+
 void MainWindow::createCategoryGeocoding(SARibbonCategory* page)
 {
     auto panel=page->addPanel(QStringLiteral("距离多普勒定位"));
@@ -1259,6 +1281,14 @@ void MainWindow::createCategoryGeocoding(SARibbonCategory* page)
     smooth->addItem(tr("相位 · 同连通域双线性（无效邻域回退最近邻）"),true);
     smooth->setToolTip(tr("双线性需要匹配的雷达偏移表。分类波段固定使用最近邻。"));
     panel->addSmallWidget(smooth);
+    addSpatialActions(page->addPanel(tr("空间参考")));
+    auto gridPanel=page->addPanel(tr("最近加载的输出格网（只读）"));
+    const QStringList defaults{tr("输出 CRS  继承父产品"),tr("格网  继承定位表"),tr("间距  继承定位表")};
+    for(int i=0;i<3;++i){
+        auto label=mGridRows[i]=new QLabel(defaults.at(i),this);
+        label->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        gridPanel->addSmallWidget(label);
+    }
     connect(run,&QAction::triggered,this,[this,smooth](){
         auto path=QFileDialog::getOpenFileName(this,tr("选择雷达网格解缠相位"),{},tr("解缠相位 (*_unw_phase.tif)"));
         if(mAppController && !path.isEmpty())mAppController->geocodeRadar(path,smooth->currentData().toBool());

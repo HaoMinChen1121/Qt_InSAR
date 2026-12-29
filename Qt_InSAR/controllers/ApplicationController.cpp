@@ -18,6 +18,7 @@
 #include <qgspalettedrasterrenderer.h>
 #include "WorkerManager.h"
 #include "mainwindow.h"
+#include "ui/SpatialControls.h"
 #include "ui/LayerPanel.h"
 #include "ui/ProcessingMonitorPanel.h"
 #include "ui/MapCanvasWidget.h"
@@ -244,8 +245,11 @@ void ApplicationController::wireConnections()
     LayerPanel* layerPanel = mMainWindow->layerPanel();
     QgsMapCanvas* canvas = mMainWindow->mapCanvasWidget()->mapCanvas();
 
-    mCrsLabel=new QLabel(mMainWindow);
-    mMainWindow->statusBar()->addPermanentWidget(mCrsLabel);
+    mProjectButton=spatial::statusControl(mMainWindow,mMainWindow->projectAction());
+    mCanvasButton=spatial::statusControl(mMainWindow,mMainWindow->canvasAction());
+    mFollowButton=spatial::statusControl(mMainWindow,mMainWindow->followAction());
+    for(auto button:{mProjectButton,mCanvasButton,mFollowButton})
+        mMainWindow->statusBar()->addPermanentWidget(button);
     auto crsProject=QgsProject::instance();
     if(crsProject->crs().isValid()&&(!crsProject->fileName().isEmpty()||!crsProject->mapLayers().isEmpty()))
         followProject();
@@ -370,6 +374,7 @@ void ApplicationController::wireConnections()
         if (mShuttingDown) return;
         QString groupName = mPendingGroupName;
 
+        QHash<QString,QString> geoReports;
         // 展开 .qsar 产品文件
         QStringList expandedFiles;QSet<QString> hidden647;QHash<QString,QString> fileGroups;
         const auto originalGroup=groupName;
@@ -444,6 +449,7 @@ void ApplicationController::wireConnections()
                             hidden647.insert(b.file);
                         }
                         fileGroups.insert(b.file,groupName);
+                        if(qsar.productType=="GeocodedPhase")geoReports.insert(b.file,f);
                         expandedFiles.append(b.file);
                     }
                     monitor->appendLog(
@@ -592,6 +598,25 @@ void ApplicationController::wireConnections()
             }
         }
         rebuildCanvasLayers();
+        QSet<QString> reported;
+        const auto dest=canvas->mapSettings().destinationCrs();
+        const auto bounds=dest.bounds();
+        for(auto layer:newLayers){
+            const auto path=layer->customProperty("phaseReportSource").toString();
+            const auto product=geoReports.value(path);
+            if(!product.isEmpty()){
+                if(reported.contains(product))continue;
+                reported.insert(product);
+                mMainWindow->showOutputGrid(product,stage::read(QFileInfo(product).dir().filePath("geocoded_quality.json")));
+            }
+            if((product.isEmpty()&&!layer->customProperty("isTerrain").toBool())||
+               !dest.isValid()||bounds.isNull()||!layer->crs().isValid()||layer->crs()==dest)continue;
+            const auto ll=spatial::displayPoint(layer->crs(),QgsCoordinateReferenceSystem::fromEpsgId(4326),layer->extent().center());
+            if(!ll.ok()||!spatial::inside(ll.point,bounds.xMinimum(),bounds.yMinimum(),bounds.xMaximum(),bounds.yMaximum()))
+                monitor->appendLog(tr("%1（%2）%3。画布 %4 保持不变，建议通过状态栏选择产品坐标系。")
+                    .arg(layer->name(),layer->crs().authid(),ll.ok()?tr("中心超出画布投影适用范围，显示可能变形"):tr("中心坐标无法核验"),dest.authid()),"#BB6600");
+        }
+        updateCrsLabel();
         if(initial || (!newLayers.isEmpty() && (firstLoad||canvas->extent().isEmpty())))canvas->zoomToFullExtent();
         for(auto layer:newLayers){
             auto path=layer->customProperty("phaseReportSource").toString();
@@ -853,9 +878,12 @@ void ApplicationController::updateCrsLabel(){
     auto canvas=mMainWindow->mapCanvasWidget()->mapCanvas();
     const auto project=QgsProject::instance()->crs();
     const auto dest=canvas->mapSettings().destinationCrs();
-    mCrsLabel->setText(tr(" 工程 %1  |  画布 %2 · %3 ").arg(viewName(project),viewName(dest),
-        mViewPolicy.following?tr("跟随工程"):tr("独立")));
-    mCrsLabel->setToolTip(tr("工程  %1\n画布  %2").arg(project.description(),dest.description()));
+    mProjectButton->setText(tr("工程 %1 ▾").arg(viewName(project)));
+    mCanvasButton->setText(tr("画布 %1 ▾").arg(viewName(dest)));
+    mProjectButton->setToolTip(tr("设置工程坐标系\n")+project.description());
+    mCanvasButton->setToolTip(tr("独立设置画布坐标系\n")+dest.description());
+    mFollowButton->setText(mViewPolicy.following?tr("跟随工程"):tr("独立 · 恢复跟随"));
+    mFollowButton->setEnabled(!mViewPolicy.following&&project.isValid());
 }
 void ApplicationController::setProjectEpsg(int epsg){
     applyView(spatial::ViewCommand::Project,QgsCoordinateReferenceSystem::fromEpsgId(epsg));
@@ -921,7 +949,10 @@ bool ApplicationController::applyView(spatial::ViewCommand cmd,const QgsCoordina
         project->setCrs(crs);
     }
     updateCrsLabel();
-    if(!warning.isEmpty())mMainWindow->statusBar()->showMessage(warning,6000);
+    if(!warning.isEmpty()){
+        mMainWindow->processingMonitorPanel()->appendLog(warning,"#BB6600");
+        mMainWindow->statusBar()->showMessage(warning,6000);
+    }
     return true;
 }
 
@@ -1076,6 +1107,7 @@ void ApplicationController::onRegistrationRunRequested(const RegistrationParams&
     auto run=params;
     if(run.demPath.isEmpty())run.demPath=qEnvironmentVariable("INSAR_TERRAIN_DEM");
     if(!run.baselineOnly && !run.demPath.isEmpty() && !terrain::configure(mMainWindow,run.demPath,run.terrainProfile,true))return;
+    if(!run.baselineOnly&&!run.demPath.isEmpty())mMainWindow->terrainPanel()->refreshProfile(run.demPath);
     mRegistrationBusy=true;
     for(const auto& path:{run.masterProductPath,run.slaveProductPath}){
         mOrbitSummaries.remove(path);
@@ -1097,6 +1129,7 @@ void ApplicationController::onInterferogramRunRequested(const InterferogramParam
     }
     auto run=params;
     if(!run.demPath.isEmpty() && !terrain::configure(mMainWindow,run.demPath,run.terrainProfile,true))return;
+    if(!run.demPath.isEmpty())mMainWindow->terrainPanel()->refreshProfile(run.demPath);
     mInterferogramSvc->setParams(run);
     QtConcurrent::run([this]() { mInterferogramSvc->execute(); });
 }
