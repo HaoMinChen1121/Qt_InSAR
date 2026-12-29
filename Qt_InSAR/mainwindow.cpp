@@ -1,3 +1,5 @@
+#include "ui/ExitGate.h"
+#include <QCloseEvent>
 #include <qgsproject.h>
 #include <qgsmapcanvas.h>
 #include "ui/Deformation/LosDialog.h"
@@ -389,7 +391,7 @@ void MainWindow::resetLosView(){
     if(losFrame)losFrame->hide();
     if(losLegend){losLegend->band.clear();losLegend->limit=0;losLegend->update();}
 }
-void MainWindow::clearPhaseMetadata(){resetLosView();mPhaseInfo->clear();}
+void MainWindow::clearPhaseMetadata(){resetLosView();mPhaseInfo->clear();showOutputGrid({},{});}
 
 bool MainWindow::eventFilter(QObject* obj,QEvent* event){
     if(!burstFrames.isEmpty()&&event->type()==QEvent::MouseButtonPress){
@@ -624,9 +626,16 @@ bool MainWindow::showPhaseMetadata(const QString& path){
         add("相对最近邻 RMSE (rad)",cmp["rmseRad"]);add("差值超过 π",cmp["overPi"]);
         add("P99 |差值| (rad)",cmp["p99Rad"]);add("异常簇数",cmp["clusterCount"]);add("最大簇像元",cmp["largestCluster"]);
         section(tr("网格与算法"));
+        auto label=[](QJsonValue v)->QJsonValue{
+            if(v=="nearest")return QStringLiteral("最近邻");
+            if(v=="component bilinear + nearest fallback")return QStringLiteral("连通域双线性，失败回退最近邻");
+            if(v=="RangeDoppler")return QStringLiteral("距离多普勒");
+            if(v=="parentRadarLookup")return QStringLiteral("父产品雷达定位表");
+            return v;
+        };
         add("宽度",doc["width"]);add("高度",doc["height"]);add("滤波",doc["filter"]);
-        add("α",doc["filterAlpha"]);add("FFT",doc["filterWindow"]);add("相位重采样",doc["method"]);add("几何模型",doc["geocodingModel"]);
-        add("质量波段重采样",doc["qualityMethod"]);add("定位方式",doc["geolocationMode"]);
+        add("α",doc["filterAlpha"]);add("FFT",doc["filterWindow"]);add("相位重采样",label(doc["method"]));add("几何模型",label(doc["geocodingModel"]));
+        add("质量波段重采样",label(doc["qualityMethod"]));add("定位方式",label(doc["geolocationMode"]));
         add("目标 EPSG",doc["targetEPSG"]);
         add("有效像元",doc["validPixels"]);add("插值像元",doc["interpolatedPixels"]);
         add("坐标系",doc["crs"]);add("定位索引",doc["radarLookup"]);
@@ -771,7 +780,7 @@ void MainWindow::createCategoryFile(SARibbonCategory* page)
 
     QAction* actExit = createAction(QStringLiteral("退出"), ":/icon/icon/delete.svg", "actExit");
     pnlGeneral->addLargeAction(actExit);
-    connect(actExit, &QAction::triggered, this, []() { qApp->quit(); });
+    connect(actExit, &QAction::triggered, this, [this]() { close(); });
 
     // XML 元数据检查
     SARibbonPanel* pnlMeta = page->addPanel(QStringLiteral("元数据"));
@@ -1264,6 +1273,7 @@ void MainWindow::addSpatialActions(SARibbonPanel* panel){
 void MainWindow::showOutputGrid(const QString& file,const QJsonObject& report){
     auto rows=spatial::outputRows(report);
     for(int i=0;i<3;++i){
+        if(!mGridRows[i])continue;
         mGridRows[i]->setText(rows.at(i));
         mGridRows[i]->setToolTip(file+"\n"+rows.join("\n"));
     }
@@ -1282,7 +1292,7 @@ void MainWindow::createCategoryGeocoding(SARibbonCategory* page)
     smooth->setToolTip(tr("双线性需要匹配的雷达偏移表。分类波段固定使用最近邻。"));
     panel->addSmallWidget(smooth);
     addSpatialActions(page->addPanel(tr("空间参考")));
-    auto gridPanel=page->addPanel(tr("最近加载的输出格网（只读）"));
+    auto gridPanel=page->addPanel(tr("当前输出格网（只读）"));
     const QStringList defaults{tr("输出 CRS  继承父产品"),tr("格网  继承定位表"),tr("间距  继承定位表")};
     for(int i=0;i<3;++i){
         auto label=mGridRows[i]=new QLabel(defaults.at(i),this);
@@ -1441,20 +1451,24 @@ void MainWindow::onSearchEditorEditingFinished()
 
 void MainWindow::closeEvent(QCloseEvent* event)
 {
-    qDebug() << "[InSAR] 关闭窗口, 开始清理...";
-
-    // 1. 清空处理监控
-    if (mMonitorPanel) {
-        mMonitorPanel->appendLog(QStringLiteral("程序正在关闭，清理资源..."), "#E67E22");
-    }
-
-    // 2. 通知控制器清理 (清画布 → 删图层 → 删VRT)
-    if (mAppController) {
-        mAppController->shutdown();
-    }
-
+    if(!mAppController){event->accept();return;}
+    if(property("exitFinalizing").toBool()){event->ignore();return;}
+    if(!insar::canClose(this,event,[this]{
+        if(mOverviewWidget)mOverviewWidget->stopForExit();
+        for(auto w:findChildren<QWidget*>()){
+            if(auto stats=dynamic_cast<terrain::TerrainStatsView*>(w))stats->cancelForExit();
+            if(auto regions=dynamic_cast<losprobe::Regions*>(w))regions->cancelForExit();
+            if(auto asf=dynamic_cast<losprobe::AsfDock*>(w))asf->cancelForExit();
+        }
+        mAppController->beginExit();
+    },[this]{
+        return (mOverviewWidget&&mOverviewWidget->exitPending())||
+               (mAppController&&mAppController->exitPending());
+    }))return;
+    setProperty("exitFinalizing",true);
+    mAppController->shutdown();
     event->accept();
-    qDebug() << "[InSAR] 窗口关闭完成";
+    QTimer::singleShot(0,qApp,&QCoreApplication::quit);
 }
 
 void MainWindow::onShowAnnotationDialog()

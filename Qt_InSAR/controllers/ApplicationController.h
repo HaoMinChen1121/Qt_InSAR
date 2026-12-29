@@ -57,6 +57,8 @@ public:
     void setProjectEpsg(int epsg);
     void setCanvasEpsg(int epsg);
     void followProject();
+    void beginExit();
+    bool exitPending() const;
     void shutdown();
 
     // Service accessors
@@ -143,6 +145,10 @@ private:
     QToolButton *mProjectButton=nullptr,*mCanvasButton=nullptr,*mFollowButton=nullptr;
     void updateCrsLabel();
     bool applyView(spatial::ViewCommand,const QgsCoordinateReferenceSystem&,const QgsRectangle* fit=nullptr);
+    void openSpatialProject();
+    void saveSpatialProject();
+    QFuture<void> mInterferogramFuture;
+    bool mClosed=false;
     bool mShuttingDown = false;
 };
 

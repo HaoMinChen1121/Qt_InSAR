@@ -12,6 +12,8 @@
 #include <QDoubleSpinBox>
 namespace losprobe {
 class Regions : public QDockWidget {
+  public: void cancelForExit(){if(cancel)cancel->store(true);}
+  private:
     Dock *points;
     QgsMapCanvas *canvas;
     QgsMapToolEmitPoint *tool;

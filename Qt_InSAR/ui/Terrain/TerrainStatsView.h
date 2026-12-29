@@ -113,6 +113,7 @@ class TerrainStatsView:public QWidget {
         watcher->setFuture(QtConcurrent::run([file=path,flag=stop]{return ElevationStats::compute(file,flag);}));
     }
 public:
+    void cancelForExit(){if(stop)stop->store(true);}
     ~TerrainStatsView()override{if(stop)stop->store(true);}
     TerrainStatsView(QString file,QString layer,QCache<QString,ElevationStats>& results,ApplyElevation fn,ElevationChoices& styles):
         path(file),id(layer),cache(results),apply(fn),choices(styles){

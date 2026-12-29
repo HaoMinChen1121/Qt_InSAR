@@ -98,6 +98,8 @@ public:
         p.record(previous?"saveAs":"importProfile");
         QJsonObject o{{"productType","Terrain"},{"schemaVersion",1},{"id",p.id},
             {"raster",out.dir().relativeFilePath(p.path)},{"sha256",p.digest},{"gridSha256",p.gridDigest},
+            {"verticalContext",VerticalReference::context(p.profile)},
+            {"horizontalContext",QJsonObject{{"role","product"},{"version",1},{"reference",p.reference.json()}}},
             {"spatialReference",p.reference.json()},{"grid",p.grid.json()},{"quality",p.quality.json()},
             {"identification",p.identification},{"band",p.band},{"sourceVerticalReference",TerrainProduct::declaredDatum(p.reference)},
             {"currentVerticalReference",profile.datum},{"profile",settings},{"history",p.history}};
@@ -143,6 +145,8 @@ public:
             && (!s.contains("userProduct")||s["userProduct"].isString())
             && s["conversion"]==q.json()["conversion"],"清单的高程设置字段不一致");
         if(q.metres!=1&&q.metres!=.3048)q.metres=1200./3937.;
+        if(o.contains("verticalContext"))
+            require(o["verticalContext"].toObject()==VerticalReference::context(q),"垂直转换记录与高程设置不一致");
         auto clean=s;
         clean.remove("correctionGrid");
         const auto last=o["history"].toArray().last().toObject();
@@ -172,6 +176,10 @@ public:
                 o["sourceVerticalReference"]==TerrainProduct::declaredDatum(p.reference),"栅格或基准信息不一致");
         OGRSpatialReference a,b;
         auto saved=o["spatialReference"].toObject();
+        if(o.contains("horizontalContext")){
+            auto h=o["horizontalContext"].toObject();
+            require(h["version"]==1&&h["role"]=="product"&&h["reference"].toObject()==saved,"空间参考角色或内容不一致");
+        }
         require(a.importFromWkt(saved["wkt2"].toString().toUtf8().constData())==OGRERR_NONE &&
                 b.importFromWkt(p.reference.nativeWkt.toUtf8().constData())==OGRERR_NONE &&
                 a.IsSame(&b) && saved["coordinateEpoch"].toDouble()==p.reference.epoch,"空间参考已变化");

@@ -81,6 +81,8 @@ class PatchModel : public QAbstractTableModel {
     }
 };
 class AsfDock : public QDockWidget {
+  public: void cancelForExit(){if(flag)flag->store(true);}
+  private:
     Dock *points;
     QgsMapCanvas *canvas;
     asf::View *view = new asf::View;

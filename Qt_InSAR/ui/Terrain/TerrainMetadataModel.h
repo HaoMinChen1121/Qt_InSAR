@@ -138,6 +138,9 @@ struct TerrainMetadataModel {
         else if(m.evidence.conflict())row("交付高程","证据冲突，待核验");
         else if(m.evidence.ellipsoid)row("交付高程","椭球高（声明）");
         else row("交付高程",declared.isEmpty()?QStringLiteral("待核实"):declared);
+        row("输入参考",VerticalReference::name(p.datum));
+        row("转换约定",VerticalReference::rule(p.datum));
+        row("计算目标","WGS 84 三维 EPSG:4979 · 椭球高（米）");
         row("本机输入基准",p.datum=="unknown"?"未确认":p.datum=="ellipsoid"?"椭球高":p.datum=="normal"?"正常高":p.datum+" 正高");
         row(QStringLiteral("输入单位"),p.metres==1?QStringLiteral("米"):p.metres==.3048?QStringLiteral("国际英尺"):QStringLiteral("美国测量英尺"));
         if(p.ready() && !blocked)row(QStringLiteral("转椭球高"),p.needsGrid()?p.json()["conversion"].toString():QStringLiteral("仅统一为米"));

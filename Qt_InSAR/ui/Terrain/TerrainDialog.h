@@ -54,7 +54,7 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool
         QMessageBox::warning(parent,QStringLiteral("地形识别冲突"),(history.conflict()?history.history():id.errors.join("、"))+QStringLiteral("。请核实原始产品，本次计算已停止。"));
         return false;
     }
-    if(processing && known && p.ready() && (!id.candidate()||id.matched()) && (!id.inferred() || (p.datum==id.model() && p.metres==1)))return true;
+    if(processing && known && p.ready() && (!p.needsGrid()||p.reviewed()) && (!id.candidate()||id.matched()) && (!id.inferred() || (p.datum==id.model() && p.metres==1)))return true;
     if(id.inferred() && p.source.trimmed().isEmpty())p.source=id.title()+QStringLiteral("（规格推断）");
     if(!known){
         if(!conflict && QFileInfo(path).baseName().contains("DSM",Qt::CaseInsensitive))p.kind="DSM";
@@ -118,7 +118,13 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool
         auto file=QFileDialog::getOpenFileName(&dlg,QStringLiteral("选择与基准匹配的米制 N 或 ζ 格网"));
         if(!file.isEmpty())grid->setText(file);
     });
-    auto enable=[&](int i){grid->setEnabled(i>=2);choose->setEnabled(i>=2);};
+    auto rule=new QLabel;rule->setWordWrap(true);f->addRow(rule);
+    auto enable=[&](int i){
+        grid->setEnabled(i>=2);choose->setEnabled(i>=2);
+        const auto d=datum->currentData().toString();
+        rule->setText(terrain::VerticalReference::name(d)+" · "+terrain::VerticalReference::rule(d)
+            +(i>=2?QStringLiteral("。缺少模型或符号声明时须人工核对。"):QString()));
+    };
     enable(datum->currentIndex());
     QObject::connect(datum,QOverload<int>::of(&QComboBox::currentIndexChanged),&dlg,[&](int i){grid->clear();enable(i);});
     auto note=new QLabel(QStringLiteral("计算统一为椭球高（米）。请核对来源、单位及改正格网符号。已改正的 ASF 产品请勿重复改正。原始文件不变。"));
@@ -131,7 +137,7 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool
         p.grid=p.needsGrid()?grid->text().trimmed():QString();
         auto warn=[&](QString msg){QMessageBox::warning(&dlg,QStringLiteral("地形设置"),msg);};
         if(!history.allows(p))return warn(QStringLiteral("与当前高程声明或转换历史冲突"));
-        if(restored && p.datum!="unknown"){
+        if(p.datum!="unknown"){
             QString declared;
             if(m.verticalCode=="5773")declared="EGM96";
             if(m.verticalCode=="3855")declared="EGM2008";
@@ -146,7 +152,19 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& p,bool
         if(processing && p.datum=="unknown")return warn(QStringLiteral("请先确认高程单位和垂直基准，或取消本次计算"));
         if(p.datum!="unknown"){
             TerrainGrid test;
-            if(!test.open(path,p))return warn(QStringLiteral("请检查基准及对应的单波段米制改正格网，不能使用 DEM 自身作为格网"));
+            bool valid=test.open(path,p);
+            if(!valid&&test.needsReview){
+                QMessageBox ask(QMessageBox::Warning,QStringLiteral("核对改正格网"),
+                    QStringLiteral("模型、单位或方向声明不完整。请依据格网说明核对以下内容。\n%1\n%2\n%3\n只有确认格网与本区域、基准和符号一致后才能使用。")
+                    .arg(p.grid,VerticalReference::name(p.datum),VerticalReference::rule(p.datum)),QMessageBox::NoButton,&dlg);
+                auto accept=ask.addButton(QStringLiteral("已核对，使用此格网"),QMessageBox::AcceptRole);
+                ask.setDefaultButton(ask.addButton(QStringLiteral("取消"),QMessageBox::RejectRole));
+                ask.exec();
+                if(ask.clickedButton()!=accept)return;
+                p.reviewedGrid=p.reviewKey();
+                valid=test.open(path,p);
+            }
+            if(!valid)return warn(QStringLiteral("请检查基准及对应的单波段米制改正格网，不能使用 DEM 自身作为格网"));
         }
         if(!p.userProduct.isEmpty() && p.kind!="DEM")return warn(QStringLiteral("指定的高程产品要求 DEM 类型"));
         if(!p.save(path))return warn(QStringLiteral("无法保存本机配置"));

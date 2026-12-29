@@ -38,10 +38,14 @@ inline void publish(QDir dir,QString name,QString kind,QString source,bool radar
         {"sourceProduct",source},{"created",now},{"bands",bands},{"radar",radar},{"report",quality}};
     provenance::stamp(dir,root,kind,source,radar);
     if(kind=="GeocodedPhase"){
+        QJsonObject context{{"version",1},{"role","calculation/output"},{"gridSource","parentRadarLookup"}};
+        for(auto k:{"targetEPSG","crs","geoTransform","width","height","pixelRegistration","geolocationMode","geocodingModel"})
+            if(report.contains(k))context[k]=report.value(k);
+        report["spatialReference"]=context;
         for(auto dst:{&report,&root}){
             auto history=dst->value("processingHistory").toArray();
             auto last=history.last().toObject();
-            for(auto key:{"method","qualityMethod","geocodingModel","geolocationMode","phaseResampling","qualityResampling",
+            for(auto key:{"spatialReference","geoTransform","crs","width","height","pixelRegistration","method","qualityMethod","geocodingModel","geolocationMode","phaseResampling","qualityResampling",
                     "fallbackResampling","componentConstraint","targetEPSG","offsetFile","interpolationRequested",
                     "interpolationApplied","validPixels","interpolatedPixels","fallbackPixels"}){
                 last[key]=report.value(key);

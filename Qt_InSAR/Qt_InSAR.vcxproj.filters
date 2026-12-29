@@ -217,6 +217,7 @@
     <ClInclude Include="domain\spatial\ViewPolicy.h"><Filter>domain\spatial</Filter></ClInclude>
     <ClInclude Include="domain\spatial\PixelGrid.h"><Filter>domain\spatial</Filter></ClInclude>
     <ClInclude Include="domain\spatial\UtmFootprint.h"><Filter>domain\spatial</Filter></ClInclude>
+    <ClInclude Include="domain\spatial\ProjectState.h"><Filter>domain\spatial</Filter></ClInclude>
   </ItemGroup>
   <!-- domain\terrain -->
   <ItemGroup>
@@ -224,6 +225,7 @@
     <ClInclude Include="domain\terrain\TerrainProduct.h"><Filter>domain\terrain</Filter></ClInclude>
     <ClInclude Include="domain\terrain\TerrainSpecifications.h"><Filter>domain\terrain</Filter></ClInclude>
     <ClInclude Include="domain\terrain\HeightEvidence.h"><Filter>domain\terrain</Filter></ClInclude>
+    <ClInclude Include="domain\terrain\VerticalReference.h"><Filter>domain\terrain</Filter></ClInclude>
   </ItemGroup>
   <!-- preprocess -->
   <ItemGroup>
@@ -358,6 +360,7 @@
     <QtMoc Include="ui\SarMetadataPanel.h"><Filter>ui</Filter></QtMoc>
     <ClInclude Include="ui\RadarPreview.h"><Filter>ui</Filter></ClInclude>
     <ClInclude Include="ui\SpatialControls.h"><Filter>ui</Filter></ClInclude>
+    <ClInclude Include="ui\ExitGate.h"><Filter>ui</Filter></ClInclude>
   </ItemGroup>
   <!-- ui\BurstExtract -->
   <ItemGroup>

@@ -22,6 +22,8 @@ class OverviewWidget : public QWidget
 public:
     explicit OverviewWidget(QWidget* parent = nullptr);
 
+    void stopForExit();
+    bool exitPending()const{return mJob!=nullptr;}
     void setMainCanvas(QgsMapCanvas* canvas);
 
 public slots:

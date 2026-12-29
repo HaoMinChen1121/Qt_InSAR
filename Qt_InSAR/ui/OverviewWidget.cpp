@@ -94,6 +94,7 @@ void OverviewWidget::refreshOverview()
         [this, job, fullExtent=settings.visibleExtent()]() {
             if (mJob == job)
                 mJob = nullptr;
+            if(!mMainCanvas){job->deleteLater();return;}
             if(mRefreshPending){
                 mRefreshPending=false;
                 job->deleteLater();
@@ -285,4 +286,10 @@ void OverviewWidget::resizeEvent(QResizeEvent* event)
     QWidget::resizeEvent(event);
     if (mMainCanvas && !mMainCanvas->mapSettings().layers().isEmpty())
         refreshOverview();
+}
+
+void OverviewWidget::stopForExit(){
+    setMainCanvas(nullptr);
+    mRefreshPending=false;
+    if(mJob)mJob->cancelWithoutBlocking();
 }

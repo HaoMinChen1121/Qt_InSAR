@@ -1,6 +1,7 @@
 #pragma once
 #include "domain/spatial/ReferenceModel.h"
 #include "domain/terrain/HeightEvidence.h"
+#include "domain/terrain/VerticalReference.h"
 #include <gdal_priv.h>
 #include <ogr_spatialref.h>
 #include <memory>
@@ -74,6 +75,24 @@ class Raster {
     }
 public:
     Metadata m;
+    bool matchesGrid(const QString& datum,bool& declared)const{
+        declared=false;
+        QString model,type,direction;
+        auto merge=[](QString& dst,const char* src){
+            if(!src)return true;
+            auto v=QString::fromUtf8(src).trimmed().toUpper();
+            if(v.isEmpty())return true;
+            if(!dst.isEmpty()&&dst!=v)return false;
+            dst=v;return true;
+        };
+        for(auto obj:{static_cast<GDALMajorObject*>(ds.get()),static_cast<GDALMajorObject*>(ds->GetRasterBand(1))}){
+            if(!merge(model,obj->GetMetadataItem("GEOID_MODEL"))||
+               !merge(type,obj->GetMetadataItem("CORRECTION_TYPE"))||
+               !merge(direction,obj->GetMetadataItem("CORRECTION_DIRECTION")))return false;
+        }
+        declared=!model.isEmpty()&&!type.isEmpty()&&!direction.isEmpty()&&!m.unit.isEmpty();
+        return VerticalReference::tags(datum,model,type,direction);
+    }
     mutable bool ioError=false;
     qint64 loads()const{return reads;}
     size_t resident()const{return tiles.size();}
@@ -159,28 +178,37 @@ public:
 class TerrainGrid {
     std::unique_ptr<terrain::Raster> dem,grid;
     TerrainProfile profile;
+    bool gridDeclared=false;
     mutable qint64 valid=0,missing=0,missingGrid=0;
     bool query(bool projected,double x,double y,double z,double& height)const{
         double raw=0,n=0;
         if(!dem || !dem->sample(projected,x,y,z,raw)){++missing;return false;}
         if(grid && (!grid->sample(projected,x,y,z,n) || std::abs(n)>200)){++missingGrid;return false;}
-        height=raw*profile.metres+n;
+        if(!terrain::VerticalReference::convert(profile,raw,n,height)){++missing;return false;}
         if(!(height>=-500 && height<=9000)){++missing;return false;}
         ++valid;return true;
     }
 public:
     QString crs;
+    bool needsReview=false;
     bool open(const QString& path,const TerrainProfile& p,const OGRSpatialReference* map=nullptr){
-        dem.reset();grid.reset();valid=missing=missingGrid=0;profile=p;
+        needsReview=false;crs.clear();gridDeclared=false;dem.reset();grid.reset();valid=missing=missingGrid=0;profile=p;
         if(!p.ready()||terrain::isTerrainQuality(path))return false;
         auto input=std::make_unique<terrain::Raster>();
         if(!input->open(path,map)||!input->m.evidence.allows(p))return false;
+        auto code=input->m.verticalCode;
+        if((code=="3855"&&p.datum!="EGM2008")||(code=="5773"&&p.datum!="EGM96")||
+           (code=="5737"&&p.datum!="normal"))return false;
+        if(input->m.evidence.protectedHeight())profile.gridBlocked=true;
         if(p.needsGrid()){
+            if(terrain::isTerrainQuality(p.grid))return false;
             if(path==p.grid || (QFileInfo(path).exists() && QFileInfo(path)==QFileInfo(p.grid)))return false;
             grid=std::make_unique<terrain::Raster>();
             if(!grid->open(p.grid,map))return false;
             auto u=grid->m.unit.toLower().trimmed();
-            if(!u.isEmpty() && u!="m" && !u.startsWith("met"))return false;
+            if(!u.isEmpty()&&!QStringList{"m","metre","meter","metres","meters"}.contains(u))return false;
+            if(!grid->matchesGrid(p.datum,gridDeclared)||grid->m.evidence.protectedHeight())return false;
+            if(!gridDeclared&&!p.reviewed()){needsReview=true;return false;}
         }
         crs=input->m.crs;dem=std::move(input);return true;
     }
@@ -189,6 +217,8 @@ public:
     bool failed()const{return (dem && dem->ioError) || (grid && grid->ioError);}
     QJsonObject report()const{
         auto o=profile.json();
+        o["verticalContext"]=terrain::VerticalReference::context(profile);
+        o["gridEvidence"]=grid?(gridDeclared?"declared":"manual"):"none";
         if(dem){o["input"]=dem->m.json();o["tileReads"]=double(dem->loads());o["cachedTiles"]=int(dem->resident());}
         if(grid)o["grid"]=grid->m.json();
         o["validQueries"]=double(valid);o["missingDEM"]=double(missing);

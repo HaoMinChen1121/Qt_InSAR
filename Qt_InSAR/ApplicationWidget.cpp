@@ -35,7 +35,7 @@ void ApplicationWidget::setupUI()
 
     connect(openBtn, &QPushButton::clicked, this, &ApplicationWidget::openRequested);
     connect(saveBtn, &QPushButton::clicked, this, &ApplicationWidget::saveRequested);
-    connect(exitBtn, &QPushButton::clicked, this, []() { qApp->quit(); });
+    connect(exitBtn, &QPushButton::clicked, this, [this]() { if(auto w=parentWidget())w->window()->close(); });
     connect(exitBtn, &QPushButton::clicked, this, &ApplicationWidget::exitRequested);
 
     setMinimumWidth(200);

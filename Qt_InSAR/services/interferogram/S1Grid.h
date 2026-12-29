@@ -193,7 +193,7 @@ struct Map {
         }
         limit();
         terrain=std::make_unique<TerrainGrid>();
-        check(terrain->open(dem,profile,&crs),"Invalid DEM, vertical reference or correction grid");
+        check(terrain->open(dem,profile,&crs),"高程文件、垂直基准或改正格网无效，请检查模型、方向及本机核对状态");
     }
     void limit()const {check(w>0 && h>0 && qint64(w)*h<=85000000,"Map too large. Increase azimuth looks");}
     bool sample(Vec p,double& z) const {

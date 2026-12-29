@@ -100,13 +100,18 @@ int main(int argc, char *argv[])
     for (const auto& fn : {"profile_coarse.txt", "profile_fine.txt", "profile_sinc.txt"})
         QFile(exeDir + "/" + fn).remove();
 
+    int ret;
+    {
     MainWindow mainWindow;
     ApplicationController controller(&mainWindow);
     mainWindow.setAppController(&controller);
     controller.initialize();
     mainWindow.show();
 
-    int ret = app.exec();
+    ret = app.exec();
+    controller.shutdown();
+    mainWindow.setAppController(nullptr);
+    } // Release controller and widgets before provider teardown.
     QgsApplication::exitQgis();
     GDALDestroyDriverManager();
     DataReader::cleanupExtracted();

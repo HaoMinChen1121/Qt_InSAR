@@ -1,3 +1,6 @@
+#include "domain/spatial/ProjectState.h"
+#include <QThreadPool>
+#include <QAction>
 #include "domain/spatial/UtmFootprint.h"
 #include <QAbstractButton>
 #include "domain/spatial/PixelGrid.h"
@@ -186,6 +189,7 @@ void ApplicationController::wireConnections()
         monitor, &ProcessingMonitorPanel::onProgress);
     connect(mInterferogramSvc.get(), &IProcessingService::finished, this,
         [this, monitor](bool success, const QString& outputPath) {
+            if(mShuttingDown)return;
             if (success) {
                 monitor->appendLog(QStringLiteral("干涉图生成完成: %1").arg(outputPath), "#4CAF50");
                 if (outputPath.endsWith(".qsar", Qt::CaseInsensitive))
@@ -245,6 +249,11 @@ void ApplicationController::wireConnections()
     LayerPanel* layerPanel = mMainWindow->layerPanel();
     QgsMapCanvas* canvas = mMainWindow->mapCanvasWidget()->mapCanvas();
 
+    for(auto a:mMainWindow->findChildren<QAction*>()){
+        const auto id=a->objectName();
+        if(id=="actOpen"||id=="actLoadWF")connect(a,&QAction::triggered,this,&ApplicationController::openSpatialProject);
+        if(id=="actSave"||id=="actSaveWF")connect(a,&QAction::triggered,this,&ApplicationController::saveSpatialProject);
+    }
     mProjectButton=spatial::statusControl(mMainWindow,mMainWindow->projectAction());
     mCanvasButton=spatial::statusControl(mMainWindow,mMainWindow->canvasAction());
     mFollowButton=spatial::statusControl(mMainWindow,mMainWindow->followAction());
@@ -374,7 +383,7 @@ void ApplicationController::wireConnections()
         if (mShuttingDown) return;
         QString groupName = mPendingGroupName;
 
-        QHash<QString,QString> geoReports;
+        QHash<QString,QString> geoReports,manifests;
         // 展开 .qsar 产品文件
         QStringList expandedFiles;QSet<QString> hidden647;QHash<QString,QString> fileGroups;
         const auto originalGroup=groupName;
@@ -399,6 +408,7 @@ void ApplicationController::wireConnections()
                         break;
                     }
                     if(!found && !expandedFiles.contains(path)){
+                        manifests.insert(path,f);
                         expandedFiles.append(path);
                         fileGroups.insert(path,QString());
                     }
@@ -449,6 +459,7 @@ void ApplicationController::wireConnections()
                             hidden647.insert(b.file);
                         }
                         fileGroups.insert(b.file,groupName);
+                        manifests.insert(b.file,f);
                         if(qsar.productType=="GeocodedPhase")geoReports.insert(b.file,f);
                         expandedFiles.append(b.file);
                     }
@@ -506,6 +517,8 @@ void ApplicationController::wireConnections()
                 : new QgsRasterLayer(uri, name, providerKey);
             if (layer->isValid()) {
                 layer->setCustomProperty("phaseReportSource",path);
+                layer->setCustomProperty("projectSource",manifests.value(path,path));
+                layer->setCustomProperty("geoManifest",geoReports.value(path));
                 layer->setCustomProperty("insar_band_path", uri);
                 if(mPendingProductRegistry.contains(path))
                     layer->setCustomProperty("sarSource",mPendingProductRegistry.value(path));
@@ -667,6 +680,9 @@ void ApplicationController::wireConnections()
             }
         }
         rebuildCanvasLayers();
+        auto view=mMainWindow->mapCanvasWidget()->mapCanvas();
+        if(!QgsProject::instance()->mapLayer(view->property("sampleId").toString()))
+            mMainWindow->clearPhaseMetadata();
     });
 
     connect(layerPanel, &LayerPanel::fullExtentRequested, this,
@@ -743,7 +759,16 @@ void ApplicationController::wireConnections()
     connect(layerPanel,&LayerPanel::layerSelectionChanged,this,[this,canvas](const QString& id){
         if(id!=mProbeId){mProbe.reset();mProbeId.clear();}
         canvas->setProperty("sampleId",id);
-        if(id.isEmpty()){mMainWindow->clearPhaseMetadata();return;}
+        mMainWindow->clearPhaseMetadata();
+        if(id.isEmpty())return;
+        if(auto current=QgsProject::instance()->mapLayer(id)){
+            auto path=current->customProperty("geoManifest").toString();
+            if(!path.isEmpty()){
+                auto root=stage::read(path);
+                auto report=stage::read(QFileInfo(path).dir().filePath("geocoded_quality.json"));
+                mMainWindow->showOutputGrid(path,report.isEmpty()?root:report);
+            }
+        }
         auto layer=QgsProject::instance()->mapLayer(id);
         if(!layer)return;
         const QString owner=layer->customProperty("terrainOwner").toString();
@@ -1123,7 +1148,7 @@ void ApplicationController::onRegistrationRunRequested(const RegistrationParams&
 
 void ApplicationController::onInterferogramRunRequested(const InterferogramParams& params)
 {
-    if (mInterferogramSvc->isRunning()) {
+    if (mInterferogramFuture.isRunning()||mInterferogramSvc->isRunning()) {
         mMainWindow->processingMonitorPanel()->appendLog(QStringLiteral("干涉图正在生成，请等待当前任务完成"), "#E53935");
         return;
     }
@@ -1131,7 +1156,7 @@ void ApplicationController::onInterferogramRunRequested(const InterferogramParam
     if(!run.demPath.isEmpty() && !terrain::configure(mMainWindow,run.demPath,run.terrainProfile,true))return;
     if(!run.demPath.isEmpty())mMainWindow->terrainPanel()->refreshProfile(run.demPath);
     mInterferogramSvc->setParams(run);
-    QtConcurrent::run([this]() { mInterferogramSvc->execute(); });
+    mInterferogramFuture=QtConcurrent::run([this]() { mInterferogramSvc->execute(); });
 }
 
 void ApplicationController::onFilterUnwrapRunRequested(const FilterUnwrapParams& params)
@@ -1369,20 +1394,42 @@ void ApplicationController::rebuildCanvasLayers()
         mMainWindow->slaveButton()->setMenu(buildProductMenu(false));
 }
 
-void ApplicationController::shutdown()
+void ApplicationController::beginExit()
 {
     if (mShuttingDown) return;
     mShuttingDown = true;
     mProbe.reset();mProbeId.clear();
-    mFilterSvc->cancel();mUnwrappingSvc->cancel();mUnwrapFuture.waitForFinished();
+    mStopUnwrap=true;
+    mPendingFilterPols.clear();
+    if(mFilterSvc)mFilterSvc->cancel();
+    if(mUnwrappingSvc)mUnwrappingSvc->cancel();
+    if(mInterferogramSvc)mInterferogramSvc->cancel();
+    if(mRegistrationSvc)mRegistrationSvc->cancel();
+    if(mGeocodingSvc)mGeocodingSvc->cancel();
+    if(auto c=mMainWindow->mapCanvasWidget()->mapCanvas()){
+        c->freeze(true);
+        c->stopRendering();
+    }
+}
+bool ApplicationController::exitPending() const{
+    return mInterferogramFuture.isRunning()||mUnwrapFuture.isRunning()||
+        mRegistrationFuture.isRunning()||mGeoFuture.isRunning()||
+        QThreadPool::globalInstance()->activeThreadCount()>0;
+}
+void ApplicationController::shutdown(){
+    if(mClosed)return;
+    beginExit();
+    mClosed=true;
+    mInterferogramFuture.waitForFinished();
+    mUnwrapFuture.waitForFinished();
     if(mRegistrationFuture.isRunning()){mRegistrationSvc->cancel();mRegistrationFuture.waitForFinished();}
-    if(mGeoBusy){mGeocodingSvc->cancel();mGeoFuture.waitForFinished();}
+    mGeoFuture.waitForFinished();
 
     if (mMainWindow && mMainWindow->mapCanvasWidget()) {
         QgsMapCanvas* canvas = mMainWindow->mapCanvasWidget()->mapCanvas();
         if (canvas) {
             canvas->stopRendering(); canvas->waitWhileRendering();
-            canvas->setLayers(QList<QgsMapLayer*>()); canvas->refresh();
+            canvas->setLayers(QList<QgsMapLayer*>());
         }
     }
 
@@ -1396,5 +1443,74 @@ void ApplicationController::shutdown()
     mProductRegistry.clear();
     mPendingProductRegistry.clear();
     SentinelProductManager::instance().clear();
-    mShuttingDown = false;
+
+}
+
+void ApplicationController::saveSpatialProject(){
+    if(mShuttingDown)return;
+    auto c=mMainWindow->mapCanvasWidget()->mapCanvas();
+    auto project=QgsProject::instance();
+    auto path=QFileDialog::getSaveFileName(mMainWindow,tr("保存空间工程"),{},tr("空间工程 (*.insarproj)"));
+    if(path.isEmpty())return;
+    if(!path.endsWith(".insarproj",Qt::CaseInsensitive)){
+        path+=".insarproj";
+        if(QFileInfo::exists(path)&&QMessageBox::question(mMainWindow,tr("保存工程"),tr("覆盖已有空间工程？"))!=QMessageBox::Yes)return;
+    }
+    try{
+        spatial::ProjectState s;
+        auto encode=[](const QgsCoordinateReferenceSystem& crs){
+            return crs.authid().startsWith("EPSG:")?crs.authid():crs.toWkt();
+        };
+        s.project=encode(project->crs());
+        s.canvas=encode(c->mapSettings().destinationCrs());
+        s.following=mViewPolicy.following;
+        s.x=c->center().x();s.y=c->center().y();s.scale=c->scale();
+        for(auto node:project->layerTreeRoot()->findLayers()){
+            auto layer=node->layer();
+            if(!layer||layer->customProperty("isTerrainQuality").toBool())continue;
+            auto f=layer->customProperty("projectSource",layer->source()).toString();
+            if(layer->customProperty("isTerrain").toBool()){
+                auto product=mMainWindow->terrainPanel()->products.find(layer->source());
+                if(product&&QFileInfo(product->manifest).isFile())f=product->manifest;
+            }
+            if(QFileInfo(f).isFile()&&!s.files.contains(f))s.files.prepend(QFileInfo(f).absoluteFilePath());
+        }
+        s.save(path);
+        mMainWindow->statusBar()->showMessage(tr("空间工程已保存，引用 %1 个文件").arg(s.files.size()),5000);
+    }catch(const std::exception& e){QMessageBox::warning(mMainWindow,tr("保存失败"),QString::fromUtf8(e.what()));}
+}
+void ApplicationController::openSpatialProject(){
+    if(mShuttingDown)return;
+    auto path=QFileDialog::getOpenFileName(mMainWindow,tr("打开空间工程"),{},tr("空间工程 (*.insarproj)"));
+    if(path.isEmpty())return;
+    try{
+        auto s=spatial::ProjectState::read(path);
+        auto decode=[](const QString& text){
+            return text.startsWith("EPSG:")?QgsCoordinateReferenceSystem::fromEpsgId(text.mid(5).toInt()):
+                QgsCoordinateReferenceSystem::fromWkt(text);
+        };
+        auto p=decode(s.project),v=decode(s.canvas);
+        spatial::ProjectState::require(horizontalView(p)&&horizontalView(v));
+        if(QMessageBox::question(mMainWindow,tr("恢复空间工程"),
+            tr("将恢复工程和画布坐标系，保留现有图层并合并 %1 个文件引用。请仅打开可信工程。继续？").arg(s.files.size()),
+            QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+        if(!applyView(spatial::ViewCommand::Canvas,v)||!applyView(spatial::ViewCommand::Project,p))return;
+        if(s.following&&!applyView(spatial::ViewCommand::Follow,p))return;
+        QSet<QString> loaded;
+        for(auto l:QgsProject::instance()->mapLayers())
+            loaded.insert(QFileInfo(l->customProperty("projectSource",l->source()).toString()).canonicalFilePath());
+        for(auto f:s.files){
+            QFileInfo info(f);
+            if(!info.isFile()){
+                mMainWindow->processingMonitorPanel()->appendLog(tr("工程引用缺失：%1").arg(f),"#BB6600");
+                continue;
+            }
+            if(loaded.contains(info.canonicalFilePath()))continue;
+            emit mMainWindow->layerPanel()->layerAddRequested({f});
+            loaded.insert(info.canonicalFilePath());
+        }
+        auto c=mMainWindow->mapCanvasWidget()->mapCanvas();
+        c->setCenter(QgsPointXY(s.x,s.y));c->zoomScale(s.scale);c->refresh();
+        updateCrsLabel();
+    }catch(const std::exception& e){QMessageBox::warning(mMainWindow,tr("打开失败"),QString::fromUtf8(e.what()));}
 }

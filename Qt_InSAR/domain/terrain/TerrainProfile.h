@@ -13,10 +13,17 @@ struct TerrainProfile {
     double metres=1;
     QString userProduct;
     bool gridBlocked=false;
+    // Local consent is not imported from a portable QSAR manifest.
+    QString reviewedGrid;
+    QString reviewKey()const{
+        if(!needsGrid()||grid.isEmpty())return {};
+        return datum+"|"+grid+"|"+key(grid);
+    }
+    bool reviewed()const{return !reviewedGrid.isEmpty()&&reviewedGrid==reviewKey();}
     bool needsGrid() const { return datum=="EGM96" || datum=="EGM2008" || datum=="normal"; }
     bool ready() const {
         if(gridBlocked && (datum!="ellipsoid"||metres!=1||!grid.isEmpty()))return false;
-        return (datum=="ellipsoid" || (needsGrid() && !grid.isEmpty()))
+        return ((datum=="ellipsoid" && grid.isEmpty()) || (needsGrid() && !grid.isEmpty()))
             && (metres==1 || metres==0.3048 || metres==1200./3937.);
     }
     QJsonObject json() const {
@@ -36,6 +43,7 @@ struct TerrainProfile {
         QSettings s("Qt_InSAR","Terrain");
         s.beginGroup(key(path));
         s.setValue("profile",json().toVariantMap());
+        s.setValue("reviewedGrid",reviewedGrid);
         s.sync();return s.status()==QSettings::NoError;
     }
     static bool load(const QString& path,TerrainProfile& p){
@@ -44,6 +52,7 @@ struct TerrainProfile {
         s.beginGroup(key(path));
         auto m=s.value("profile").toMap();
         if(m.isEmpty())return false;
+        p.reviewedGrid=s.value("reviewedGrid").toString();
         p.kind=m["kind"].toString();p.datum=m["verticalDatum"].toString();
         p.metres=m["metresPerUnit"].toDouble();p.grid=m["correctionGrid"].toString();
         p.gridBlocked=m.value("gridBlocked").toBool();
