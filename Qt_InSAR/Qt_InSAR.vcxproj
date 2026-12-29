@@ -111,6 +111,7 @@
     <QtRcc Include="Qt_InSAR.qrc" />
     <QtRcc Include="icons6528\insar.qrc" />
     <None Include="Qt_InSAR.ui" />
+    <ResourceCompile Include="app.rc" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="mainwindow.cpp" />
     <ClCompile Include="ApplicationWidget.cpp" />
