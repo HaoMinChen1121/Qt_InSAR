@@ -21,6 +21,7 @@
 #include "ui/Terrain/VerticalExportDialog.h"
 #include "ui/Terrain/VerticalQuality.h"
 #include "ui/Terrain/TerrainDirectory.h"
+#include "ui/Terrain/TerrainCatalogDialog.h"
 #include <QInputDialog>
 #include "auxdata/Settings.h"
 #include "services/IRegistrationService.h"
@@ -162,6 +163,16 @@ void MainWindow::initUI()
     terrainPanel->addLargeWidget(professional);
     auto folderAction=createAction(tr("打开地形目录"),":/icon/icon/folder-stats.svg","actTerrainDirectory");
     directoryPanel->addLargeAction(folderAction);
+    auto catalogAction=createAction(tr("地形目录索引"),":/icon/icon/folder-table.svg","actTerrainCatalog");
+    directoryPanel->addLargeAction(catalogAction);
+    connect(catalogAction,&QAction::triggered,this,[this]{
+        terrain::TerrainCatalogDialog dialog(this);
+        if(dialog.exec()!=QDialog::Accepted||!mAppController)return;
+        for(const auto& file:dialog.paths){
+            auto path=terrain::importHgtIfNeeded(this,file);
+            if(!path.isEmpty()&&terrain::prepareSelection(this,path))mAppController->loadTerrain(path);
+        }
+    });
     auto geoidAction=createAction(tr("格网资源库"),":/icon/icon/folder-stats.svg","actGeoidLibrary");
     directoryPanel->addLargeAction(geoidAction);
     auto quality=terrainPage->addPanel(tr("垂直转换质检"));

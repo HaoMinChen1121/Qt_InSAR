@@ -228,6 +228,7 @@
     <ClInclude Include="algorithms\VerticalExport.h" />
     <ClInclude Include="ui\Terrain\VerticalQuality.h" />
     <ClInclude Include="ui\Terrain\VerticalExportDialog.h" />
+    <ClInclude Include="ui\Terrain\TerrainCatalogDialog.h" />
     <ClInclude Include="domain\terrain\TerrainProfile.h" />
     <ClInclude Include="ui\Terrain\TerrainDialog.h" />
     <ClInclude Include="ui\Terrain\TerrainMetadataPanel.h" />
@@ -258,6 +259,7 @@
     <ClInclude Include="ui\Terrain\GeoidLibrary.h" />
     <ClInclude Include="dataaccess\terrain\TerrainStore.h" />
     <ClInclude Include="dataaccess\terrain\VerticalDecision.h" />
+    <ClInclude Include="dataaccess\terrain\TerrainCatalog.h" />
     <ClInclude Include="dataaccess\terrain\ITerrainReader.h" />
     <ClInclude Include="dataaccess\terrain\TerrainReaderFactory.h" />
     <ClInclude Include="dataaccess\terrain\CopernicusReader.h" />

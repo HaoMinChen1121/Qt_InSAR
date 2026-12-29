@@ -118,6 +118,7 @@
   <ItemGroup>
     <ClInclude Include="dataaccess\terrain\TerrainStore.h"><Filter>dataaccess\terrain</Filter></ClInclude>
     <ClInclude Include="dataaccess\terrain\VerticalDecision.h"><Filter>dataaccess\terrain</Filter></ClInclude>
+    <ClInclude Include="dataaccess\terrain\TerrainCatalog.h"><Filter>dataaccess\terrain</Filter></ClInclude>
     <ClInclude Include="dataaccess\terrain\ITerrainReader.h"><Filter>dataaccess\terrain</Filter></ClInclude>
     <ClInclude Include="dataaccess\terrain\TerrainReaderFactory.h"><Filter>dataaccess\terrain</Filter></ClInclude>
     <ClInclude Include="dataaccess\terrain\CopernicusReader.h"><Filter>dataaccess\terrain</Filter></ClInclude>
@@ -417,6 +418,7 @@
     <ClInclude Include="ui\Terrain\GeoidLibrary.h"><Filter>ui\Terrain</Filter></ClInclude>
     <ClInclude Include="ui\Terrain\VerticalQuality.h"><Filter>ui\Terrain</Filter></ClInclude>
     <ClInclude Include="ui\Terrain\VerticalExportDialog.h"><Filter>ui\Terrain</Filter></ClInclude>
+    <ClInclude Include="ui\Terrain\TerrainCatalogDialog.h"><Filter>ui\Terrain</Filter></ClInclude>
     <ClInclude Include="ui\Terrain\TerrainProducts.h"><Filter>ui\Terrain</Filter></ClInclude>
     <ClInclude Include="ui\Terrain\TerrainDirectory.h"><Filter>ui\Terrain</Filter></ClInclude>
     <ClInclude Include="ui\Terrain\TerrainProductNode.h"><Filter>ui\Terrain</Filter></ClInclude>
