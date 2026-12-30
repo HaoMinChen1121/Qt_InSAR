@@ -500,7 +500,7 @@ void ApplicationController::wireConnections()
                 bool maps=qsar.productType=="GRDTerrainCorrected"||qsar.productType=="ASFDiagnostics"||qsar.productType=="LOSDisplacement"||qsar.productType=="Interferogram"||qsar.productType=="UnwrappedPhase"||qsar.productType=="GeocodedPhase";
                 if (!qsar.bands.isEmpty()) {
                     // 设置分组名
-                    mPendingGroupName = (qsar.productType=="GRDTerrainCorrected"?tr("RD 地形校正"):qsar.productType=="ASFDiagnostics"?tr("ASF 差异诊断"):qsar.productType=="LOSDisplacement"?tr("LOS 相对位移"):qsar.productType=="Interferogram"?tr("干涉图"):qsar.productType=="GeocodedPhase"?tr("地理编码"):qsar.productType=="UnwrappedPhase"?tr("解缠"):qsar.productType=="RegisteredSLC"?tr("配准"):qsar.productType)
+                    mPendingGroupName = (qsar.productType=="GRDTerrainCorrected"?(root.value("radiometricFlattening").toBool()?tr("RTC 辐射地形平坦化"):tr("RD 地形校正")):qsar.productType=="ASFDiagnostics"?tr("ASF 差异诊断"):qsar.productType=="LOSDisplacement"?tr("LOS 相对位移"):qsar.productType=="Interferogram"?tr("干涉图"):qsar.productType=="GeocodedPhase"?tr("地理编码"):qsar.productType=="UnwrappedPhase"?tr("解缠"):qsar.productType=="RegisteredSLC"?tr("配准"):qsar.productType)
                         +" · "+(maps?QFileInfo(f).dir().dirName():qsar.sourceMaster);
                     if(qsar.productType=="GeocodedPhase"){
                         auto report=stage::read(QFileInfo(f).dir().filePath("geocoded_quality.json"));
@@ -514,7 +514,12 @@ void ApplicationController::wireConnections()
                     bool hasVisible = false;
                     for (const auto& b : qsar.bands)
                         if (b.defaultVisible) { hasVisible = true; break; }
-                    for (const auto& b : qsar.bands) {
+                    auto ordered=qsar.bands;
+                    if(qsar.productType=="GRDTerrainCorrected")
+                        std::stable_sort(ordered.begin(),ordered.end(),[](const auto &a,const auto &b){
+                            return rdDisplay::rank(a.layerType)<rdDisplay::rank(b.layerType);
+                        });
+                    for (const auto& b : ordered) {
                         if(maps&&(!b.ifgFile.isEmpty()||b.layerType=="complex"))continue;
                         if(qsar.productType=="GeocodedPhase" || qsar.productType=="UnwrappedPhase"){
                             if(!QFileInfo(b.file).fileName().contains("_unw_phase"))hidden647.insert(b.file);
@@ -539,7 +544,7 @@ void ApplicationController::wireConnections()
 
         const bool firstLoad=QgsProject::instance()->mapLayers().isEmpty();
         QList<QgsMapLayer*> newLayers;
-        QString firstSar;bool firstSarVV=false;
+        QString firstSar;bool firstSarVV=false,assignedSample=false;
         for (const QString& path : expandedFiles) {
             groupName=fileGroups.value(path,originalGroup);
             QFileInfo fi(path);
@@ -599,12 +604,32 @@ void ApplicationController::wireConnections()
                     // 通用栅格: QGIS 自动管理图层树
                     QgsProject::instance()->addMapLayer(layer);
                 }
-                if(newLayers.isEmpty())canvas->setProperty("sampleId",layer->id());
+                if(!assignedSample&&!hidden647.contains(path)){canvas->setProperty("sampleId",layer->id());assignedSample=true;}
                 newLayers.append(layer);
                 if(isTerrain){
                     // Keep the native QGIS raster style independent of elevation metadata.
                     layer->setCustomProperty("isTerrain",true);
                     layer->setCustomProperty("terrainKind",profile.kind);
+                }
+                else if(rd.value("rtcAux").toBool()&&rdDisplay::rank(rd.value("layerType").toString())<2){
+                    const auto type=rd.value("layerType").toString();
+                    const auto keys=rdDisplay::legend(type);
+                    if(type=="rtcMask"){
+                        QgsPalettedRasterRenderer::ClassData palette;
+                        for(const auto &key:keys)
+                            palette.append(QgsPalettedRasterRenderer::Class(key.value,key.color,key.label));
+                        layer->setRenderer(new QgsPalettedRasterRenderer(layer->dataProvider(),1,palette));
+                    }else{
+                        auto ramp=new QgsColorRampShader(0,180);
+                        ramp->setColorRampType(Qgis::ShaderInterpolationMethod::Linear);
+                        using Stop=QgsColorRampShader::ColorRampItem;
+                        QList<Stop> stops;
+                        for(const auto &key:keys)stops.append(Stop(key.value,key.color,key.label));
+                        ramp->setColorRampItemList(stops);
+                        auto shader=new QgsRasterShader(0,180);
+                        shader->setRasterShaderFunction(ramp);
+                        layer->setRenderer(new QgsSingleBandPseudoColorRenderer(layer->dataProvider(),1,shader));
+                    }
                 }
                 else if(!rd.isEmpty()&&!rd["rtcAux"].toBool()){
                     layer->setCustomProperty("rdPol",rd["polarization"].toString());
@@ -665,6 +690,8 @@ void ApplicationController::wireConnections()
                 if(!visible)if(auto node=QgsProject::instance()->layerTreeRoot()->findLayer(layer->id()))
                     node->setItemVisibilityChecked(false);
                 QString displayName=name;
+                if(rd.value("rtcAux").toBool())
+                    displayName=rdDisplay::title(rd.value("layerType").toString())+" · "+QString::number(rd.value("epsg").toInt());
  if(fi.dir().exists("asfdiagnostic.qsar")){
  QMap<QString,QString> titles={{"difference_mm","本地 − ASF (mm)"},{"pairedlocal_mm","共同基准本地 (mm)"},{"pairedasf_mm","共同基准 ASF (mm)"},{"patchid","异常斑块编号"},{"differencelevel","绝对差等级"},{"candidatecycle","疑似整周异常"}};
  displayName=titles.value(stem,name);layerType=stem.startsWith("paired")?"配对":stem.endsWith("_mm")?"差值":stem=="differencelevel"?"分级":"异常";}

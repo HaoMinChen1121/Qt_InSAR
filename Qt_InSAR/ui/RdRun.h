@@ -33,6 +33,8 @@ inline void runDialog(QWidget* parent,const Request& request,const QJsonObject& 
     QCheckBox rtc("RTC 验证版 · Beta⁰ → Gamma⁰、双角度与质量掩膜（需 ±3 km DEM）");
     rtc.setEnabled(report["geometryPassed"].toBool()&&report["layerType"]=="betaNought Linear");
     form.addRow(&rtc);
+    QCheckBox global("全距离向扫描与雷达格网条带积分（实验，建议框选）");global.setEnabled(false);
+    QObject::connect(&rtc,&QCheckBox::toggled,&global,&QWidget::setEnabled);form.addRow(&global);
     QSpinBox threads,x,y,w,h;
     threads.setRange(1,8);threads.setValue(2);form.addRow("工作线程",&threads);
     QHBoxLayout window;
@@ -63,7 +65,7 @@ inline void runDialog(QWidget* parent,const Request& request,const QJsonObject& 
     QObject::connect(&go,&QPushButton::clicked,&d,&QDialog::accept);
     if(!d.exec())return;
     Warp job;job.input=request;job.threads=threads.value();job.bilinear=method.currentIndex()==0;
-    job.rtc=rtc.isChecked();job.dual=dual.isChecked();job.predict=predict.isChecked();
+    job.rtc=rtc.isChecked();job.globalRtc=job.rtc&&global.isChecked();job.dual=dual.isChecked();job.predict=predict.isChecked();
     job.zone=zone.currentData().toInt();job.strict=area.currentIndex()==1;
     if(area.currentIndex()==2)job.window=QRect(x.value()-1,y.value()-1,w.value(),h.value());
     job.folder=QFileDialog::getExistingDirectory(parent,"选择地形校正输出目录");

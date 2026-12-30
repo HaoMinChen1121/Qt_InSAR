@@ -1,6 +1,7 @@
 #pragma once
 #include "RdPlan.h"
 #include "RdFacet.h"
+#include "RdRangeGrid.h"
 #include "domain/Provenance.h"
 #include <thread>
 #include <QElapsedTimer>
@@ -15,7 +16,7 @@ struct Warp {
     Request input;
     QString folder;
     int threads=2;
-    bool dual=false,predict=true,rtc=false;
+    bool dual=false,predict=true,rtc=false,globalRtc=false;
     bool bilinear=true,strict=false;
     int zone=0;   // EPSG, 0 selects all planned grids
     QRect window; // optional zero-based map pixel window on a single planned grid
@@ -165,7 +166,7 @@ inline QString execute(const Warp& job,grd::Progress& progress){
     }
     if(job.rtc){
         require(!trial&&report["layerType"]=="betaNought Linear","实验 RTC 仅支持通过核查的线性 Beta⁰");
-        report["inputLayerType"]=report["layerType"];
+        report.insert("inputLayerType",report.value("layerType").toString());
         report["rtcMethod"]="map cell TIN projected area ratio; ambiguous returns excluded";
         report["experimental"]=true;
         report["rtcProfileRadiusM"]=3000;report["rtcProfileStepM"]=30;
@@ -197,6 +198,17 @@ inline QString execute(const Warp& job,grd::Progress& progress){
     if(job.rtc)report["layerType"]="Gamma0 RTC TIN Linear";
     QTemporaryDir tmp(QDir(job.folder).absoluteFilePath(".rd-XXXXXX"));
     require(tmp.isValid(),"无法创建临时目录");
+    RangeGrid rangeGrid;
+    if(job.globalRtc){
+        require(job.rtc,"全距离向扫描需启用 RTC");
+        auto start=time.elapsed();
+        int gaps=rangeGrid.build(g,job.input,job.threads,progress);
+        report["rangeGridMs"]=double(time.elapsed()-start);report["profilesWithGaps"]=gaps;
+        report["rangeGridBytes"]=double(rangeGrid.data.size()*sizeof(float));
+        report["rtcMethod"]="experimental 30m range strips, unit azimuth, interpolated factor, available DEM only";
+        report.remove("rtcProfileRadiusM");report["profileMarginM"]=3000;
+        require(!job.strict||!gaps,"严格模式要求完整距离向高程");
+    }
     QJsonArray outputs;
     auto outline=perimeter(g);
     auto tiles=report["grids"].toArray();
@@ -206,6 +218,7 @@ inline QString execute(const Warp& job,grd::Progress& progress){
     for(auto item:tiles){
         auto tile=item.toObject();int code=tile["epsg"].toInt();
         if(job.zone&&job.zone!=code)continue;
+        const auto zoneStart=time.nsecsElapsed();
         QRect full(0,0,tile["width"].toInt(),tile["height"].toInt());
         auto roi=job.window==QRect()?full:job.window;
         require(roi.isValid()&&full.contains(roi),"窗口超出规划分带");
@@ -270,7 +283,10 @@ inline QString execute(const Warp& job,grd::Progress& progress){
         size_t peak=0;
         int active=workers;
         qint64 writeNs=0;
-        auto worker=[&]{
+        struct PhaseStats {qint64 worker=0,queue=0,gns=0,rns=0,sns=0,gn=0,rn=0,sn=0;};
+        std::vector<PhaseStats> phases(workers);
+        auto worker=[&](PhaseStats& stats){
+            QElapsedTimer tick;tick.start();
             try{
                 OGRSpatialReference map,geo;
                 require(map.importFromEPSG(code)==OGRERR_NONE&&geo.importFromEPSG(4326)==OGRERR_NONE,"投影初始化失败");
@@ -306,6 +322,8 @@ inline QString execute(const Warp& job,grd::Progress& progress){
                     double xx[256],yy[256],seed=-1;
                     int ok[256];
                     bool batch=false;
+                    bool sampled=false;
+                    qint64 rtcNs=0;
                     auto compute=[&](int col,int line){
                         double lon,lat,height=0;
                         if(batch){
@@ -334,8 +352,11 @@ inline QString execute(const Warp& job,grd::Progress& progress){
                         if(result==Result::Valid&&!inCrop(job.input.crop,p.col,p.line))return Result::OutsideCrop;
                         if(job.rtc&&result==Result::Valid){
                             if(p.col<-.5||p.line<-.5||p.col>=g.width-.5||p.line>=g.height-.5)return Result::OutsideRadar;
-                            auto r=rtcPixel(terrain,lon,lat,groundPoint,g.state(p.t),step);
+                            const auto beforeRtc=sampled?tick.nsecsElapsed():0;
+                            auto r=rtcPixel(terrain,lon,lat,groundPoint,g.state(p.t),step,!job.globalRtc);
+                            if(job.globalRtc)rangeGrid.apply(p,r,job.bilinear);
                             require(!terrain.failed(),"RTC 地形读取失败");
+                            if(sampled){rtcNs=tick.nsecsElapsed()-beforeRtc;stats.rns+=rtcNs;++stats.rn;}
                             int n=(line-y)*bw+col-x;
                             lia[n]=r.local;plia[n]=r.projected;quality[n]=GByte(r.flags);
                             if(job.strict&&(r.flags&Incomplete))throw std::runtime_error("严格模式下 RTC 剖面高程缺失");
@@ -351,17 +372,28 @@ inline QString execute(const Warp& job,grd::Progress& progress){
                         batch=ll.geographicRow(xx,yy,bw,ok);
                         for(int i=0;i<bw;++i){
                             int n=j*bw+i;
+                            sampled=((n+37u*x+13u*y)%257u)==0;
+                            rtcNs=0;
+                            auto beginNs=sampled?tick.nsecsElapsed():0;
                             auto result=compute(x+i,y+j);
+                            const bool timeSource=sampled&&result==Result::Valid;
+                            if(sampled){
+                                auto end=tick.nsecsElapsed();
+                                stats.gns+=end-beginNs-rtcNs;++stats.gn;beginNs=end;
+                            }
                             if(peer){
                                 auto r=result==Result::Valid?readPower(*peer,data2[n]):result;
                                 ++local2[int(r)];mask2[n]=r==Result::Valid;
                             }
                             if(result==Result::Valid)result=readPower(src,data[n]);
+                            if(timeSource){stats.sns+=tick.nsecsElapsed()-beginNs;++stats.sn;}
                             ++local[int(result)];mask[n]=result==Result::Valid;
                         }
                     }
+                    auto queueBegin=tick.nsecsElapsed();
                     std::unique_lock<std::mutex> guard(lock);
                     changed.wait(guard,[&]{return failed||progress.cancel||pending.size()<capacity;});
+                    stats.queue+=tick.nsecsElapsed()-queueBegin;
                     if(failed||progress.cancel)return;
                     pending.push_back({x,y,bw,bh,std::move(data),std::move(mask),local,std::move(data2),std::move(mask2),local2,std::move(lia),std::move(plia),std::move(quality)});
                     peak=std::max(peak,pending.size());
@@ -377,8 +409,10 @@ inline QString execute(const Warp& job,grd::Progress& progress){
         std::vector<std::thread> pool;
         pool.reserve(workers);
         try{
-            for(int i=0;i<workers;++i)pool.emplace_back([&]{
-                worker();
+            for(int i=0;i<workers;++i)pool.emplace_back([&,i]{
+                QElapsedTimer work;work.start();
+                worker(phases[i]);
+                phases[i].worker=work.nsecsElapsed();
                 std::lock_guard<std::mutex> guard(lock);
                 --active;
                 changed.notify_all();
@@ -407,7 +441,7 @@ inline QString execute(const Warp& job,grd::Progress& progress){
                 }
                 writeNs+=time.nsecsElapsed()-start;
                 for(size_t i=0;i<counts.size();++i)counts[i]+=tile.local[i];
-                progress.percent=int(99.*(done+double(++written)/blocks)/tileCount);
+                progress.percent=(job.globalRtc?30:0)+int((job.globalRtc?69.:99.)*(done+double(++written)/blocks)/tileCount);
             }
         }catch(...){
             std::lock_guard<std::mutex> guard(lock);
@@ -429,9 +463,29 @@ inline QString execute(const Warp& job,grd::Progress& progress){
         QJsonObject quality;int i=0;
         for(auto key:{"valid","outsideZoneOrEnvelope","missingHeight","outsideRadar","nonConvergent","invalidSource","outsideCrop","invalidFacet"})
             quality[key]=double(counts[i++]);
+        PhaseStats sum;
+        for(const auto& t:phases){
+            sum.worker+=t.worker;sum.queue+=t.queue;
+            sum.gns+=t.gns;sum.rns+=t.rns;sum.sns+=t.sns;
+            sum.gn+=t.gn;sum.rn+=t.rn;sum.sn+=t.sn;
+        }
+        // Zone totals shared across polarizations. Worker time includes queue wait.
+        QJsonObject timings{{"workerMs",sum.worker/1e6},{"queueWaitMs",sum.queue/1e6},
+            {"writeAndFlushMs",writeNs/1e6},{"wallMs",(time.nsecsElapsed()-zoneStart)/1e6},
+            {"geometrySamples",double(sum.gn)},{"rtcSamples",double(sum.rn)},{"sourceSamples",double(sum.sn)}};
+        if(sum.gn)timings["sampledGeometryUs"]=sum.gns/1e3/sum.gn;
+        if(sum.rn)timings["sampledRtcUs"]=sum.rns/1e3/sum.rn;
+        if(sum.sn)timings["sampledSourceUs"]=sum.sns/1e3/sum.sn;
+        auto coverage=[&](const QJsonObject& q){
+            double v=q["valid"].toDouble(), src=v+q["invalidSource"].toDouble(), ev=src+q["invalidFacet"].toDouble();
+            QJsonObject c{{"evaluated",ev},{"rectanglePercent",100*v/(double(w)*h)}};
+            if(src)c["sourceValidPercent"]=100*v/src;
+            if(job.rtc&&ev)c["rtcValidPercent"]=100*v/ev;
+            return c;
+        };
         total+=counts[0];
         outputs.append(QJsonObject{{"polarization",report.value("polarization")},{"annotation",report.value("annotation")},{"band",job.input.bandPath},{"epsg",code},{"file",power},{"mask",valid},{"width",w},{"height",h},
-            {"geoTransform",QJsonArray{gt[0],step,0,gt[3],0,-step}},{"counts",quality},
+            {"geoTransform",QJsonArray{gt[0],step,0,gt[3],0,-step}},{"counts",quality},{"coverage",coverage(quality)},{"timings",timings},
             {"writeAndFlushMs",writeNs/1e6},{"tilesWritten",written},{"queuePeak",int(peak)},{"queueLimit",int(capacity)}});
         if(job.rtc){
             auto entry=outputs.last().toObject();
@@ -457,7 +511,7 @@ inline QString execute(const Warp& job,grd::Progress& progress){
             i=0;
             for(auto key:{"valid","outsideZoneOrEnvelope","missingHeight","outsideRadar","nonConvergent","invalidSource","outsideCrop","invalidFacet"})
                 quality[key]=double(counts2[i++]);
-            second["counts"]=quality;
+            second["counts"]=quality;second["coverage"]=coverage(quality);
             outputs.append(second);
         }
         ++done;

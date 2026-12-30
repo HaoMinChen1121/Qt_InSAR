@@ -32,7 +32,7 @@ inline unsigned profileFlag(double distance,double rise,double horizontal,double
 }
 template<class Sample>
 inline RtcPixel integrateRtc(tops::Vec east,tops::Vec north,tops::Vec up,tops::Vec los,
-                             tops::Vec velocity,double step,Sample sample){
+                             tops::Vec velocity,double step,Sample sample,bool trace=true){
     RtcPixel r;
     double range=los.norm();
     auto axis=velocity.cross(los);
@@ -69,7 +69,7 @@ inline RtcPixel integrateRtc(tops::Vec east,tops::Vec north,tops::Vec up,tops::V
     r.local=float(degrees(gamma/area.norm()));
     r.projected=float(degrees(gamma/projected));
     // Trace both sides of the ground range section beyond the tile/ROI.
-    for(int sign:{1,-1})for(int k=1;k<=100;++k){
+    if(trace)for(int sign:{1,-1})for(int k=1;k<=100;++k){
         double distance=sign*30.*k;
         tops::Vec p;
         if(!sample(distance*toward.dot(east),distance*toward.dot(north),p)){
@@ -83,7 +83,7 @@ inline RtcPixel integrateRtc(tops::Vec east,tops::Vec north,tops::Vec up,tops::V
     return r;
 }
 inline RtcPixel rtcPixel(const TerrainGrid& dem,double lon,double lat,tops::Vec centre,
-                         const tops::State& state,double step){
+                         const tops::State& state,double step,bool trace=true){
     constexpr double rad=.017453292519943295,e2=.0066943799901413165;
     double a=lon*rad,b=lat*rad,c=std::cos(b),s=std::sin(b);
     tops::Vec east{-std::sin(a),std::cos(a),0},up{c*std::cos(a),c*std::sin(a),s};
@@ -95,6 +95,6 @@ inline RtcPixel rtcPixel(const TerrainGrid& dem,double lon,double lat,tops::Vec 
         point=ecef(L,B,h)-centre;
         return true;
     };
-    return integrateRtc(east,north,up,state.pos-centre,state.vel,step,sample);
+    return integrateRtc(east,north,up,state.pos-centre,state.vel,step,sample,trace);
 }
 }

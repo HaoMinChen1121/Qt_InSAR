@@ -6,7 +6,42 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
+#include <QPixmap>
+#include <QIcon>
 namespace rdDisplay {
+struct Key { int value; QColor color; QString label; };
+inline int rank(const QString &type){
+    if(type=="rtcMask")return 0;
+    if(type=="localIncidenceDeg"||type=="projectedIncidenceDeg")return 1;
+    return 2;
+}
+inline QString title(const QString &type){
+    if(type=="rtcMask")return "RTC 质量掩膜";
+    if(type=="localIncidenceDeg")return "局部入射角";
+    if(type=="projectedIncidenceDeg")return "投影入射角";
+    return type;
+}
+inline QList<Key> legend(const QString &type){
+    QList<Key> keys;
+    if(rank(type)==1){
+        keys={{0,QColor("#253494"),"0°"},{20,QColor("#2c7fb8"),"20°"},
+              {35,QColor("#41b6c4"),"35°"},{45,QColor("#ffffbf"),"45°"},
+              {60,QColor("#fdae61"),"60°"},{90,QColor("#d73027"),"90°"},
+              {180,QColor("#560048"),"180°"}};
+    }else if(type=="rtcMask"){
+        const QStringList labels={"阴影","叠掩","高程不全","临界坡面"};
+        const QColor colors[]={QColor("#2196ff"),QColor("#ed3038"),QColor("#bd56ff"),QColor("#ffdf22")};
+        keys.append(Key{0,Qt::transparent,"正常（透明）"});
+        for(int code=1;code<16;++code){
+            QStringList names;
+            QColor color;
+            for(int i=0;i<4;++i)if(code&(1<<i)){names<<labels[i];color=colors[i];}
+            keys.append(Key{code,names.size()>1?QColor("#ff8414"):color,names.join(" + ")});
+        }
+        keys.append(Key{255,Qt::transparent,"未评估（透明）"});
+    }
+    return keys;
+}
 inline QJsonObject read(QString path,QString manifest={}){
     QFileInfo fi(path);
     if(!fi.fileName().startsWith("RD_",Qt::CaseInsensitive)&&!fi.fileName().startsWith("RTC_")&&manifest.isEmpty())return {};
@@ -22,7 +57,7 @@ inline QJsonObject read(QString path,QString manifest={}){
         for(auto row:o.value(qs?"bands":"outputs").toArray()){
             auto b=row.toObject();
             if(QFileInfo(QFileInfo(name).dir().absoluteFilePath(b["file"].toString()))!=fi)continue;
-            for(auto k:{"polarization","layerType","dem","resampling","source","annotation","radiometricFlattening","geometryScope","geometryPassed","sceneGeometryPassed","diagnosticOnly","rasterMs","experimental","sharedGeometry","azimuthSeedLut"})
+            for(auto k:{"polarization","layerType","dem","resampling","source","annotation","radiometricFlattening","geometryScope","geometryPassed","sceneGeometryPassed","diagnosticOnly","rasterMs","experimental","sharedGeometry","azimuthSeedLut","rtcMethod","inputLayerType","rangeGridMs","profilesWithGaps","rangeGridBytes"})
                 if(!b.contains(k))b[k]=o.value(k);
             b["metadata"]=name;
             return b;
@@ -34,28 +69,48 @@ inline bool show(QTreeWidget* panel,QString path,QString manifest){
     auto b=read(path,manifest);
     if(b.isEmpty())return false;
     panel->clear();
-    auto group=new QTreeWidgetItem(panel,QStringList{"RD 几何地形校正"});
+    const bool rtc=b["radiometricFlattening"].toBool();
+    auto group=new QTreeWidgetItem(panel,QStringList{rtc?"RTC 辐射地形平坦化":"RD 几何地形校正"});
     auto add=[&](QString key,QString value){
         auto item=new QTreeWidgetItem(group,QStringList{key,value});
-        item->setToolTip(1,value);
+        item->setToolTip(1,value);return item;
     };
     if(b["diagnosticOnly"].toBool()||QFileInfo(path).fileName().startsWith("RD_TEST_"))add("仅供试算","几何核查未通过，禁止量测");
     if(b.contains("geometryScope"))add("核查范围",b["geometryScope"].toString()=="sourceCrop"?"源影像框选区":(b["geometryScope"].toString()=="scene"?"整景":b["geometryScope"].toString()));
     if(b.contains("geometryPassed"))add("当前范围几何",b["geometryPassed"].toBool()?"通过":"未通过");
     if(b.contains("sceneGeometryPassed"))add("整景几何",b["sceneGeometryPassed"].toBool()?"通过":"未通过");
     if(b.contains("rasterMs"))add("栅格处理（秒）",QString::number(b["rasterMs"].toDouble()/1000.0,'f',2));
+    if(rtc&&b["experimental"].toBool())add("实验成果","待独立验证");
     if(b["rtcAux"].toBool()){
-        add("RTC 辅助波段",b["layerType"].toString());
+        const auto type=b["layerType"].toString();
+        add("RTC 辅助波段",title(type));
         add("单位",b["unit"]=="degree"?"度":"位掩膜");
         if(b["unit"]=="bitmask")add("编码","0 正常，1 阴影，2 叠掩，4 高程不全，8 临界，255 未评估，可组合");
         add("地图坐标系","EPSG:"+QString::number(b["epsg"].toInt()));
+        const auto hist=b["rtcQuality"].toObject()["histogram"].toArray();
+        if(rank(type)==1)add("角度色带","固定范围，线性渐变");
+        for(const auto &entry:legend(type)){
+            QString value=entry.label;
+            if(type=="rtcMask"&&entry.value<hist.size()){
+                if((entry.value&(entry.value-1)) && hist.at(entry.value).toDouble()==0)continue;
+                value+=" · "+QString::number(hist.at(entry.value).toDouble(),'f',0);
+            }
+            auto row=add(type=="rtcMask"?QString::number(entry.value):"角度",value);
+            QPixmap swatch(24,14);swatch.fill(entry.color);row->setIcon(0,QIcon(swatch));
+        }
         group->setExpanded(true);return true;
     }
     add("波段",b["polarization"].toString()+" · "+b["layerType"].toString());
     add("地图坐标系","EPSG:"+QString::number(b["epsg"].toInt()));
     add("存储单位","线性功率");
     if(b.contains("rtcQuality")){
-        add("RTC 方法","三角面积积分，剖面 ±3 km，步距 30 m，待外部验证");
+        add("RTC 方法",b["rtcMethod"].toString("未记录"));
+        if(b.contains("rangeGridMs")){
+            add("距离格网计算（秒）",QString::number(b["rangeGridMs"].toDouble()/1000,'f',3));
+            add("距离格网（MiB）",QString::number(b["rangeGridBytes"].toDouble()/1048576,'f',1));
+            add("剖面高程有缺口（行）",QString::number(b["profilesWithGaps"].toInt()));
+        }
+        add("输入波段",b["inputLayerType"].toString("旧版记录缺失或格式异常"));
         add("局部入射角 °",b["localIncidenceDeg"].toString());
         add("投影入射角 °",b["projectedIncidenceDeg"].toString());
         add("质量掩膜",b["rtcMask"].toString());
@@ -71,9 +126,28 @@ inline bool show(QTreeWidget* panel,QString path,QString manifest){
     add("尺寸",QString("%1 × %2").arg(b["width"].toInt()).arg(b["height"].toInt()));
     auto counts=b["counts"].toObject();
     double n=b["width"].toDouble()*b["height"].toDouble();
-    if(n>0&&counts.contains("valid"))add("有效率",QString::number(100*counts["valid"].toDouble()/n,'f',3)+"%");
+    if(n>0&&counts.contains("valid"))add("矩形有效率",QString::number(100*counts["valid"].toDouble()/n,'f',3)+"%");
     double samples=counts["valid"].toDouble()+counts["invalidSource"].toDouble();
     if(samples>0&&counts.contains("invalidSource"))add("源采样有效率",QString::number(100*counts["valid"].toDouble()/samples,'f',3)+"%");
+    if(rtc&&counts.contains("invalidFacet")){
+        const auto coverage=b["coverage"].toObject();
+        const double evaluated=coverage["evaluated"].toDouble(samples+counts["invalidFacet"].toDouble());
+        add("已评估像元",QString::number(evaluated,'f',0));
+        if(evaluated>0){
+            add("RTC 有效率",QString::number(100*counts["valid"].toDouble()/evaluated,'f',3)+"%");
+            add("坡面剔除率",QString::number(100*counts["invalidFacet"].toDouble()/evaluated,'f',3)+"%");
+        }
+    }
+    const auto times=b["timings"].toObject();
+    const auto metric=[&](QString label,QString key){
+        if(times.value(key).isDouble())add(label,QString::number(times.value(key).toDouble(),'f',3));
+    };
+    metric("分区耗时 ms","wallMs");
+    metric("线程累计 ms","workerMs");
+    metric("排队累计 ms","queueWaitMs");
+    metric("抽样几何均值 μs","sampledGeometryUs");
+    metric("抽样 RTC 均值 μs","sampledRtcUs");
+    metric("抽样取值均值 μs","sampledSourceUs");
     if(b.contains("writeAndFlushMs")){
         add("写盘与刷新（秒）",QString::number(b["writeAndFlushMs"].toDouble()/1000.,'f',3));
         add("已写分块",QString::number(b["tilesWritten"].toInt()));
