@@ -9,7 +9,7 @@
 namespace rdDisplay {
 inline QJsonObject read(QString path,QString manifest={}){
     QFileInfo fi(path);
-    if(!fi.fileName().startsWith("RD_",Qt::CaseInsensitive)&&manifest.isEmpty())return {};
+    if(!fi.fileName().startsWith("RD_",Qt::CaseInsensitive)&&!fi.fileName().startsWith("RTC_")&&manifest.isEmpty())return {};
     auto dir=fi.dir();
     if(!manifest.endsWith(".qsar",Qt::CaseInsensitive))manifest=dir.filePath("terrain_corrected.qsar");
     for(auto name:QStringList{manifest,dir.filePath("rd_quality.json")}){
@@ -44,10 +44,27 @@ inline bool show(QTreeWidget* panel,QString path,QString manifest){
     if(b.contains("geometryPassed"))add("当前范围几何",b["geometryPassed"].toBool()?"通过":"未通过");
     if(b.contains("sceneGeometryPassed"))add("整景几何",b["sceneGeometryPassed"].toBool()?"通过":"未通过");
     if(b.contains("rasterMs"))add("栅格处理（秒）",QString::number(b["rasterMs"].toDouble()/1000.0,'f',2));
+    if(b["rtcAux"].toBool()){
+        add("RTC 辅助波段",b["layerType"].toString());
+        add("单位",b["unit"]=="degree"?"度":"位掩膜");
+        if(b["unit"]=="bitmask")add("编码","0 正常，1 阴影，2 叠掩，4 高程不全，8 临界，255 未评估，可组合");
+        add("地图坐标系","EPSG:"+QString::number(b["epsg"].toInt()));
+        group->setExpanded(true);return true;
+    }
     add("波段",b["polarization"].toString()+" · "+b["layerType"].toString());
     add("地图坐标系","EPSG:"+QString::number(b["epsg"].toInt()));
     add("存储单位","线性功率");
-    if(b["experimental"].toBool())add("实验成果","局部坡面近似，未做阴影追踪及叠掩累积");
+    if(b.contains("rtcQuality")){
+        add("RTC 方法","三角面积积分，剖面 ±3 km，步距 30 m，待外部验证");
+        add("局部入射角 °",b["localIncidenceDeg"].toString());
+        add("投影入射角 °",b["projectedIncidenceDeg"].toString());
+        add("质量掩膜",b["rtcMask"].toString());
+        auto q=b["rtcQuality"].toObject();
+        add("阴影（位 1）",QString::number(q["shadow"].toDouble(),'f',0));
+        add("叠掩（位 2）",QString::number(q["layover"].toDouble(),'f',0));
+        add("高程不全（位 4）",QString::number(q["incomplete"].toDouble(),'f',0));
+        add("临界坡面（位 8）",QString::number(q["grazing"].toDouble(),'f',0));
+    }else if(b["experimental"].toBool())add("实验成果","局部坡面近似，未做阴影追踪及叠掩累积");
     if(b.contains("sharedGeometry"))add("双极化共享几何",b["sharedGeometry"].toBool()?"是":"否");
     add("RTC",b["radiometricFlattening"].toBool()?"是":"否");
     add("重采样",b["resampling"].toString());

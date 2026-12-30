@@ -30,7 +30,7 @@ inline void runDialog(QWidget* parent,const Request& request,const QJsonObject& 
     predict.setChecked(true);
     dual.setEnabled(report["geometryPassed"].toBool());
     form.addRow(&dual);form.addRow(&predict);
-    QCheckBox rtc("实验 RTC · Beta⁰ → 局部 Gamma⁰（不处理多重叠掩和远处阴影）");
+    QCheckBox rtc("RTC 验证版 · Beta⁰ → Gamma⁰、双角度与质量掩膜（需 ±3 km DEM）");
     rtc.setEnabled(report["geometryPassed"].toBool()&&report["layerType"]=="betaNought Linear");
     form.addRow(&rtc);
     QSpinBox threads,x,y,w,h;

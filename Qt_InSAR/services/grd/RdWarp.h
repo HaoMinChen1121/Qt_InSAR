@@ -166,8 +166,11 @@ inline QString execute(const Warp& job,grd::Progress& progress){
     if(job.rtc){
         require(!trial&&report["layerType"]=="betaNought Linear","实验 RTC 仅支持通过核查的线性 Beta⁰");
         report["inputLayerType"]=report["layerType"];
-        report["rtcMethod"]="local projected facet, 30 m support, no shadow tracing or multi-facet accumulation";
+        report["rtcMethod"]="map cell TIN projected area ratio; ambiguous returns excluded";
         report["experimental"]=true;
+        report["rtcProfileRadiusM"]=3000;report["rtcProfileStepM"]=30;
+        report["rtcAreaSubdivisionM"]=30;report["rtcProjectionFloor"]=0.05;
+        report["rtcFlags"]="1 shadow, 2 layover, 4 incomplete DEM, 8 grazing, 255 not evaluated";
     }
     QString peerPath,peerMask,peerPol,peerXml;
     if(job.dual){
@@ -191,7 +194,7 @@ inline QString execute(const Warp& job,grd::Progress& progress){
     planMs=time.elapsed();
     report["sharedGeometry"]=job.dual;
     report["azimuthSeedLut"]=job.predict;
-    if(job.rtc)report["layerType"]="gamma0 local facet experimental Linear";
+    if(job.rtc)report["layerType"]="Gamma0 RTC TIN Linear";
     QTemporaryDir tmp(QDir(job.folder).absoluteFilePath(".rd-XXXXXX"));
     require(tmp.isValid(),"无法创建临时目录");
     QJsonArray outputs;
@@ -227,6 +230,20 @@ inline QString execute(const Warp& job,grd::Progress& progress){
             flags2=output(tmp.filePath(otherBase+"_valid.tif"),w,h,gt,dst,true);
             out2->GetRasterBand(1)->SetDescription(report["layerType"].toString().toUtf8());
         }
+        grd::Dataset localAngle(nullptr,GDALClose),projAngle(nullptr,GDALClose),qa(nullptr,GDALClose);
+        QString aux=QString("RTC_%1_").arg(code);
+        std::array<qint64,16> histogram{};
+        if(job.rtc){
+            localAngle=output(tmp.filePath(aux+"lia.tif"),w,h,gt,dst,false);
+            projAngle=output(tmp.filePath(aux+"plia.tif"),w,h,gt,dst,false);
+            qa=output(tmp.filePath(aux+"quality.tif"),w,h,gt,dst,true);
+            require(qa->GetRasterBand(1)->SetNoDataValue(255)==CE_None,"RTC 质量标记写入失败");
+            qa->GetRasterBand(1)->SetDescription("1 shadow | 2 layover | 4 incomplete | 8 grazing");
+            for(auto raster:{localAngle.get(),projAngle.get()}){
+                raster->GetRasterBand(1)->SetUnitType("degree");
+                raster->GetRasterBand(1)->SetDescription(raster==localAngle.get()?"Local incidence":"Projected local incidence");
+            }
+        }
         int nx=(w+255)/256,blocks=nx*((h+255)/256),written=0;
         using Counts=std::array<qint64,int(Result::Count)>;
         Counts counts{},counts2{};
@@ -243,6 +260,8 @@ inline QString execute(const Warp& job,grd::Progress& progress){
             std::vector<float> data2;
             std::vector<GByte> mask2;
             Counts local2;
+            std::vector<float> lia,plia;
+            std::vector<GByte> quality;
         };
         std::deque<Tile> pending;
         std::condition_variable changed;
@@ -271,6 +290,8 @@ inline QString execute(const Warp& job,grd::Progress& progress){
                     Counts local{},local2{};
                     std::vector<float> data2(job.dual?bw*bh:0,-9999);
                     std::vector<GByte> mask2(data2.size(),0);
+                    std::vector<float> lia(job.rtc?bw*bh:0,-9999),plia=lia;
+                    std::vector<GByte> quality(lia.size(),255);
                     RowSeed lut[256];
                     RadarPoint p;
                     double factor=1;
@@ -311,10 +332,15 @@ inline QString execute(const Warp& job,grd::Progress& progress){
                         seed=result==Result::Valid?p.t:-1;
                         if(job.predict&&seed>=0)lut[col-x].update(line-y,seed);
                         if(result==Result::Valid&&!inCrop(job.input.crop,p.col,p.line))return Result::OutsideCrop;
-                        if(job.rtc&&result==Result::Valid&&!facetFactor(terrain,lon,lat,groundPoint,g.state(p.t),factor)){
+                        if(job.rtc&&result==Result::Valid){
+                            if(p.col<-.5||p.line<-.5||p.col>=g.width-.5||p.line>=g.height-.5)return Result::OutsideRadar;
+                            auto r=rtcPixel(terrain,lon,lat,groundPoint,g.state(p.t),step);
                             require(!terrain.failed(),"RTC 地形读取失败");
-                            if(job.strict)throw std::runtime_error("严格模式下 RTC 局部坡面不可用");
-                            return Result::InvalidFacet;
+                            int n=(line-y)*bw+col-x;
+                            lia[n]=r.local;plia[n]=r.projected;quality[n]=GByte(r.flags);
+                            if(job.strict&&(r.flags&Incomplete))throw std::runtime_error("严格模式下 RTC 剖面高程缺失");
+                            if(r.flags)return Result::InvalidFacet;
+                            factor=r.factor;
                         }
                         return result;
                     };
@@ -337,7 +363,7 @@ inline QString execute(const Warp& job,grd::Progress& progress){
                     std::unique_lock<std::mutex> guard(lock);
                     changed.wait(guard,[&]{return failed||progress.cancel||pending.size()<capacity;});
                     if(failed||progress.cancel)return;
-                    pending.push_back({x,y,bw,bh,std::move(data),std::move(mask),local,std::move(data2),std::move(mask2),local2});
+                    pending.push_back({x,y,bw,bh,std::move(data),std::move(mask),local,std::move(data2),std::move(mask2),local2,std::move(lia),std::move(plia),std::move(quality)});
                     peak=std::max(peak,pending.size());
                     guard.unlock();
                     changed.notify_all();
@@ -373,6 +399,12 @@ inline QString execute(const Warp& job,grd::Progress& progress){
                     transfer(flags2->GetRasterBand(1),tile.x,tile.y,tile.w,tile.h,tile.mask2.data(),GDT_Byte,true);
                     for(size_t i=0;i<counts2.size();++i)counts2[i]+=tile.local2[i];
                 }
+                if(job.rtc){
+                    transfer(localAngle->GetRasterBand(1),tile.x,tile.y,tile.w,tile.h,tile.lia.data(),GDT_Float32,true);
+                    transfer(projAngle->GetRasterBand(1),tile.x,tile.y,tile.w,tile.h,tile.plia.data(),GDT_Float32,true);
+                    transfer(qa->GetRasterBand(1),tile.x,tile.y,tile.w,tile.h,tile.quality.data(),GDT_Byte,true);
+                    for(auto f:tile.quality)if(f<16)++histogram[f];
+                }
                 writeNs+=time.nsecsElapsed()-start;
                 for(size_t i=0;i<counts.size();++i)counts[i]+=tile.local[i];
                 progress.percent=int(99.*(done+double(++written)/blocks)/tileCount);
@@ -391,7 +423,7 @@ inline QString execute(const Warp& job,grd::Progress& progress){
         if(error)std::rethrow_exception(error);
         require(!progress.cancel&&written==blocks,"已取消或分块未完成");
         auto flushStart=time.nsecsElapsed();
-        CPLErrorReset();out.reset();flags.reset();out2.reset();flags2.reset();
+        CPLErrorReset();out.reset();flags.reset();out2.reset();flags2.reset();localAngle.reset();projAngle.reset();qa.reset();
         writeNs+=time.nsecsElapsed()-flushStart;
         require(CPLGetLastErrorType()<CE_Failure,"输出文件刷新失败");
         QJsonObject quality;int i=0;
@@ -401,6 +433,23 @@ inline QString execute(const Warp& job,grd::Progress& progress){
         outputs.append(QJsonObject{{"polarization",report.value("polarization")},{"annotation",report.value("annotation")},{"band",job.input.bandPath},{"epsg",code},{"file",power},{"mask",valid},{"width",w},{"height",h},
             {"geoTransform",QJsonArray{gt[0],step,0,gt[3],0,-step}},{"counts",quality},
             {"writeAndFlushMs",writeNs/1e6},{"tilesWritten",written},{"queuePeak",int(peak)},{"queueLimit",int(capacity)}});
+        if(job.rtc){
+            auto entry=outputs.last().toObject();
+            QJsonObject rtc;QJsonArray hist;
+            for(auto v:histogram)hist.append(double(v));
+            rtc["histogram"]=hist;
+            int bit=1;
+            for(auto name:{"shadow","layover","incomplete","grazing"}){
+                double sum=0;
+                for(int k=1;k<16;++k)if(k&bit)sum+=histogram[k];
+                rtc[name]=sum;bit*=2;
+            }
+            entry["rtcQuality"]=rtc;
+            entry["localIncidenceDeg"]=aux+"lia.tif";
+            entry["projectedIncidenceDeg"]=aux+"plia.tif";
+            entry["rtcMask"]=aux+"quality.tif";
+            outputs.replace(outputs.size()-1,entry);
+        }
         if(job.dual){
             auto second=outputs.last().toObject();
             second["file"]=otherBase+".tif";second["mask"]=otherBase+"_valid.tif";
@@ -434,6 +483,22 @@ inline QString execute(const Warp& job,grd::Progress& progress){
         b["defaultVisible"]=true;
         b["unit"]="linear power";
         bands.append(b);
+    }
+    if(job.rtc){
+        QSet<QString> seen;
+        for(auto item:outputs){
+            auto src=item.toObject();
+            for(auto key:{"localIncidenceDeg","projectedIncidenceDeg","rtcMask"}){
+                QString file=src[key].toString();
+                if(seen.contains(file))continue;
+                seen.insert(file);
+                bool mask=QString(key)=="rtcMask";
+                QJsonObject aux{{"file",file},{"layerType",QString::fromLatin1(key)},{"rtcAux",true},
+                                {"unit",mask?"bitmask":"degree"},{"defaultVisible",false}};
+                for(auto k:{"epsg","width","height","geoTransform","rtcQuality"})aux[k]=src.value(k);
+                bands.append(aux);
+            }
+        }
     }
     auto manifest=report;
     manifest.remove("outputs");

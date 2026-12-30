@@ -606,7 +606,7 @@ void ApplicationController::wireConnections()
                     layer->setCustomProperty("isTerrain",true);
                     layer->setCustomProperty("terrainKind",profile.kind);
                 }
-                else if(!rd.isEmpty()){
+                else if(!rd.isEmpty()&&!rd["rtcAux"].toBool()){
                     layer->setCustomProperty("rdPol",rd["polarization"].toString());
                     auto action=mMainWindow->findChild<QAction*>("actRdLinear");
                     applyRdStyle(layer,action&&action->isChecked());
@@ -632,7 +632,7 @@ void ApplicationController::wireConnections()
                     layer->setRenderer(new QgsSingleBandPseudoColorRenderer(layer->dataProvider(),1,shader));
                 }
                 else if(!refMask) RasterRenderer::applyAutoRenderer(layer, name);
-                QString layerType = rd.isEmpty()?QStringLiteral("Raster"):QStringLiteral("RD");
+                QString layerType = (rd.isEmpty()||rd["rtcAux"].toBool())?QStringLiteral("Raster"):QStringLiteral("RD");
                 if (name.contains("_phase")) layerType = QStringLiteral("相位");
                 else if (name.contains("_coh") || name.contains("_corr")) layerType = QStringLiteral("相干性");
                 if(isTerrain)layerType=profile.kind;
