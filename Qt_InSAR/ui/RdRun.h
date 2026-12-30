@@ -3,6 +3,7 @@
 #include "ui/GrdWorkbench.h"
 #include <QDesktopServices>
 #include <QUrl>
+#include <QCheckBox>
 namespace grdrd {
 class BusyDialog : public QDialog {
 public:
@@ -25,6 +26,13 @@ inline void runDialog(QWidget* parent,const Request& request,const QJsonObject& 
         zone.addItem(QString("EPSG:%1   %2 × %3").arg(epsg).arg(t["width"].toInt()).arg(t["height"].toInt()),epsg);
     }
     form.addRow("范围",&area);form.addRow("目标分带",&zone);form.addRow("线性功率重采样",&method);
+    QCheckBox dual("VV + VH 共享几何"),predict("自适应方位时间初值");
+    predict.setChecked(true);
+    dual.setEnabled(report["geometryPassed"].toBool());
+    form.addRow(&dual);form.addRow(&predict);
+    QCheckBox rtc("实验 RTC · Beta⁰ → 局部 Gamma⁰（不处理多重叠掩和远处阴影）");
+    rtc.setEnabled(report["geometryPassed"].toBool()&&report["layerType"]=="betaNought Linear");
+    form.addRow(&rtc);
     QSpinBox threads,x,y,w,h;
     threads.setRange(1,8);threads.setValue(2);form.addRow("工作线程",&threads);
     QHBoxLayout window;
@@ -50,11 +58,12 @@ inline void runDialog(QWidget* parent,const Request& request,const QJsonObject& 
     };
     QObject::connect(&area,&QComboBox::currentTextChanged,&d,reset);
     QObject::connect(&zone,&QComboBox::currentTextChanged,&d,reset);reset();
-    form.addRow(new QLabel("输出为线性功率 GeoTIFF、有效掩膜和质量报告。\n仅做几何校正。局部窗口使用目标格网行列。"));
+    form.addRow(new QLabel("输出为线性功率 GeoTIFF、有效掩膜和质量报告。\n默认仅几何校正。局部窗口使用目标格网行列。"));
     QPushButton go("选择输出目录并执行");form.addRow(&go);
     QObject::connect(&go,&QPushButton::clicked,&d,&QDialog::accept);
     if(!d.exec())return;
     Warp job;job.input=request;job.threads=threads.value();job.bilinear=method.currentIndex()==0;
+    job.rtc=rtc.isChecked();job.dual=dual.isChecked();job.predict=predict.isChecked();
     job.zone=zone.currentData().toInt();job.strict=area.currentIndex()==1;
     if(area.currentIndex()==2)job.window=QRect(x.value()-1,y.value()-1,w.value(),h.value());
     job.folder=QFileDialog::getExistingDirectory(parent,"选择地形校正输出目录");

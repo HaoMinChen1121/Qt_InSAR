@@ -1,9 +1,12 @@
 #pragma once
 #include "RdPlan.h"
+#include "RdFacet.h"
 #include "domain/Provenance.h"
 #include <thread>
 #include <QElapsedTimer>
 #include <mutex>
+#include <condition_variable>
+#include <deque>
 #include <QCache>
 #include <QRect>
 #include <QPolygonF>
@@ -12,6 +15,7 @@ struct Warp {
     Request input;
     QString folder;
     int threads=2;
+    bool dual=false,predict=true,rtc=false;
     bool bilinear=true,strict=false;
     int zone=0;   // EPSG, 0 selects all planned grids
     QRect window; // optional zero-based map pixel window on a single planned grid
@@ -106,6 +110,35 @@ inline QPolygonF perimeter(const Geometry& g){
     }
     return result;
 }
+inline bool sameRadar(const Geometry& a,const Geometry& b){
+    if(a.width!=b.width||a.height!=b.height||a.dt!=b.dt||a.epoch!=b.epoch||a.duration!=b.duration||
+       a.spacing!=b.spacing||a.orbit.size()!=b.orbit.size()||a.conversions.size()!=b.conversions.size()||
+       a.points.size()!=b.points.size())return false;
+    for(size_t i=0;i<a.orbit.size();++i){
+        auto& x=a.orbit[i];auto& y=b.orbit[i];
+        if(x.t!=y.t||(x.state.pos-y.state.pos).norm()!=0||(x.state.vel-y.state.vel).norm()!=0)return false;
+    }
+    for(size_t i=0;i<a.conversions.size();++i){
+        auto& x=a.conversions[i];auto& y=b.conversions[i];
+        if(x.t!=y.t||x.gr0!=y.gr0||x.sr0!=y.sr0||x.grsr!=y.grsr||x.srgr!=y.srgr)return false;
+    }
+    for(size_t i=0;i<a.points.size();++i){
+        auto& x=a.points[i];auto& y=b.points[i];
+        if(x.line!=y.line||x.col!=y.col||x.lon!=y.lon||x.lat!=y.lat||x.height!=y.height)return false;
+    }
+    return true;
+}
+// Rolling azimuth LUT predicts a seed only. Every pixel still solves zero Doppler.
+struct RowSeed {
+    double previous=-1,slope=0;
+    int row=-2;
+    double guess(int j,double dt,double fallback)const{
+        return row==j-1&&previous>=0&&std::abs(slope)<4*dt?previous+slope:fallback;
+    }
+    void update(int j,double t){
+        slope=row==j-1?t-previous:0;previous=t;row=j;
+    }
+};
 inline QString execute(const Warp& job,grd::Progress& progress){
     require(job.threads>=1&&job.threads<=8&&QDir(job.folder).exists()&&!job.folder.isEmpty(),"输出目录或线程数无效");
     require(!job.input.dem.isEmpty(),"请先设为处理地形");
@@ -130,6 +163,35 @@ inline QString execute(const Warp& job,grd::Progress& progress){
         if(!name.isEmpty())maskPath=QFileInfo(b.path).dir().filePath(name);
         report["layerType"]=b.data["layerType"];
     }
+    if(job.rtc){
+        require(!trial&&report["layerType"]=="betaNought Linear","实验 RTC 仅支持通过核查的线性 Beta⁰");
+        report["inputLayerType"]=report["layerType"];
+        report["rtcMethod"]="local projected facet, 30 m support, no shadow tracing or multi-facet accumulation";
+        report["experimental"]=true;
+    }
+    QString peerPath,peerMask,peerPol,peerXml;
+    if(job.dual){
+        require(!trial,"双极化需两个波段独立通过核查");
+        peerPol=report["polarization"]=="VV"?"VH":"VV";
+        require(report["polarization"]=="VV"||report["polarization"]=="VH","仅支持 VV/VH");
+        for(auto b:product.bands)if(!b.mask&&b.pol==peerPol&&b.data["layerType"]==report["layerType"]){
+            peerPath=b.path;
+            auto name=b.data["mask"].toString();
+            if(!name.isEmpty())peerMask=QFileInfo(b.path).dir().filePath(name);
+        }
+        require(!peerPath.isEmpty()&&peerPath!=job.input.bandPath,"同一 QSAR 缺少独立配对功率波段");
+        Geometry other;
+        auto req=job.input;req.bandPath=peerPath;
+        auto second=plan(req,&other);
+        require(second["geometryPassed"].toBool()&&sameRadar(g,other)&&second["grids"]==report["grids"],
+                "双极化几何不一致或未通过核查，请单独执行");
+        peerXml=second["annotation"].toString();
+        report["peerPreflight"]=second;
+    }
+    planMs=time.elapsed();
+    report["sharedGeometry"]=job.dual;
+    report["azimuthSeedLut"]=job.predict;
+    if(job.rtc)report["layerType"]="gamma0 local facet experimental Linear";
     QTemporaryDir tmp(QDir(job.folder).absoluteFilePath(".rd-XXXXXX"));
     require(tmp.isValid(),"无法创建临时目录");
     QJsonArray outputs;
@@ -153,18 +215,42 @@ inline QString execute(const Warp& job,grd::Progress& progress){
         double south=tile["south"].toDouble(),north=tile["north"].toDouble();
         OGRSpatialReference dst;
         require(dst.importFromEPSG(code)==OGRERR_NONE,"无法建立输出 CRS");
-        QString base=QString(trial?"RD_TEST_":"RD_")+report["polarization"].toString()+"_"+QString::number(code);
+        QString base=QString(trial?"RD_TEST_":job.rtc?"RD_RTC_EXP_":"RD_")+report["polarization"].toString()+"_"+QString::number(code);
         QString power=base+".tif",valid=base+"_valid.tif";
         auto out=output(tmp.filePath(power),w,h,gt,dst,false);
         auto flags=output(tmp.filePath(valid),w,h,gt,dst,true);
         out->GetRasterBand(1)->SetDescription(report["layerType"].toString().toUtf8());
+        QString otherBase=QString(job.rtc?"RD_RTC_EXP_":"RD_")+peerPol+"_"+QString::number(code);
+        grd::Dataset out2(nullptr,GDALClose),flags2(nullptr,GDALClose);
+        if(job.dual){
+            out2=output(tmp.filePath(otherBase+".tif"),w,h,gt,dst,false);
+            flags2=output(tmp.filePath(otherBase+"_valid.tif"),w,h,gt,dst,true);
+            out2->GetRasterBand(1)->SetDescription(report["layerType"].toString().toUtf8());
+        }
         int nx=(w+255)/256,blocks=nx*((h+255)/256),written=0;
         using Counts=std::array<qint64,int(Result::Count)>;
-        Counts counts{};
+        Counts counts{},counts2{};
         std::mutex lock;
         std::atomic<int> next{0};
         std::atomic<bool> failed{false};
         std::exception_ptr error;
+        // Only the coordinator touches output datasets. Bound pending tile memory.
+        struct Tile {
+            int x,y,w,h;
+            std::vector<float> data;
+            std::vector<GByte> mask;
+            Counts local;
+            std::vector<float> data2;
+            std::vector<GByte> mask2;
+            Counts local2;
+        };
+        std::deque<Tile> pending;
+        std::condition_variable changed;
+        const int workers=std::min(job.threads,blocks);
+        const size_t capacity=size_t(workers)*2;
+        size_t peak=0;
+        int active=workers;
+        qint64 writeNs=0;
         auto worker=[&]{
             try{
                 OGRSpatialReference map,geo;
@@ -175,16 +261,31 @@ inline QString execute(const Warp& job,grd::Progress& progress){
                 TerrainGrid terrain;
                 require(terrain.open(job.input.dem,job.input.profile,&geo),"无法在工作线程打开地形或高程格网");
                 Samples src(job.input.bandPath,maskPath,g.width,g.height);
+                std::unique_ptr<Samples> peer;
+                if(job.dual)peer=std::make_unique<Samples>(peerPath,peerMask,g.width,g.height);
                 while(!failed&&!progress.cancel){
                     int k=next++;if(k>=blocks)break;
                     int x=k%nx*256,y=k/nx*256,bw=std::min(w-x,256),bh=std::min(h-y,256);
                     std::vector<float> data(bw*bh,-9999);
                     std::vector<GByte> mask(bw*bh,0);
-                    Counts local{};
+                    Counts local{},local2{};
+                    std::vector<float> data2(job.dual?bw*bh:0,-9999);
+                    std::vector<GByte> mask2(data2.size(),0);
+                    RowSeed lut[256];
+                    RadarPoint p;
+                    double factor=1;
+                    auto readPower=[&](Samples& band,float& value){
+                        auto r=band.sample(p.col,p.line,job.bilinear,value);
+                        if(job.rtc&&r==Result::Valid){
+                            value=float(value*factor);
+                            if(!(value>0&&std::isfinite(value))){value=-9999;return Result::InvalidPower;}
+                        }
+                        return r;
+                    };
                     double xx[256],yy[256],seed=-1;
                     int ok[256];
                     bool batch=false;
-                    auto compute=[&](int col,int line,float& z){
+                    auto compute=[&](int col,int line){
                         double lon,lat,height=0;
                         if(batch){
                             if(!ok[col-x])return Result::OutsideZone;
@@ -202,13 +303,20 @@ inline QString execute(const Warp& job,grd::Progress& progress){
                                 throw std::runtime_error("严格模式发现影像范围内缺失高程");
                             return Result::MissingHeight;
                         }
-                        RadarPoint p;
+
                         const auto groundPoint=ecef(lon,lat,height);
-                        auto result=inverse(g,groundPoint,p,seed);
-                        if(result!=Result::Valid&&seed>=0)result=inverse(g,groundPoint,p);
+                        double startT=job.predict?lut[col-x].guess(line-y,g.dt,seed):seed;
+                        auto result=inverse(g,groundPoint,p,startT);
+                        if(result!=Result::Valid&&startT>=0)result=inverse(g,groundPoint,p);
                         seed=result==Result::Valid?p.t:-1;
+                        if(job.predict&&seed>=0)lut[col-x].update(line-y,seed);
                         if(result==Result::Valid&&!inCrop(job.input.crop,p.col,p.line))return Result::OutsideCrop;
-                        return result==Result::Valid?src.sample(p.col,p.line,job.bilinear,z):result;
+                        if(job.rtc&&result==Result::Valid&&!facetFactor(terrain,lon,lat,groundPoint,g.state(p.t),factor)){
+                            require(!terrain.failed(),"RTC 地形读取失败");
+                            if(job.strict)throw std::runtime_error("严格模式下 RTC 局部坡面不可用");
+                            return Result::InvalidFacet;
+                        }
+                        return result;
                     };
                     for(int j=0;j<bh;++j){
                         if(progress.cancel||failed)return;
@@ -217,50 +325,111 @@ inline QString execute(const Warp& job,grd::Progress& progress){
                         batch=ll.geographicRow(xx,yy,bw,ok);
                         for(int i=0;i<bw;++i){
                             int n=j*bw+i;
-                            auto result=compute(x+i,y+j,data[n]);
+                            auto result=compute(x+i,y+j);
+                            if(peer){
+                                auto r=result==Result::Valid?readPower(*peer,data2[n]):result;
+                                ++local2[int(r)];mask2[n]=r==Result::Valid;
+                            }
+                            if(result==Result::Valid)result=readPower(src,data[n]);
                             ++local[int(result)];mask[n]=result==Result::Valid;
                         }
                     }
-                    std::lock_guard<std::mutex> guard(lock);
-                    transfer(out->GetRasterBand(1),x,y,bw,bh,data.data(),GDT_Float32,true);
-                    transfer(flags->GetRasterBand(1),x,y,bw,bh,mask.data(),GDT_Byte,true);
-                    for(size_t i=0;i<counts.size();++i)counts[i]+=local[i];
-                    progress.percent=int(99.*(done+double(++written)/blocks)/tileCount);
+                    std::unique_lock<std::mutex> guard(lock);
+                    changed.wait(guard,[&]{return failed||progress.cancel||pending.size()<capacity;});
+                    if(failed||progress.cancel)return;
+                    pending.push_back({x,y,bw,bh,std::move(data),std::move(mask),local,std::move(data2),std::move(mask2),local2});
+                    peak=std::max(peak,pending.size());
+                    guard.unlock();
+                    changed.notify_all();
                 }
             }catch(...){
-                failed=true;std::lock_guard<std::mutex> guard(lock);
+                std::lock_guard<std::mutex> guard(lock);
+                failed=true;
                 if(!error)error=std::current_exception();
             }
         };
         std::vector<std::thread> pool;
-        pool.reserve(job.threads);
-        try{for(int i=0;i<std::min(job.threads,blocks);++i)pool.emplace_back(worker);}
-        catch(...){failed=true;for(auto& t:pool)t.join();throw;}
+        pool.reserve(workers);
+        try{
+            for(int i=0;i<workers;++i)pool.emplace_back([&]{
+                worker();
+                std::lock_guard<std::mutex> guard(lock);
+                --active;
+                changed.notify_all();
+            });
+            while(written<blocks){
+                std::unique_lock<std::mutex> guard(lock);
+                changed.wait(guard,[&]{return failed||progress.cancel||!pending.empty()||!active;});
+                if(failed||progress.cancel||pending.empty())break;
+                auto tile=std::move(pending.front());
+                pending.pop_front();
+                guard.unlock();
+                changed.notify_all();
+                auto start=time.nsecsElapsed();
+                transfer(out->GetRasterBand(1),tile.x,tile.y,tile.w,tile.h,tile.data.data(),GDT_Float32,true);
+                transfer(flags->GetRasterBand(1),tile.x,tile.y,tile.w,tile.h,tile.mask.data(),GDT_Byte,true);
+                if(job.dual){
+                    transfer(out2->GetRasterBand(1),tile.x,tile.y,tile.w,tile.h,tile.data2.data(),GDT_Float32,true);
+                    transfer(flags2->GetRasterBand(1),tile.x,tile.y,tile.w,tile.h,tile.mask2.data(),GDT_Byte,true);
+                    for(size_t i=0;i<counts2.size();++i)counts2[i]+=tile.local2[i];
+                }
+                writeNs+=time.nsecsElapsed()-start;
+                for(size_t i=0;i<counts.size();++i)counts[i]+=tile.local[i];
+                progress.percent=int(99.*(done+double(++written)/blocks)/tileCount);
+            }
+        }catch(...){
+            std::lock_guard<std::mutex> guard(lock);
+            failed=true;
+            if(!error)error=std::current_exception();
+        }
+        {
+            std::lock_guard<std::mutex> guard(lock);
+            if(written!=blocks)failed=true;
+        }
+        changed.notify_all();
         for(auto& t:pool)t.join();
         if(error)std::rethrow_exception(error);
         require(!progress.cancel&&written==blocks,"已取消或分块未完成");
-        CPLErrorReset();out.reset();flags.reset();
+        auto flushStart=time.nsecsElapsed();
+        CPLErrorReset();out.reset();flags.reset();out2.reset();flags2.reset();
+        writeNs+=time.nsecsElapsed()-flushStart;
         require(CPLGetLastErrorType()<CE_Failure,"输出文件刷新失败");
         QJsonObject quality;int i=0;
-        for(auto key:{"valid","outsideZoneOrEnvelope","missingHeight","outsideRadar","nonConvergent","invalidSource","outsideCrop"})
+        for(auto key:{"valid","outsideZoneOrEnvelope","missingHeight","outsideRadar","nonConvergent","invalidSource","outsideCrop","invalidFacet"})
             quality[key]=double(counts[i++]);
         total+=counts[0];
-        outputs.append(QJsonObject{{"epsg",code},{"file",power},{"mask",valid},{"width",w},{"height",h},
-            {"geoTransform",QJsonArray{gt[0],step,0,gt[3],0,-step}},{"counts",quality}});
+        outputs.append(QJsonObject{{"polarization",report.value("polarization")},{"annotation",report.value("annotation")},{"band",job.input.bandPath},{"epsg",code},{"file",power},{"mask",valid},{"width",w},{"height",h},
+            {"geoTransform",QJsonArray{gt[0],step,0,gt[3],0,-step}},{"counts",quality},
+            {"writeAndFlushMs",writeNs/1e6},{"tilesWritten",written},{"queuePeak",int(peak)},{"queueLimit",int(capacity)}});
+        if(job.dual){
+            auto second=outputs.last().toObject();
+            second["file"]=otherBase+".tif";second["mask"]=otherBase+"_valid.tif";
+            second["polarization"]=peerPol;second["annotation"]=peerXml;second["band"]=peerPath;
+            i=0;
+            for(auto key:{"valid","outsideZoneOrEnvelope","missingHeight","outsideRadar","nonConvergent","invalidSource","outsideCrop","invalidFacet"})
+                quality[key]=double(counts2[i++]);
+            second["counts"]=quality;
+            outputs.append(second);
+        }
         ++done;
     }
     require(done>0&&total>0,"所选区域无有效输出，请检查分带、DEM 及源掩膜");
+    if(job.dual){
+        double validPeer=0;
+        for(auto v:outputs)if(v.toObject()["polarization"]==peerPol)validPeer+=v.toObject()["counts"].toObject()["valid"].toDouble();
+        require(validPeer>0,"配对极化无有效输出");
+    }
     report["elapsedThroughRasterMs"]=double(time.elapsed());
     report["preflightMs"]=double(planMs);
     report["rasterMs"]=double(time.elapsed()-planMs);
     report["outputs"]=outputs;report["stage"]="geometricTerrainCorrection";report["terrainCorrected"]=true;
     report["resampling"]=job.bilinear?"bilinear":"nearest";report["strict"]=job.strict;
-    report["threads"]=job.threads;report["unit"]="linear power";report["radiometricFlattening"]=false;
+    report["threads"]=job.threads;report["unit"]="linear power";report["radiometricFlattening"]=job.rtc;
     grd::save(tmp.filePath("rd_quality.json"),report);
     QJsonArray bands;
     for(auto value:outputs){
         auto b=value.toObject();
-        b["polarization"]=report.value("polarization");
+        if(!b.contains("polarization"))b["polarization"]=report.value("polarization");
         b["layerType"]=report.value("layerType");
         b["defaultVisible"]=true;
         b["unit"]="linear power";
@@ -277,7 +446,7 @@ inline QString execute(const Warp& job,grd::Progress& progress){
     manifest["sourceMaster"]=QFileInfo(job.input.source).fileName();
     provenance::stamp(QDir(tmp.path()),manifest,"GRDTerrainCorrected",job.input.manifest,false);
     grd::save(tmp.filePath("terrain_corrected.qsar"),manifest);
-    auto dest=QDir(job.folder).absoluteFilePath(QString(trial?"GRD_RD_TEST_":"GRD_RD_")+QUuid::createUuid().toString(QUuid::WithoutBraces));
+    auto dest=QDir(job.folder).absoluteFilePath(QString(trial?"GRD_RD_TEST_":job.rtc?"GRD_RD_RTC_EXP_":"GRD_RD_")+QUuid::createUuid().toString(QUuid::WithoutBraces));
     require(!progress.cancel,"已取消");
     require(QDir().rename(tmp.path(),dest),"无法提交地形校正目录");
     tmp.setAutoRemove(false);progress.percent=100;return dest;

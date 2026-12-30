@@ -8,9 +8,9 @@
 #include <QtConcurrentRun>
 namespace rdDisplay {
 inline QString compose(QWidget* parent){
-    auto vv=QFileDialog::getOpenFileName(parent,"选择 RD 的 VV 功率影像",{},"VV (RD_VV_*.tif)");
+    auto vv=QFileDialog::getOpenFileName(parent,"选择 RD 的 VV 功率影像",{},"VV (RD_VV_*.tif RD_RTC_EXP_VV_*.tif)");
     if(vv.isEmpty())return {};
-    auto vh=QFileDialog::getOpenFileName(parent,"选择同景同分带 VH 功率影像",QFileInfo(vv).dir().absolutePath(),"VH (RD_VH_*.tif)");
+    auto vh=QFileDialog::getOpenFileName(parent,"选择同景同分带 VH 功率影像",QFileInfo(vv).dir().absolutePath(),"VH (RD_VH_*.tif RD_RTC_EXP_VH_*.tif)");
     if(vh.isEmpty())return {};
     auto a=read(vv),b=read(vh);
     auto scene=[](QJsonObject o){return o["annotation"].toString().toLower().section('-',4,7);};

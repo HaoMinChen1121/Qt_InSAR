@@ -151,7 +151,7 @@ struct Geometry {
         std::vector<double> errors;
         QJsonArray details;
         QJsonObject worst;
-        int over=0;
+        int over=0,tailOver=0;double interiorMax=0;
         for(auto p:points){
             double x=p.col*spacing;
             double s=distance(p.t,x,true);
@@ -159,9 +159,12 @@ struct Geometry {
             double delta=s-p.slant,absErr=std::abs(delta),nr=rec.eval(x,true)-p.slant;
             nearMax=std::max(nearMax,std::abs(nr));
             errors.push_back(absErr);sum+=delta;sq+=delta*delta;
-            if(absErr>=spacing)++over;
+            if(absErr>=spacing){++over;if(p.line==height-1)++tailOver;}
+            if(p.line!=height-1)interiorMax=std::max(interiorMax,absErr);
+            const int idx=interval(conversions,p.t);
+            const double t0=conversions[idx].t,t1=conversions[idx+1].t;
             QJsonObject item{{"line0",p.line},{"pixel0",p.col},{"longitude",p.lon},{"latitude",p.lat},
-                {"timeS",p.t},{"nearestRecordS",rec.t},{"linearMinusXmlM",delta},{"nearestMinusXmlM",nr}};
+                {"leftS",t0},{"rightS",t1},{"rightWeight",std::clamp((p.t-t0)/(t1-t0),0.,1.)},{"timeS",p.t},{"nearestRecordS",rec.t},{"linearMinusXmlM",delta},{"nearestMinusXmlM",nr}};
             details.append(item);
             if(worst.isEmpty()||absErr>err){worst=item;err=absErr;}
             closure=std::max(closure,std::abs(distance(p.t,s,false)-x));
@@ -178,7 +181,7 @@ struct Geometry {
         auto pct=[&](double q){return errors[size_t(std::ceil(q*errors.size()))-1];};
         QJsonObject stats{{"signedMeanM",sum/errors.size()},{"rmseM",std::sqrt(sq/errors.size())},
             {"p95AbsM",pct(.95)},{"p99AbsM",pct(.99)},{"overLimit",over},{"worst",worst},
-            {"nearestMaxM",nearMax},{"points",details}};
+            {"lastLineOverLimit",tailOver},{"nonLastLineMaxM",interiorMax},{"nearestMaxM",nearMax},{"points",details}};
         return {{"rangeDiagnostics",stats},{"rangePassed",closure<spacing&&err<spacing},{"orbitCount",int(orbit.size())},{"conversionCount",int(conversions.size())},{"tiePoints",int(points.size())},
             {"firstUtcUs",QString::number(epoch)},{"durationS",duration},{"lineIntervalS",dt},{"groundSpacingM",spacing},
             {"midPositionECEFm",QJsonArray{mid.pos.x,mid.pos.y,mid.pos.z}},{"midVelocityMps",QJsonArray{mid.vel.x,mid.vel.y,mid.vel.z}},

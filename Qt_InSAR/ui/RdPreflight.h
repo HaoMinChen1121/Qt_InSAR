@@ -13,12 +13,13 @@ inline QString summary(QJsonObject r){
         lines<<QString("距离系数端点沿用（秒）　首 %1　尾 %2").arg(r["startHoldS"].toDouble()).arg(r["endHoldS"].toDouble());
     if(r.contains("sourceCrop"))lines<<"已启用源裁剪，DEM 使用选区内 9×9 近似定位抽检。";
     auto check=r["inverse"].toObject();
-    lines<<QString("注释反算 RMSE　行 %1　列 %2 像元").arg(check["lineRMSE"].toDouble(),0,'f',4).arg(check["columnRMSE"].toDouble(),0,'f',4);
+    lines<<QString("整景注释反算 RMSE　行 %1　列 %2 像元").arg(check["lineRMSE"].toDouble(),0,'f',4).arg(check["columnRMSE"].toDouble(),0,'f',4);
     auto stats=r["rangeDiagnostics"].toObject(),worst=stats["worst"].toObject();
     lines<<QString("斜距 RMSE %1 m，P95 %2 m，P99 %3 m，超限 %4 点")
         .arg(stats["rmseM"].toDouble()).arg(stats["p95AbsM"].toDouble()).arg(stats["p99AbsM"].toDouble()).arg(stats["overLimit"].toInt())
         <<QString("最大差所在行 %1 列 %2（从 1 开始），最近记录最大差 %3 m")
         .arg(worst["line0"].toInt()+1).arg(worst["pixel0"].toInt()+1).arg(stats["nearestMaxM"].toDouble());
+    if(stats.contains("lastLineOverLimit"))lines<<QString("整景末行超限 %1 点，其他行最大斜距差 %2 m").arg(stats["lastLineOverLimit"].toInt()).arg(stats["nonLastLineMaxM"].toDouble(),0,'f',4);
     if(r.contains("roiGeometry")){
         auto roi=r["roiGeometry"].toObject();
         lines<<QString("整景 %1 · 框选包围网 %2 点，最大列差 %3 像元 · 当前范围 %4")

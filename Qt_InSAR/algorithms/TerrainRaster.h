@@ -46,6 +46,10 @@ class Raster {
     mutable quint64 last=~quint64(0);
     mutable const Tile* recent=nullptr;
     mutable qint64 reads=0;
+    // A worker owns the raster. Keep values, never pointers into evictable tiles.
+    mutable int cellX=-1,cellY=-1;
+    mutable double cell[4]{};
+    mutable unsigned cellMask=0;
     bool same=false;
     const Tile* tile(int x,int y)const {
         const quint64 key=(quint64(y/side)<<32)|quint64(x/side);
@@ -122,6 +126,7 @@ public:
     qint64 loads()const{return reads;}
     size_t resident()const{return tiles.size();}
     bool open(const QString& path,const OGRSpatialReference* map=nullptr){
+        cellX=cellY=-1;index.clear();tiles.clear();recent=nullptr;last=~quint64(0);reads=0;
         GDALAllRegister();
         ds.reset(static_cast<GDALDataset*>(GDALOpen(path.toUtf8().constData(),GA_ReadOnly)));
         if(!ds || ds->GetRasterCount()!=1 || !ds->GetSpatialRef() ||
@@ -201,14 +206,23 @@ public:
         }
         if(!(u>=0 && v>=0 && (cyclic?u<m.w:u<=m.w-1) && v<=m.h-1))return false;
         int i=cyclic?int(u):std::min(int(u),m.w-2),j=std::min(int(v),m.h-2);
+        if(i!=cellX||j!=cellY){
+            cellMask=0;
+            cellX=i;cellY=j;
+        }
         value=0;
         for(int b=0;b<2;++b)for(int a=0;a<2;++a){
             double weight=(a?u-i:1-(u-i))*(b?v-j:1-(v-j));
             if(weight==0)continue;
-            const int column=(i+a)%m.w;
-            const auto t=tile(column,j+b);
-            if(!t)return false;
-            double q=t->z[((j+b)%side)*t->width+column%side];
+            int k=b*2+a;
+            if(!(cellMask&(1u<<k))){
+                int c=(i+a)%m.w;
+                auto t=tile(c,j+b);
+                if(!t)return false;
+                cell[k]=t->z[((j+b)%side)*t->width+c%side];
+                cellMask|=1u<<k;
+            }
+            double q=cell[k];
             if(!std::isfinite(q))return false;
             value+=weight*q;
         }

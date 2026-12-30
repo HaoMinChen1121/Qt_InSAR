@@ -294,6 +294,7 @@
     <ClInclude Include="services\grd\RdPlan.h"><Filter>services\grd</Filter></ClInclude>
     <ClInclude Include="services\grd\RdInverse.h"><Filter>services\grd</Filter></ClInclude>
     <ClInclude Include="services\grd\RdWarp.h"><Filter>services\grd</Filter></ClInclude>
+    <ClInclude Include="services\grd\RdFacet.h"><Filter>services\grd</Filter></ClInclude>
     <ClInclude Include="services\grd\RdCrop.h"><Filter>services\grd</Filter></ClInclude>
   </ItemGroup>
   <!-- services\interferogram -->

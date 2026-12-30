@@ -4,6 +4,10 @@
 #include <stdexcept>
 namespace grd {
 using Values=std::vector<double>;
+// Avoid allocating a QString for every successful per-pixel geometry check.
+template<size_t N> inline void require(bool ok,const char (&msg)[N]){
+    if(!ok)throw std::runtime_error(msg);
+}
 inline void require(bool ok,QString msg){
     if(!ok)throw std::runtime_error(msg.toUtf8().constData());
 }

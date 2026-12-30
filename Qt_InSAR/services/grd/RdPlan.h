@@ -180,6 +180,7 @@ inline QJsonObject plan(const Request& job,Geometry* model=nullptr){
             &&reference["withinOnePixel"].toBool();
     }
     if(model)*model=std::move(geometry);
+    report["layerType"]=b.data["layerType"];
     report["manifest"]=p.manifest;report["band"]=b.path;report["polarization"]=b.pol;
     report["source"]=job.source;report["annotation"]=expected;
     report["orbitSource"]="SAFE annotation Earth Fixed, cubic Hermite";

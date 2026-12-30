@@ -7,7 +7,7 @@ inline tops::Vec ecef(double lon,double lat,double h){
     return {r*std::cos(lon*rad),r*std::sin(lon*rad),(n*(1-e2)+h)*s};
 }
 struct RadarPoint {double col=0,line=0,t=0,range=0;};
-enum class Result {Valid,OutsideZone,MissingHeight,OutsideRadar,NonConvergent,InvalidPower,OutsideCrop,Count};
+enum class Result {Valid,OutsideZone,MissingHeight,OutsideRadar,NonConvergent,InvalidPower,OutsideCrop,InvalidFacet,Count};
 inline Result inverse(const Geometry& g,tops::Vec p,RadarPoint& out,double seed=-1){
     double t=seed>=0&&seed<=g.duration?seed:g.duration*.5;
     for(int i=0;i<12;++i){
