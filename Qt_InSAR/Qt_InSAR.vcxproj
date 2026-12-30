@@ -379,6 +379,7 @@
     <ClInclude Include="services\grd\RdPlan.h" />
     <ClInclude Include="services\grd\RdInverse.h" />
     <ClInclude Include="services\grd\RdWarp.h" />
+    <ClInclude Include="services\grd\RdCrop.h" />
     <ClInclude Include="dataaccess\ISarProduct.h" />
     <ClInclude Include="dataaccess\SarProductFactory.h" />
     <ClInclude Include="dataaccess\BurstInfo.h" />

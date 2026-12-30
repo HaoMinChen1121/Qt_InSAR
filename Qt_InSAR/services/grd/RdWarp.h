@@ -107,6 +107,7 @@ inline QPolygonF perimeter(const Geometry& g){
 inline QString execute(const Warp& job,grd::Progress& progress){
     require(job.threads>=1&&job.threads<=8&&QDir(job.folder).exists()&&!job.folder.isEmpty(),"输出目录或线程数无效");
     require(!job.input.dem.isEmpty(),"请先设为处理地形");
+    require(job.input.crop==QRect()||(!job.strict&&job.window==QRect()),"源裁剪不能与整景严格或目标窗口同时使用");
     Geometry g;
     auto report=plan(job.input,&g);
     require(report["inverse"].toObject()["withinOnePixel"].toBool(),"注释反算残差大于 1 像元，请核查轨道和距离模型");
@@ -186,6 +187,7 @@ inline QString execute(const Warp& job,grd::Progress& progress){
                         }
                         RadarPoint p;
                         auto result=inverse(g,ecef(lon,lat,height),p);
+                        if(result==Result::Valid&&!inCrop(job.input.crop,p.col,p.line))return Result::OutsideCrop;
                         return result==Result::Valid?src.sample(p.col,p.line,job.bilinear,z):result;
                     };
                     for(int j=0;j<bh;++j){
@@ -217,7 +219,7 @@ inline QString execute(const Warp& job,grd::Progress& progress){
         CPLErrorReset();out.reset();flags.reset();
         require(CPLGetLastErrorType()<CE_Failure,"输出文件刷新失败");
         QJsonObject quality;int i=0;
-        for(auto key:{"valid","outsideZoneOrEnvelope","missingHeight","outsideRadar","nonConvergent","invalidSource"})
+        for(auto key:{"valid","outsideZoneOrEnvelope","missingHeight","outsideRadar","nonConvergent","invalidSource","outsideCrop"})
             quality[key]=double(counts[i++]);
         total+=counts[0];
         outputs.append(QJsonObject{{"epsg",code},{"file",power},{"mask",valid},{"width",w},{"height",h},

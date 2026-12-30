@@ -11,6 +11,7 @@ inline QString summary(QJsonObject r){
          <<QString("最大地距闭合差 %1 m　最大注释斜距差 %2 m（非地图精度）").arg(r["maxClosureM"].toDouble(),0,'f',4).arg(r["maxAnnotationSlantResidualM"].toDouble(),0,'f',4);
     if(r["startHoldS"].toDouble()>0||r["endHoldS"].toDouble()>0)
         lines<<QString("距离系数端点沿用（秒）　首 %1　尾 %2").arg(r["startHoldS"].toDouble()).arg(r["endHoldS"].toDouble());
+    if(r.contains("sourceCrop"))lines<<"已启用源裁剪，DEM 使用选区内 9×9 近似定位抽检。";
     auto check=r["inverse"].toObject();
     lines<<QString("注释反算 RMSE　行 %1　列 %2 像元").arg(check["lineRMSE"].toDouble(),0,'f',4).arg(check["columnRMSE"].toDouble(),0,'f',4);
     if(!check["withinOnePixel"].toBool())lines<<"最大反算残差超过 1 像元，禁止执行。";
@@ -24,7 +25,7 @@ inline QString summary(QJsonObject r){
     if(s=="notProvided")lines<<"未关联处理地形，尚未核验高程。";
     else if(s=="blocked")lines<<"高程配置未通过　"+r["issue"].toString();
     else{
-        lines<<QString("DEM 抽检命中 %1 / %2（仅定位点抽检，不保证全域覆盖）").arg(r["demHits"].toInt()).arg(r["tiePoints"].toInt());
+        lines<<QString("DEM 抽检命中 %1 / %2（仅定位点抽检，不保证全域覆盖）").arg(r["demHits"].toInt()).arg(r["demSampleCount"].toInt());
         if(s=="readError")lines<<"DEM 或格网读取错误，禁止继续。";
         else if(s!="allSamplesValid")lines<<"覆盖不完整，请检查 DEM 范围、无效区与格网。";
         if(r.contains("minEllipsoidM"))lines<<QString("抽检椭球高 %1 ～ %2 m").arg(r["minEllipsoidM"].toDouble()).arg(r["maxEllipsoidM"].toDouble());
@@ -35,6 +36,8 @@ inline QString summary(QJsonObject r){
 inline void dialog(QWidget* parent,Request req){
     QDialog d(parent);d.setWindowTitle("Range-Doppler 地形校正预检");d.resize(730,510);
     QFormLayout form(&d);QLineEdit src(req.source);
+    if(req.crop.isValid())form.addRow("源影像裁剪",new QLabel(QString("起始列 %1，行 %2　%3 × %4 像元（含 3 km 规划缓冲）")
+        .arg(req.crop.x()+1).arg(req.crop.y()+1).arg(req.crop.width()).arg(req.crop.height())));
     QPushButton browse("选择…");QHBoxLayout source;source.addWidget(&src);source.addWidget(&browse);
     form.addRow("原始 ZIP / manifest.safe",&source);
     QObject::connect(&browse,&QPushButton::clicked,&d,[&]{

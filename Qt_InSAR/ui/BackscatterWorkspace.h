@@ -100,6 +100,8 @@ class Workspace:public QObject {
         double l=low->value(),h=high->value();
         if(!b.mask&&l>=h){warn("拉伸上限必须大于下限");return;}
         bool original=raw->isChecked()&&!dn.isEmpty();
+        view->boxing->setEnabled(!original&&!b.mask);
+        if(original||b.mask)view->setCrop({});
         map->setEnabled(!original);rd->setEnabled(!original&&!b.mask);filter->setEnabled(!original&&!b.mask&&!p.metadata.contains("speckle"));
         view->powerStyle(!original&&!b.mask,db,db?l:std::pow(10.,l/10),db?h:std::pow(10.,h/10));
         view->alignTo(active);view->load(original?dn:b.path);
@@ -109,6 +111,7 @@ class Workspace:public QObject {
     }
     void select(QString path,int k){
         if(!products.contains(path)||k<0||k>=products[path].bands.size())return;
+        if(active!=path||index!=k)view->setCrop({});
         active=path;index=k;dn.clear();
         const auto& b=products[path].bands[k];
         auto prev=states.value(path);auto stats=b.data["stats"].toObject();
@@ -149,9 +152,20 @@ public:
     Workspace(LayerPanel* l,QTabWidget* t,QDockWidget* d):QObject(l),layers(l),tabs(t),dock(d){
         page=new QWidget(t);page->hide();page->setObjectName("backscatterPage");
         auto layout=new QVBoxLayout(page);auto bar=new QHBoxLayout;
-        title=new QLabel;title->setTextFormat(Qt::PlainText);layout->addWidget(title);layout->addLayout(bar);
+        auto top=new QHBoxLayout;layout->addLayout(top);
+        title=new QLabel;title->setTextFormat(Qt::PlainText);top->addWidget(title);layout->addLayout(bar);
         status=new QLabel;status->setTextFormat(Qt::PlainText);
         view=new radarPreview::View(status,nullptr);
+        view->boxing=new QPushButton("框选裁剪");view->boxing->setCheckable(true);
+        auto clearCrop=new QPushButton("清除选区");clearCrop->setEnabled(false);
+        auto sizeLabel=new QLabel;
+        top->addWidget(view->boxing);top->addWidget(clearCrop);top->addWidget(sizeLabel);top->addStretch();
+        view->boxing->setToolTip("在原始地距图上按住左键拖框，再点击地形校正预检");
+        view->onCrop=[this,clearCrop,sizeLabel](QRect r){
+            view->boxing->setChecked(false);clearCrop->setEnabled(r.isValid());
+            sizeLabel->setText(r.isValid()?QString("列 %1　行 %2　%3 × %4　仅校正框内").arg(r.x()+1).arg(r.y()+1).arg(r.width()).arg(r.height()):QString());
+        };
+        connect(clearCrop,&QPushButton::clicked,this,[this]{view->setCrop({});});
         layout->addWidget(view,1);layout->addWidget(status);
         mode=new QComboBox;mode->addItems({"dB","线性功率"});bar->addWidget(mode);
         bar->addWidget(new QLabel("拉伸范围（dB）"));
@@ -183,7 +197,8 @@ public:
             if(active.isEmpty())return;
             const auto& p=products[active];
             grdrd::Request req;
-            req.manifest=p.manifest;req.bandPath=p.bands[index].path;
+            if(view->boxing->isChecked()){QMessageBox::information(view,"框选裁剪","请先在影像内按住左键拖框，或取消框选模式");return;}
+            req.crop=view->crop;req.manifest=p.manifest;req.bandPath=p.bands[index].path;
             req.source=p.metadata["sourcePath"].toString();
             if(terrainForPlan)terrainForPlan(req);
             grdrd::dialog(page,req);
@@ -213,7 +228,7 @@ public:
             products.remove(path);states.remove(path);
             if(active!=path)return;
             active.clear();tabs->removeTab(tabs->indexOf(page));dock->hide();info->clear();chart->clear();
-            view->releaseBand();dn.clear();
+            view->setCrop({});view->releaseBand();dn.clear();
         });
         connect(tabs,&QTabWidget::currentChanged,this,[this](int){
             if(tabs->currentWidget()==page&&!active.isEmpty()){dock->show();dock->raise();}

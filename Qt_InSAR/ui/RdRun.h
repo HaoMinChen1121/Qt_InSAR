@@ -16,6 +16,9 @@ inline void runDialog(QWidget* parent,const Request& request,const QJsonObject& 
     QComboBox method,area,zone;
     method.addItems({"双线性（有效邻域）","最近邻"});
     area.addItems({"有效覆盖，缺高程写 NoData","整景严格检查","局部窗口（单分带）"});
+    if(request.crop.isValid()){
+        area.clear();area.addItem("源影像框选，缺高程写 NoData");
+    }
     zone.addItem("全部规划分带",0);
     for(auto entry:report["grids"].toArray()){
         auto t=entry.toObject();int epsg=t["epsg"].toInt();
@@ -27,6 +30,10 @@ inline void runDialog(QWidget* parent,const Request& request,const QJsonObject& 
     QHBoxLayout window;
     for(auto s:{&x,&y,&w,&h}){s->setRange(1,10000000);window.addWidget(s);}
     form.addRow("起始列、行、宽、高（从 1 开始）",&window);
+    if(request.crop.isValid()){
+        for(auto s:{&x,&y,&w,&h})s->hide();
+        if(auto label=form.labelForField(&window))label->hide();
+    }
     auto reset=[&]{
         bool local=area.currentIndex()==2;
         zone.setEnabled(area.currentIndex()!=1);

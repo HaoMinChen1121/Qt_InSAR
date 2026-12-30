@@ -159,6 +159,12 @@ class View:public QGraphicsView{
         scale(target/s,target/s);
     }
 public:
+    QRect crop;
+    std::function<void(QRect)> onCrop;
+    void setCrop(QRect r){
+        crop=r;viewport()->update();
+        if(onCrop)onCrop(r);
+    }
     QPushButton *boxing=nullptr,*aspect=nullptr,*modes=nullptr,*overlap=nullptr;
     void controls(QHBoxLayout* row){
         aspect=new QPushButton("按采样间距");aspect->setCheckable(true);aspect->setChecked(true);
@@ -298,6 +304,10 @@ protected:
         }
     }
     void drawForeground(QPainter* p,const QRectF&)override{
+        if(ds&&onCrop&&crop.isValid()){
+            p->save();p->setPen(QPen(QColor("#ffd54f"),0));p->setBrush(QColor(255,210,30,28));
+            p->drawRect(QRectF(crop));p->restore();
+        }
         if(!ds||stackRows.isEmpty())return;
         p->save();p->resetTransform();
         int left=qMax(3,mapFromScene(0,0).x()+4);
@@ -329,6 +339,10 @@ protected:
         if(box.isVisible()){
             box.hide();boxing->setChecked(false);
             auto a=mapToScene(box.geometry()).boundingRect().intersected(sceneRect());
+            if(onCrop){
+                if(box.width()>5&&box.height()>5&&!a.isEmpty())setCrop(a.toAlignedRect().intersected(QRect(0,0,w,h)));
+                return;
+            }
             if(box.width()>5&&box.height()>5&&!a.isEmpty()){full=false;fitRect(a);}
             return;
         }

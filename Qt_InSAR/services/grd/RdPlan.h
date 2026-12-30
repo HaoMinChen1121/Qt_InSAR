@@ -1,5 +1,6 @@
 #pragma once
 #include "RdInverse.h"
+#include "RdCrop.h"
 namespace grdrd {
 // Each zone gets a conservative rectangle. Pixels outside the zone and actual
 // radar footprint must be masked by the future inverse mapping stage.
@@ -39,12 +40,24 @@ struct Request {
     QString manifest,bandPath,source,dem;
     TerrainProfile profile;
     double step=10;
+    QRect crop;
 };
 inline QJsonObject inspect(const Geometry& g,const Request& job){
     QJsonObject report=g.check();
     report["stage"]="preflight";report["terrainCorrected"]=false;
     report["version"]=INSAR_VERSION;report["pixelSizeM"]=job.step;
-    report["grids"]=grids(g.extent,job.step);
+    std::vector<spatial::XY> samples;
+    if(job.crop==QRect()){
+        report["grids"]=grids(g.extent,job.step);
+        for(auto p:g.points)samples.push_back({p.lon,p.lat});
+    }else{
+        auto c=cropPlan(g,job.crop);
+        samples=std::move(c.samples);
+        report["grids"]=grids(c.extent,job.step);
+        report["sourceCrop"]=QJsonObject{{"column0",job.crop.x()},{"line0",job.crop.y()},
+            {"width",job.crop.width()},{"height",job.crop.height()},{"bufferM",3000}};
+    }
+    report["demSampleCount"]=int(samples.size());
     report["dem"]=job.dem;report["demStatus"]="notProvided";
     if(job.dem.isEmpty())return report;
     OGRSpatialReference geo;
@@ -57,15 +70,15 @@ inline QJsonObject inspect(const Geometry& g,const Request& job){
         return report;
     }
     int good=0;double lo=1e10,hi=-1e10;
-    for(auto point:g.points){
+    for(auto point:samples){
         double h=0;
-        if(!dem.mapHeight(point.lon,point.lat,h))continue;
+        if(!dem.mapHeight(point.x,point.y,h))continue;
         ++good;lo=std::min(lo,h);hi=std::max(hi,h);
     }
     auto stats=dem.report();
     report["terrain"]=stats;report["demHits"]=good;
     report["demStatus"]=stats["ioError"].toBool()?"readError":!good?"noOverlapAtSamples":
-        good==int(g.points.size())?"allSamplesValid":"partial";
+        good==int(samples.size())?"allSamplesValid":"partial";
     if(good){report["minEllipsoidM"]=lo;report["maxEllipsoidM"]=hi;}
     return report;
 }
