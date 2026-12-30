@@ -273,6 +273,7 @@
     <ClInclude Include="ui\GrdWorkbench.h" />
     <ClInclude Include="ui\BackscatterWorkspace.h" />
     <ClInclude Include="ui\SpeckleDialog.h" />
+    <ClInclude Include="ui\RdPreflight.h" />
     <ClInclude Include="IconManager.h" />
     <ClInclude Include="icons6528\InsarIcon.h" />
     <ClInclude Include="algorithms\RadarGeocode.h" />
@@ -373,6 +374,8 @@
     <ClInclude Include="services\grd\GrdProcess.h" />
     <ClInclude Include="services\grd\BackscatterProduct.h" />
     <ClInclude Include="services\grd\Speckle.h" />
+    <ClInclude Include="services\grd\RdGeometry.h" />
+    <ClInclude Include="services\grd\RdPlan.h" />
     <ClInclude Include="dataaccess\ISarProduct.h" />
     <ClInclude Include="dataaccess\SarProductFactory.h" />
     <ClInclude Include="dataaccess\BurstInfo.h" />

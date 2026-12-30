@@ -1,0 +1,83 @@
+#pragma once
+#include <QLineEdit>
+#include "services/grd/RdPlan.h"
+#include "ui/GrdWorkbench.h"
+#include <QPlainTextEdit>
+#include <QDoubleSpinBox>
+namespace grdrd {
+inline QString summary(QJsonObject r){
+    QStringList lines;
+    lines<<QString("轨道向量 %1　距离转换记录 %2　定位点 %3").arg(r["orbitCount"].toInt()).arg(r["conversionCount"].toInt()).arg(r["tiePoints"].toInt())
+         <<QString("最大地距闭合差 %1 m　最大注释斜距差 %2 m（非地图精度）").arg(r["maxClosureM"].toDouble(),0,'f',4).arg(r["maxAnnotationSlantResidualM"].toDouble(),0,'f',4);
+    if(r["startHoldS"].toDouble()>0||r["endHoldS"].toDouble()>0)
+        lines<<QString("距离系数端点沿用（秒）　首 %1　尾 %2").arg(r["startHoldS"].toDouble()).arg(r["endHoldS"].toDouble());
+    auto tiles=r["grids"].toArray();
+    if(tiles.size()>1)lines<<"场景跨 UTM 分带，已分区规划。";
+    for(auto item:tiles){
+        auto t=item.toObject();
+        lines<<QString("EPSG:%1　%2 × %3　间距 %4 m").arg(t["epsg"].toInt()).arg(t["width"].toInt()).arg(t["height"].toInt()).arg(r["pixelSizeM"].toDouble());
+    }
+    auto s=r["demStatus"].toString();
+    if(s=="notProvided")lines<<"未关联处理地形，尚未核验高程。";
+    else if(s=="blocked")lines<<"高程配置未通过　"+r["issue"].toString();
+    else{
+        lines<<QString("DEM 抽检命中 %1 / %2（仅定位点抽检，不保证全域覆盖）").arg(r["demHits"].toInt()).arg(r["tiePoints"].toInt());
+        if(s=="readError")lines<<"DEM 或格网读取错误，禁止继续。";
+        else if(s!="allSamplesValid")lines<<"覆盖不完整，请检查 DEM 范围、无效区与格网。";
+        if(r.contains("minEllipsoidM"))lines<<QString("抽检椭球高 %1 ～ %2 m").arg(r["minEllipsoidM"].toDouble()).arg(r["maxEllipsoidM"].toDouble());
+    }
+    lines<<"仅预检，未生成地形校正影像。";
+    return lines.join("\n");
+}
+inline void dialog(QWidget* parent,Request req){
+    QDialog d(parent);d.setWindowTitle("Range-Doppler 地形校正预检");d.resize(730,510);
+    QFormLayout form(&d);QLineEdit src(req.source);
+    QPushButton browse("选择…");QHBoxLayout source;source.addWidget(&src);source.addWidget(&browse);
+    form.addRow("原始 ZIP / manifest.safe",&source);
+    QObject::connect(&browse,&QPushButton::clicked,&d,[&]{
+        auto path=QFileDialog::getOpenFileName(&d,"关联同景 GRD",{},"Sentinel-1 (*.zip manifest.safe)");
+        if(!path.isEmpty())src.setText(path);
+    });
+    QLineEdit dem(req.dem);dem.setReadOnly(true);dem.setPlaceholderText("未关联，可先在 DEM / DSM 页设为处理地形");
+    form.addRow("当前处理地形",&dem);
+    QDoubleSpinBox step;step.setRange(1,1000);step.setValue(req.step);step.setSuffix(" m");
+    form.addRow("目标间距",&step);
+    QPlainTextEdit output;output.setReadOnly(true);form.addRow(&output);
+    QHBoxLayout actions;QPushButton run("开始预检"),save("导出 JSON"),close("关闭");
+    for(auto b:{&run,&save,&close})actions.addWidget(b);
+    form.addRow(&actions);save.setEnabled(false);
+    QJsonObject report;
+
+    auto dirty=[&]{save.setEnabled(false);output.clear();};
+    QObject::connect(&src,&QLineEdit::textChanged,&d,dirty);
+    QObject::connect(&step,QOverload<double>::of(&QDoubleSpinBox::valueChanged),&d,dirty);
+    QObject::connect(&close,&QPushButton::clicked,&d,&QDialog::reject);
+    QObject::connect(&run,&QPushButton::clicked,&d,[&]{
+        req.source=src.text().trimmed();req.step=step.value();
+        if(!QFileInfo(req.source).isFile()){output.setPlainText("请选择本地同景 ZIP 或 manifest.safe");return;}
+        dirty();output.setPlainText("正在核验轨道、距离模型、DEM 与目标格网…");
+        for(QWidget* w:QList<QWidget*>{&src,&step,&browse,&run})w->setEnabled(false);
+        auto watcher=new QFutureWatcher<QJsonObject>(parent);
+        QObject::connect(watcher,&QFutureWatcher<QJsonObject>::finished,watcher,&QObject::deleteLater);
+        QObject::connect(watcher,&QFutureWatcher<QJsonObject>::finished,&d,[&,watcher]{
+            for(QWidget* w:QList<QWidget*>{&src,&step,&browse,&run})w->setEnabled(true);
+            report=watcher->result();
+            if(report.contains("error")){output.setPlainText("预检失败　"+report["error"].toString());return;}
+            output.setPlainText(summary(report)+"\n\n"+QString::fromUtf8(QJsonDocument(report).toJson()));
+            save.setEnabled(true);
+        });
+        watcher->setFuture(QtConcurrent::run([req]()->QJsonObject{
+            try{return plan(req);}
+            catch(const std::exception& e){return {{"error",QString::fromUtf8(e.what())}};}
+            catch(...){return {{"error","预检异常"}};}
+        }));
+    });
+    QObject::connect(&save,&QPushButton::clicked,&d,[&]{
+        auto f=QFileDialog::getSaveFileName(&d,"保存预检报告","rd_preflight.json","JSON (*.json)");
+        if(f.isEmpty())return;
+        if(!f.endsWith(".json",Qt::CaseInsensitive))f+=".json";
+        try{grd::save(f,report);}catch(const std::exception& e){QMessageBox::warning(&d,"保存失败",QString::fromUtf8(e.what()));}
+    });
+    d.exec();
+}
+}

@@ -11,6 +11,7 @@
 #include <QDesktopServices>
 #include <QUrl>
 #include "ui/SpeckleDialog.h"
+#include "ui/RdPreflight.h"
 
 namespace backscatter {
 class Workspace:public QObject {
@@ -23,7 +24,7 @@ class Workspace:public QObject {
     radarPreview::View* view;
     QComboBox* mode;
     QDoubleSpinBox *low,*high;
-    QPushButton *raw,*map,*filter;
+    QPushButton *raw,*map,*filter,*rd;
     QMap<QString,Product> products;
     QMap<QString,QJsonObject> states;
     QString active;
@@ -99,7 +100,7 @@ class Workspace:public QObject {
         double l=low->value(),h=high->value();
         if(!b.mask&&l>=h){warn("拉伸上限必须大于下限");return;}
         bool original=raw->isChecked()&&!dn.isEmpty();
-        map->setEnabled(!original);filter->setEnabled(!original&&!b.mask&&!p.metadata.contains("speckle"));
+        map->setEnabled(!original);rd->setEnabled(!original&&!b.mask);filter->setEnabled(!original&&!b.mask&&!p.metadata.contains("speckle"));
         view->powerStyle(!original&&!b.mask,db,db?l:std::pow(10.,l/10),db?h:std::pow(10.,h/10));
         view->alignTo(active);view->load(original?dn:b.path);
         title->setText(p.caption+"   "+b.pol+" · "+(original?"原始 DN":b.caption)+"    |    原始地距格网 · 未地形校正");
@@ -144,6 +145,7 @@ class Workspace:public QObject {
     }
 public:
     std::function<void(QString,QString)> showMap;
+    std::function<void(grdrd::Request&)> terrainForPlan;
     Workspace(LayerPanel* l,QTabWidget* t,QDockWidget* d):QObject(l),layers(l),tabs(t),dock(d){
         page=new QWidget(t);page->hide();page->setObjectName("backscatterPage");
         auto layout=new QVBoxLayout(page);auto bar=new QHBoxLayout;
@@ -176,6 +178,15 @@ public:
             auto p=products.value(active);
             auto file=speckle::dialog(page,p,p.bands[index]);
             if(!file.isEmpty())open(file);
+        });
+        rd=button("地形校正预检",[this]{
+            if(active.isEmpty())return;
+            const auto& p=products[active];
+            grdrd::Request req;
+            req.manifest=p.manifest;req.bandPath=p.bands[index].path;
+            req.source=p.metadata["sourcePath"].toString();
+            if(terrainForPlan)terrainForPlan(req);
+            grdrd::dialog(page,req);
         });
         button("快速预览",[this]{if(!active.isEmpty())grd::preview(page,active);});bar->addStretch();
         connect(mode,&QComboBox::currentTextChanged,this,[this]{render();});

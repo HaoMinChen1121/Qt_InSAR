@@ -57,6 +57,8 @@ public:
     void showOutputGrid(const QString& file,const QJsonObject& report);
     void editTerrainHeight(QString path);
     void exportTerrainHeight(QString path);
+    QString processingTerrainPath() const {return mIfgParams.demPath;}
+    TerrainProfile processingTerrainProfile() const {return mIfgParams.terrainProfile;}
     void setActiveTerrain(const QString& path,const QString& caption=QString());
     void clearPhaseMetadata();
     bool showPhaseMetadata(const QString& path);

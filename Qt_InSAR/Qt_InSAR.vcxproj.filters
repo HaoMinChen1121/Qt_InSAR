@@ -282,6 +282,8 @@
     <ClInclude Include="services\grd\GrdProcess.h"><Filter>services\grd</Filter></ClInclude>
     <ClInclude Include="services\grd\BackscatterProduct.h"><Filter>services\grd</Filter></ClInclude>
     <ClInclude Include="services\grd\Speckle.h"><Filter>services\grd</Filter></ClInclude>
+    <ClInclude Include="services\grd\RdGeometry.h"><Filter>services\grd</Filter></ClInclude>
+    <ClInclude Include="services\grd\RdPlan.h"><Filter>services\grd</Filter></ClInclude>
   </ItemGroup>
   <!-- services\interferogram -->
   <ItemGroup>
@@ -385,6 +387,7 @@
     <ClInclude Include="ui\GrdWorkbench.h"><Filter>ui</Filter></ClInclude>
     <ClInclude Include="ui\BackscatterWorkspace.h"><Filter>ui</Filter></ClInclude>
     <ClInclude Include="ui\SpeckleDialog.h"><Filter>ui</Filter></ClInclude>
+    <ClInclude Include="ui\RdPreflight.h"><Filter>ui</Filter></ClInclude>
   </ItemGroup>
   <!-- ui\BurstExtract -->
   <ItemGroup>

@@ -357,6 +357,10 @@ void ApplicationController::wireConnections()
         if(auto sar=mMainWindow->findChild<QDockWidget*>("SarMetadataDock"))mMainWindow->tabifyDockWidget(sar,dock);
         dock->hide();
         mBackscatter=new backscatter::Workspace(layerPanel,tabs,dock);
+        mBackscatter->terrainForPlan=[this](grdrd::Request& req){
+            req.dem=mMainWindow->processingTerrainPath();
+            req.profile=mMainWindow->processingTerrainProfile();
+        };
         mBackscatter->showMap=[this,layerPanel,tabs](QString file,QString title){
             auto project=QgsProject::instance();
             auto focus=[&](QgsMapLayer* l){
