@@ -39,6 +39,7 @@ inline bool show(QTreeWidget* panel,QString path,QString manifest){
         auto item=new QTreeWidgetItem(group,QStringList{key,value});
         item->setToolTip(1,value);
     };
+    if(QFileInfo(path).fileName().startsWith("RD_TEST_"))add("仅供试算","几何核查未通过，禁止量测");
     add("波段",b["polarization"].toString()+" · "+b["layerType"].toString());
     add("地图坐标系","EPSG:"+QString::number(b["epsg"].toInt()));
     add("存储单位","线性功率");

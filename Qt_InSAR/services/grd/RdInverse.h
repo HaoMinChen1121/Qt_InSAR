@@ -28,12 +28,14 @@ inline Result inverse(const Geometry& g,tops::Vec p,RadarPoint& out){
     return Result::NonConvergent;
 }
 // Validate against the annotated ellipsoid heights, independently of the selected DEM.
-inline QJsonObject residuals(const Geometry& g){
+inline QJsonObject residuals(const Geometry& g,bool annotationOnly=false){
     double lc=0,cc=0,lmax=0,cmax=0,tmax=0;
     int n=0;
     for(auto p:g.points){
         RadarPoint a;
         require(inverse(g,ecef(p.lon,p.lat,p.height),a)==Result::Valid,"注释定位点反算失败");
+        // XML diagnostic only. Never apply discrete record switches to the image.
+        if(annotationOnly)a.col=g.nearestRecord(p.t).eval(a.range,false)/g.spacing;
         double dl=a.line-p.line,dc=a.col-p.col;
         lc+=dl*dl;cc+=dc*dc;++n;
         lmax=std::max(lmax,std::abs(dl));cmax=std::max(cmax,std::abs(dc));

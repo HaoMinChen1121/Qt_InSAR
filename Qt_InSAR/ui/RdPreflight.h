@@ -14,7 +14,15 @@ inline QString summary(QJsonObject r){
     if(r.contains("sourceCrop"))lines<<"已启用源裁剪，DEM 使用选区内 9×9 近似定位抽检。";
     auto check=r["inverse"].toObject();
     lines<<QString("注释反算 RMSE　行 %1　列 %2 像元").arg(check["lineRMSE"].toDouble(),0,'f',4).arg(check["columnRMSE"].toDouble(),0,'f',4);
-    if(!check["withinOnePixel"].toBool())lines<<"最大反算残差超过 1 像元，禁止执行。";
+    auto stats=r["rangeDiagnostics"].toObject(),worst=stats["worst"].toObject();
+    lines<<QString("斜距 RMSE %1 m，P95 %2 m，P99 %3 m，超限 %4 点")
+        .arg(stats["rmseM"].toDouble()).arg(stats["p95AbsM"].toDouble()).arg(stats["p99AbsM"].toDouble()).arg(stats["overLimit"].toInt())
+        <<QString("最大差所在行 %1 列 %2（从 1 开始），最近记录最大差 %3 m")
+        .arg(worst["line0"].toInt()+1).arg(worst["pixel0"].toInt()+1).arg(stats["nearestMaxM"].toDouble());
+    if(!r["geometryPassed"].toBool()){
+        lines<<"几何核查超限，禁止正式输出。可导出 JSON 查看逐点结果。";
+        if(r["diagnosticEligible"].toBool())lines<<"当前框选区可试算，仅供流程测试。";
+    }
     auto tiles=r["grids"].toArray();
     if(tiles.size()>1)lines<<"场景跨 UTM 分带，已分区规划。";
     for(auto item:tiles){
@@ -68,11 +76,13 @@ inline void dialog(QWidget* parent,Request req){
         QObject::connect(watcher,&QFutureWatcher<QJsonObject>::finished,&d,[&,watcher]{
             for(QWidget* w:QList<QWidget*>{&src,&step,&browse,&run})w->setEnabled(true);
             report=watcher->result();
-            if(report.contains("error")){output.setPlainText("预检失败　"+report["error"].toString());return;}
+            if(report.contains("error")){save.setEnabled(true);output.setPlainText("预检失败　"+report["error"].toString());return;}
             output.setPlainText(summary(report)+"\n\n"+QString::fromUtf8(QJsonDocument(report).toJson()));
             save.setEnabled(true);
             auto status=report["demStatus"].toString();
-            warp.setEnabled(!req.dem.isEmpty()&&status!="blocked"&&status!="readError"&&report["inverse"].toObject()["withinOnePixel"].toBool());
+            bool trial=report["diagnosticEligible"].toBool();
+            warp.setText(trial?"仅框选试算…":"执行地形校正…");
+            warp.setEnabled(!req.dem.isEmpty()&&status!="blocked"&&status!="readError"&&(trial||report["geometryPassed"].toBool()));
         });
         watcher->setFuture(QtConcurrent::run([req]()->QJsonObject{
             try{return plan(req);}
@@ -80,7 +90,12 @@ inline void dialog(QWidget* parent,Request req){
             catch(...){return {{"error","预检异常"}};}
         }));
     });
-    QObject::connect(&warp,&QPushButton::clicked,&d,[&]{runDialog(&d,req,report);});
+    QObject::connect(&warp,&QPushButton::clicked,&d,[&]{
+        auto selected=req;
+        selected.diagnosticCrop=report["diagnosticEligible"].toBool();
+        if(selected.diagnosticCrop&&QMessageBox::warning(&d,"几何核查未通过","仅测试框选流程，结果不可用于精确定位或量测。继续？",QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+        runDialog(&d,selected,report);
+    });
     QObject::connect(&save,&QPushButton::clicked,&d,[&]{
         auto f=QFileDialog::getSaveFileName(&d,"保存预检报告","rd_preflight.json","JSON (*.json)");
         if(f.isEmpty())return;

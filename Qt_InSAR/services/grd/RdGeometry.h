@@ -116,13 +116,29 @@ struct Geometry {
         require(corners.size()==4,"定位网缺少影像角点");
         return g;
     }
+    const Conversion& nearestRecord(double t)const{
+        int i=interval(conversions,t);
+        return conversions[i+(t-conversions[i].t>conversions[i+1].t-t)];
+    }
     QJsonObject check()const{
         auto mid=state(duration*.5);
-        double closure=0,err=0;
+        double closure=0,err=0,sum=0,sq=0,nearMax=0;
+        std::vector<double> errors;
+        QJsonArray details;
+        QJsonObject worst;
+        int over=0;
         for(auto p:points){
             double x=p.col*spacing;
             double s=distance(p.t,x,true);
-            err=std::max(err,std::abs(s-p.slant));
+            auto& rec=nearestRecord(p.t);
+            double delta=s-p.slant,absErr=std::abs(delta),nr=rec.eval(x,true)-p.slant;
+            nearMax=std::max(nearMax,std::abs(nr));
+            errors.push_back(absErr);sum+=delta;sq+=delta*delta;
+            if(absErr>=spacing)++over;
+            QJsonObject item{{"line0",p.line},{"pixel0",p.col},{"longitude",p.lon},{"latitude",p.lat},
+                {"timeS",p.t},{"nearestRecordS",rec.t},{"linearMinusXmlM",delta},{"nearestMinusXmlM",nr}};
+            details.append(item);
+            if(worst.isEmpty()||absErr>err){worst=item;err=absErr;}
             closure=std::max(closure,std::abs(distance(p.t,s,false)-x));
         }
         for(double t:{0.,duration*.5,duration}){
@@ -132,8 +148,13 @@ struct Geometry {
                 require(s>prev,"地距至斜距非单调");prev=s;
             }
         }
-        require(closure<spacing&&err<spacing,QString("距离核查超限，闭合 %1 m，定位点残差 %2 m").arg(closure).arg(err));
-        return {{"orbitCount",int(orbit.size())},{"conversionCount",int(conversions.size())},{"tiePoints",int(points.size())},
+        require(!errors.empty(),"缺少距离核查点");
+        std::sort(errors.begin(),errors.end());
+        auto pct=[&](double q){return errors[size_t(std::ceil(q*errors.size()))-1];};
+        QJsonObject stats{{"signedMeanM",sum/errors.size()},{"rmseM",std::sqrt(sq/errors.size())},
+            {"p95AbsM",pct(.95)},{"p99AbsM",pct(.99)},{"overLimit",over},{"worst",worst},
+            {"nearestMaxM",nearMax},{"points",details}};
+        return {{"rangeDiagnostics",stats},{"rangePassed",closure<spacing&&err<spacing},{"orbitCount",int(orbit.size())},{"conversionCount",int(conversions.size())},{"tiePoints",int(points.size())},
             {"firstUtcUs",QString::number(epoch)},{"durationS",duration},{"lineIntervalS",dt},{"groundSpacingM",spacing},
             {"midPositionECEFm",QJsonArray{mid.pos.x,mid.pos.y,mid.pos.z}},{"midVelocityMps",QJsonArray{mid.vel.x,mid.vel.y,mid.vel.z}},
             {"startHoldS",std::max(0.,conversions.front().t)},{"endHoldS",std::max(0.,duration-conversions.back().t)},

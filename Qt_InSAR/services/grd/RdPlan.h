@@ -41,6 +41,7 @@ struct Request {
     TerrainProfile profile;
     double step=10;
     QRect crop;
+    bool diagnosticCrop=false;
 };
 inline QJsonObject inspect(const Geometry& g,const Request& job){
     QJsonObject report=g.check();
@@ -107,6 +108,29 @@ inline QJsonObject plan(const Request& job,Geometry* model=nullptr){
     auto geometry=Geometry::read(inv.safeRoot+"/annotation/"+expected,b.pol,b.data["width"].toInt(),b.data["height"].toInt());
     auto report=inspect(geometry,job);
     report["inverse"]=residuals(geometry);
+    auto invCheck=report["inverse"].toObject();
+    bool passed=report["rangePassed"].toBool()&&invCheck["withinOnePixel"].toBool();
+    report["geometryPassed"]=passed;
+    report["diagnosticEligible"]=false;
+    if(!passed){
+        auto reference=residuals(geometry,true);
+        report["recordInverse"]=reference;
+        const auto stats=report["rangeDiagnostics"].toObject();
+        const auto last=geometry.height-1;
+        bool endOnly=stats["overLimit"].toInt()>0 && job.crop.isValid()
+            && job.crop.bottom()<last-1 && invCheck["maxLine"].toDouble()<=1;
+        int previous=-1;
+        for(auto point:geometry.points){
+            if(point.line<last)previous=std::max(previous,point.line);
+        }
+        for(auto item:stats["points"].toArray()){
+            auto row=item.toObject();
+            if(row["line0"].toInt()!=last&&std::abs(row["linearMinusXmlM"].toDouble())>=geometry.spacing)endOnly=false;
+        }
+        report["diagnosticEligible"]=endOnly&&job.crop.bottom()<=previous
+            &&report["maxClosureM"].toDouble()<geometry.spacing&&stats["nearestMaxM"].toDouble()<0.01
+            &&reference["withinOnePixel"].toBool();
+    }
     if(model)*model=std::move(geometry);
     report["manifest"]=p.manifest;report["band"]=b.path;report["polarization"]=b.pol;
     report["source"]=job.source;report["annotation"]=expected;

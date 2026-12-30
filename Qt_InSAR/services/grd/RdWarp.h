@@ -111,7 +111,9 @@ inline QString execute(const Warp& job,grd::Progress& progress){
     require(job.input.crop==QRect()||(!job.strict&&job.window==QRect()),"源裁剪不能与整景严格或目标窗口同时使用");
     Geometry g;
     auto report=plan(job.input,&g);
-    require(report["inverse"].toObject()["withinOnePixel"].toBool(),"注释反算残差大于 1 像元，请核查轨道和距离模型");
+    const bool trial=!report["geometryPassed"].toBool();
+    require(!trial||(job.input.diagnosticCrop&&report["diagnosticEligible"].toBool()),"几何核查超限，禁止正式输出");
+    report["diagnosticOnly"]=trial;
     auto status=report["demStatus"].toString();
     require(status!="blocked"&&status!="readError","处理地形不可用，请检查预检报告");
     require(!job.strict||status=="allSamplesValid","严格模式要求全部注释点高程有效");
@@ -146,7 +148,7 @@ inline QString execute(const Warp& job,grd::Progress& progress){
         double south=tile["south"].toDouble(),north=tile["north"].toDouble();
         OGRSpatialReference dst;
         require(dst.importFromEPSG(code)==OGRERR_NONE,"无法建立输出 CRS");
-        QString base="RD_"+report["polarization"].toString()+"_"+QString::number(code);
+        QString base=QString(trial?"RD_TEST_":"RD_")+report["polarization"].toString()+"_"+QString::number(code);
         QString power=base+".tif",valid=base+"_valid.tif";
         auto out=output(tmp.filePath(power),w,h,gt,dst,false);
         auto flags=output(tmp.filePath(valid),w,h,gt,dst,true);
@@ -252,7 +254,7 @@ inline QString execute(const Warp& job,grd::Progress& progress){
     manifest["sourceMaster"]=QFileInfo(job.input.source).fileName();
     provenance::stamp(QDir(tmp.path()),manifest,"GRDTerrainCorrected",job.input.manifest,false);
     grd::save(tmp.filePath("terrain_corrected.qsar"),manifest);
-    auto dest=QDir(job.folder).absoluteFilePath("GRD_RD_"+QUuid::createUuid().toString(QUuid::WithoutBraces));
+    auto dest=QDir(job.folder).absoluteFilePath(QString(trial?"GRD_RD_TEST_":"GRD_RD_")+QUuid::createUuid().toString(QUuid::WithoutBraces));
     require(!progress.cancel,"已取消");
     require(QDir().rename(tmp.path(),dest),"无法提交地形校正目录");
     tmp.setAutoRemove(false);progress.percent=100;return dest;
