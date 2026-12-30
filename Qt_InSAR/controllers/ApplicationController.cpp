@@ -675,7 +675,7 @@ void ApplicationController::wireConnections()
         if(initial || (!newLayers.isEmpty() && (firstLoad||canvas->extent().isEmpty())))canvas->zoomToFullExtent();
         for(auto layer:newLayers){
             auto path=layer->customProperty("phaseReportSource").toString();
-            if(!hidden647.contains(path)&&mMainWindow->showPhaseMetadata(path)){
+            if(!hidden647.contains(path)&&mMainWindow->showPhaseMetadata(path,layer->customProperty("projectSource").toString())){
                 layerPanel->activateMap(layer->id());
  if(QFileInfo(path).dir().exists("asfdiagnostic.qsar")&&mMainWindow->openAsf)mMainWindow->openAsf(QFileInfo(path).absolutePath());
  break;
@@ -867,7 +867,7 @@ void ApplicationController::wireConnections()
             mMainWindow->showTerrainTab(true);
             return;
         }
-        if(mMainWindow->showPhaseMetadata(layer->customProperty("phaseReportSource").toString()))return;
+        if(mMainWindow->showPhaseMetadata(layer->customProperty("phaseReportSource").toString(),layer->customProperty("projectSource").toString()))return;
         displaySar(layer->customProperty("sarSource").toString(),layer->customProperty("phaseReportSource").toString());
     });
 }

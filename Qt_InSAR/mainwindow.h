@@ -61,7 +61,7 @@ public:
     TerrainProfile processingTerrainProfile() const {return mIfgParams.terrainProfile;}
     void setActiveTerrain(const QString& path,const QString& caption=QString());
     void clearPhaseMetadata();
-    bool showPhaseMetadata(const QString& path);
+    bool showPhaseMetadata(const QString& path,const QString& productManifest = QString());
     void showTerrainTab(bool terrain);
     SarMetadataPanel* sarMetadataPanel() const { return mSarMetadataPanel; }
 

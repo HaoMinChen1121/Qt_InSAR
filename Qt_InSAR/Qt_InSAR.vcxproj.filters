@@ -401,6 +401,7 @@
     <ClInclude Include="ui\RdRun.h"><Filter>ui</Filter></ClInclude>
     <ClInclude Include="ui\SarMeasurement.h"><Filter>ui</Filter></ClInclude>
     <ClInclude Include="ui\QsarLibrary.h"><Filter>ui</Filter></ClInclude>
+    <ClInclude Include="ui\RegistrationMetadata.h"><Filter>ui</Filter></ClInclude>
   </ItemGroup>
   <!-- ui\BurstExtract -->
   <ItemGroup>

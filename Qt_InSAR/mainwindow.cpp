@@ -1,3 +1,4 @@
+#include "ui/RegistrationMetadata.h"
 #include "ui/QsarLibrary.h"
 #include "ui/ExitGate.h"
 #include <QCloseEvent>
@@ -520,9 +521,12 @@ bool MainWindow::eventFilter(QObject* obj,QEvent* event){
     }
     return SARibbonMainWindow::eventFilter(obj,event);
 }
-bool MainWindow::showPhaseMetadata(const QString& path){
+bool MainWindow::showPhaseMetadata(const QString& path,const QString& manifest){
     bool hadFrames=!burstFrames.isEmpty();
     resetLosView();
+    if(registrationMetadata::show(mPhaseInfo,path,manifest)){
+        showOutputGrid({},{});mPhaseDock->show();mPhaseDock->raise();return true;
+    }
     const QFileInfo file(path);
     if(file.dir().exists("asfdiagnostic.qsar")){
  asfBand=path;auto dir=file.dir();auto key=file.completeBaseName().toLower();

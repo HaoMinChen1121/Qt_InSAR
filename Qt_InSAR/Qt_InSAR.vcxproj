@@ -277,6 +277,7 @@
     <ClInclude Include="ui\RdRun.h" />
     <ClInclude Include="ui\SarMeasurement.h" />
     <ClInclude Include="ui\QsarLibrary.h" />
+    <ClInclude Include="ui\RegistrationMetadata.h" />
     <ClInclude Include="IconManager.h" />
     <ClInclude Include="icons6528\InsarIcon.h" />
     <ClInclude Include="algorithms\RadarGeocode.h" />
