@@ -34,6 +34,7 @@ struct RangeStrip {
     }
 };
 struct RangeGrid {
+    mutable std::atomic<qint64> missingNodes{0},failedNodes{0},uncoveredBins{0};
     QRect box;
     std::vector<float> data;
     static tops::Vec anchor(const Geometry& g,int y,int x){
@@ -108,17 +109,30 @@ struct RangeGrid {
         constexpr double deg=57.29577951308232;
         for(int i=0;i<=n&&!progress.cancel;++i){
             auto p=a+d*((-3000.+(d.norm()+6000.)*i/n)/d.norm());
-            double h=0;
+            double h=0;bool missing=false;
             for(int k=0;k<5;++k){
                 p=p-v*((p-state.pos).dot(v));
                 double lon=deg*std::atan2(p.y,p.x);
-                double lat=deg*std::atan2(p.z,(1-.00669437999014*6378137/(6378137+h))*std::hypot(p.x,p.y));
-                if(!dem.mapHeight(lon,lat,h))break;
+                // Invert ECEF with the latitude-dependent prime vertical radius.
+                // A fixed equatorial radius biases repeated projections at high elevations.
+                constexpr double e2=.0066943799901413165;
+                double rho=std::hypot(p.x,p.y);
+                double phi=std::atan2(p.z,(1-e2)*rho);
+                for(int j=0;j<4;++j){
+                    double sn=std::sin(phi);
+                    double N=6378137./std::sqrt(1-e2*sn*sn);
+                    phi=std::atan2(p.z+e2*N*sn,rho);
+                }
+                double lat=deg*phi;
+                if(!dem.mapHeight(lon,lat,h)){missing=true;break;}
                 p=ecef(lon,lat,h);
                 if(std::abs((p-state.pos).dot(v))<.002){
                     double x=g.ground(std::clamp(t,0.,g.duration),(p-state.pos).norm())/g.spacing;
                     points[i]={p,x,row,true};break;
                 }
+            }
+            if(!points[i].valid){
+                if(missing)++missingNodes;else ++failedNodes;
             }
         }
         require(!dem.failed(),"二维积分 DEM 读取失败");
@@ -138,7 +152,7 @@ struct RangeGrid {
             auto& f=data[size_t(y-box.top())*box.width()+i];
             auto& z=bins[i];
             if(f<0)z.mask|=unsigned(-f);
-            if(z.coverage<.99999)z.mask|=Incomplete;
+            if(z.coverage<.99999){z.mask|=Incomplete;++uncoveredBins;}
             if(z.coverage>1.00001)z.mask|=Layover;
             if(!z.mask&&!(z.gamma>0&&z.beta>0))z.mask|=Grazing;
             f=z.mask?-float(z.mask):float(z.beta/z.gamma);

@@ -194,7 +194,7 @@ inline QString execute(const Warp& job,grd::Progress& progress){
         report["experimental"]=true;
         report["rtcProfileRadiusM"]=3000;report["rtcProfileStepM"]=30;
         report["rtcAreaSubdivisionM"]=30;report["rtcProjectionFloor"]=0.05;
-        report["rtcFlags"]="1 shadow, 2 layover, 4 incomplete DEM, 8 grazing, 255 not evaluated";
+        report["rtcFlags"]="1 shadow, 2 layover, 4 incomplete DEM or projection coverage, 8 grazing, 255 not evaluated";
     }
     QString peerPath,peerMask,peerPol,peerXml;
     if(job.dual){
@@ -235,6 +235,10 @@ inline QString execute(const Warp& job,grd::Progress& progress){
         report["rangeGridBytes"]=double(rangeGrid.data.size()*sizeof(float));
         report["rtcMethod"]="experimental 30m range strips, unit azimuth, interpolated factor, available DEM only";
         if(job.mesh){
+            report["meshDiagnostics"]=QJsonObject{
+                {"missingHeightSamples",double(rangeGrid.missingNodes.load())},
+                {"nonConvergentSamples",double(rangeGrid.failedNodes.load())},
+                {"undercoveredRadarBins",double(rangeGrid.uncoveredBins.load())}};
             report["rtcMethod"]="2D terrain triangles clipped to radar cells, 30m x up to 3 lines";
             report["layerType"]="Gamma0 RTC Mesh2D Linear";
         }else report["layerType"]="Gamma0 RTC RangeGrid Linear";

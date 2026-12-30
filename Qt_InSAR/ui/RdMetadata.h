@@ -29,7 +29,7 @@ inline QList<Key> legend(const QString &type){
               {60,QColor("#fdae61"),"60°"},{90,QColor("#d73027"),"90°"},
               {180,QColor("#560048"),"180°"}};
     }else if(type=="rtcMask"){
-        const QStringList labels={"阴影","叠掩","高程不全","临界坡面"};
+        const QStringList labels={"阴影","叠掩","高程或投影覆盖不全","临界坡面"};
         const QColor colors[]={QColor("#2196ff"),QColor("#ed3038"),QColor("#bd56ff"),QColor("#ffdf22")};
         keys.append(Key{0,Qt::transparent,"正常（透明）"});
         for(int code=1;code<16;++code){
@@ -73,7 +73,7 @@ inline QJsonObject read(QString path,QString manifest={}){
         for(auto row:o.value(qs?"bands":"outputs").toArray()){
             auto b=row.toObject();
             if(QFileInfo(QFileInfo(name).dir().absoluteFilePath(b["file"].toString()))!=fi)continue;
-            for(auto k:{"polarization","layerType","dem","resampling","source","annotation","radiometricFlattening","geometryScope","geometryPassed","sceneGeometryPassed","diagnosticOnly","rasterMs","experimental","sharedGeometry","azimuthSeedLut","rtcMethod","rtcAlgorithm","inputLayerType","rangeGridMs","profilesWithGaps","rangeGridBytes"})
+            for(auto k:{"polarization","layerType","dem","resampling","source","annotation","radiometricFlattening","geometryScope","geometryPassed","sceneGeometryPassed","diagnosticOnly","rasterMs","experimental","sharedGeometry","azimuthSeedLut","rtcMethod","rtcAlgorithm","inputLayerType","rangeGridMs","profilesWithGaps","rangeGridBytes","meshDiagnostics"})
                 if(!b.contains(k))b[k]=o.value(k);
             b["metadata"]=name;
             return b;
@@ -102,7 +102,7 @@ inline bool show(QTreeWidget* panel,QString path,QString manifest){
         const auto type=b["layerType"].toString();
         add("RTC 辅助波段",title(type));
         add("单位",b["unit"]=="degree"?"度":"位掩膜");
-        if(b["unit"]=="bitmask")add("编码","0 正常，1 阴影，2 叠掩，4 高程不全，8 临界，255 未评估，可组合");
+        if(b["unit"]=="bitmask")add("编码","0 正常，1 阴影，2 叠掩，4 高程或投影覆盖不全，8 临界，255 未评估，可组合");
         add("地图坐标系","EPSG:"+QString::number(b["epsg"].toInt()));
         const auto hist=b["rtcQuality"].toObject()["histogram"].toArray();
         if(rank(type)==1)add("角度色带","固定范围，线性渐变");
@@ -140,6 +140,12 @@ inline bool show(QTreeWidget* panel,QString path,QString manifest){
     }
     if(b.contains("rtcQuality")){
         add("RTC 方法",b["rtcMethod"].toString("未记录"));
+        if(b.contains("meshDiagnostics")){
+            auto m=b.value("meshDiagnostics").toObject();
+            add("网格高程缺失次数",QString::number(m["missingHeightSamples"].toDouble(),'f',0));
+            add("网格节点未收敛次数",QString::number(m["nonConvergentSamples"].toDouble(),'f',0));
+            add("雷达格网覆盖不足数",QString::number(m["undercoveredRadarBins"].toDouble(),'f',0));
+        }
         if(b.contains("rangeGridMs")){
             add("距离格网计算（秒）",QString::number(b["rangeGridMs"].toDouble()/1000,'f',3));
             add("距离格网（MiB）",QString::number(b["rangeGridBytes"].toDouble()/1048576,'f',1));
@@ -152,7 +158,7 @@ inline bool show(QTreeWidget* panel,QString path,QString manifest){
         auto q=b["rtcQuality"].toObject();
         add("阴影（位 1）",QString::number(q["shadow"].toDouble(),'f',0));
         add("叠掩（位 2）",QString::number(q["layover"].toDouble(),'f',0));
-        add("高程不全（位 4）",QString::number(q["incomplete"].toDouble(),'f',0));
+        add("高程或投影覆盖不全（位 4）",QString::number(q["incomplete"].toDouble(),'f',0));
         add("临界坡面（位 8）",QString::number(q["grazing"].toDouble(),'f',0));
     }
     if(b.contains("sharedGeometry"))add("双极化共享几何",b["sharedGeometry"].toBool()?"是":"否");
