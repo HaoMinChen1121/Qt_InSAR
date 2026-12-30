@@ -1,4 +1,6 @@
 #pragma once
+#include "renderers/SarDisplayEngine.h"
+#include <QSet>
 #include <QPainterPath>
 #include "domain/BurstOverlap.h"
 #include "domain/Provenance.h"
@@ -155,10 +157,56 @@ class View:public QGraphicsView{
     }
     void zoom(double factor){
         if(!ds)return;full=false;
-        double s=transform().m11();double target=std::clamp(s*factor,.001,64.);
+        double s=std::abs(transform().m11());double target=std::clamp(s*factor,.001,64.);
         scale(target/s,target/s);
     }
 public:
+    QTimer hover;QPoint hoverPoint;
+    int sx=1,sy=1,swipe=50;
+    sarDisplay::Recipe recipe;
+    sarDisplay::Cancel generation=std::make_shared<std::atomic_bool>(false);
+    QSet<QString> pending,failedTiles;
+    int displayStride=0;
+    QRectF lastVisible;
+    void beginFrame(int stride){
+        auto visible=mapToScene(viewport()->rect()).boundingRect();
+        if(displayStride!=stride||!lastVisible.intersects(visible)){
+            generation->store(true);
+            generation=std::make_shared<std::atomic_bool>(false);
+            pending.clear();
+        }
+        lastVisible=visible;displayStride=stride;
+    }
+    void invalidateJobs(){
+        hover.stop();hoverPoint={-1,-1};generation->store(true);
+        generation=std::make_shared<std::atomic_bool>(false);
+        pending.clear();failedTiles.clear();tiles.clear();
+    }
+    ~View() override { generation->store(true); }
+    void orient(sarDisplay::Orientation o){
+        if(o.x==sx&&o.y==sy)return;
+        auto center=mapToScene(viewport()->rect().center());
+        sx=o.x;sy=o.y;
+        setTransform(QTransform::fromScale(sx*std::abs(transform().m11()),sy*std::abs(transform().m22())));
+        centerOn(center);viewport()->update();
+    }
+    void requestTile(QString id,QRect r,QSize size){
+        if(pending.size()>=3||pending.contains(id)||failedTiles.contains(id))return;
+        pending.insert(id);
+        auto job=new QFutureWatcher<QImage>(this);
+        auto token=generation;
+        connect(job,&QFutureWatcher<QImage>::finished,this,[this,job,id,token]{
+            job->deleteLater();
+            if(token!=generation)return;
+            pending.remove(id);
+            auto image=job->result();
+            if(image.isNull()){
+                failedTiles.insert(id);status->setText("分块读取失败，请检查源文件并重新应用");
+            }else tiles.insert(id,new QImage(image),1+int(image.sizeInBytes()/1024));
+            viewport()->update();
+        });
+        job->setFuture(QtConcurrent::run([s=recipe,r,size,token]{return sarDisplay::paint(s,r,size,token);}));
+    }
     QRect crop;
     std::function<void(QRect)> onCrop;
     void setCrop(QRect r){
@@ -182,6 +230,28 @@ public:
     }
     View(QLabel* label,Eye* e):eye(e),status(label){
         setScene(new QGraphicsScene(this));setMouseTracking(true);setDragMode(ScrollHandDrag);
+        hover.setSingleShot(true);
+        connect(&hover,&QTimer::timeout,this,[this]{
+            auto token=generation;auto pt=hoverPoint;
+            auto job=new QFutureWatcher<QString>(this);
+            connect(job,&QFutureWatcher<QString>::finished,this,[this,token,pt,job]{
+                if(token==generation&&pt==hoverPoint)status->setText(job->result());
+                job->deleteLater();
+            });
+            job->setFuture(QtConcurrent::run([pt,recipe=this->recipe,stop=token]{
+            int x=pt.x(),y=pt.y();
+            QVector<float> a,b;
+            QString point=QString("行 %1   列 %2   ").arg(y+1).arg(x+1);
+            if(!sarDisplay::window(recipe.a,{x,y,1,1},{1,1},a,stop)||!std::isfinite(a[0]))return point+"NoData";
+            if(!recipe.mode)return point+QString("线性 %1    %2 dB").arg(a[0],0,'g',10).arg(10*std::log10(double(a[0])),0,'f',4);
+            if(sarDisplay::window(recipe.b,{x,y,1,1},{1,1},b,stop)
+               &&std::isfinite(a[0])&&std::isfinite(b[0])){
+                double u=10*std::log10(double(a[0])),v2=10*std::log10(double(b[0]));
+                point+=QString("VV %1 dB   VH %2 dB   比值 %3 dB   线性差 %4").arg(u,0,'f',3).arg(v2,0,'f',3).arg(u-v2,0,'f',3).arg(a[0]-b[0]);
+            }else point+="NoData";
+            return point;
+            }));
+        });
         setTransformationAnchor(AnchorUnderMouse);setResizeAnchor(AnchorViewCenter);
         setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         if(e)e->go=[this](QPointF p){centerOn(p.x()*w,p.y()*h);};
@@ -191,16 +261,17 @@ public:
         double r=aspect&&aspect->isChecked()?ratio:1.;
         double k=std::min(std::max(1,viewport()->width()-4)/area.width(),
                           std::max(1,viewport()->height()-4)/(area.height()*r));
-        setTransform(QTransform::fromScale(k,k*r));centerOn(area.center());
+        setTransform(QTransform::fromScale(k*sx,k*r*sy));centerOn(area.center());
     }
     void fit(){if(ds){full=true;fitRect(sceneRect());}}
     void one(){if(ds){
         auto p=mapToScene(viewport()->rect()).boundingRect().center();
-        full=false;if(aspect)aspect->setChecked(false);resetTransform();centerOn(p);
+        full=false;if(aspect)aspect->setChecked(false);setTransform(QTransform::fromScale(sx,sy));centerOn(p);
     }}
     void step(double z){zoom(z);}
     void alignTo(QString id){alignment=id;}
     void releaseBand(){
+        invalidateJobs();
         ds.reset();iq.reset();current.clear();tiles.clear();key.clear();status->clear();
         viewport()->update();
     }
@@ -209,6 +280,7 @@ public:
         tiles.clear();viewport()->update();
     }
     void load(QString path){
+        invalidateJobs();
         if(path.isEmpty()){releaseBand();return;}
         if(aspect&&QFileInfo(current).absolutePath()!=QFileInfo(path).absolutePath())aspect->setChecked(true);
         pairs=QJsonArray();single=QJsonObject();
@@ -259,7 +331,8 @@ public:
 protected:
     void drawBackground(QPainter* p,const QRectF& r)override{
         p->fillRect(r,QColor("#e6eaee"));if(!ds)return;
-        int stride=1;while(stride<1024&&stride*std::max(transform().m11(),transform().m22())<.5)stride*=2;
+        int stride=1;while(stride<1024&&stride*std::max(std::abs(transform().m11()),std::abs(transform().m22()))<.5)stride*=2;
+        if(power)beginFrame(stride);
         int span=stride*256;auto t=r.intersected(sceneRect());
         for(int y=int(t.top())/span*span;y<t.bottom();y+=span)
         for(int x=int(t.left())/span*span;x<t.right();x+=span){
@@ -267,11 +340,26 @@ protected:
             auto id=QString("%1/%2/%3").arg(x).arg(y).arg(stride);
             auto im=tiles.object(id);
             if(!im){
+                if(power&&!recipe.a.path.isEmpty()){
+                    requestTile(id,QRect(x,y,nx,ny),QSize((nx+stride-1)/stride,(ny+stride-1)/stride));
+                    continue;
+                }
                 auto tile=sample(x,y,nx,ny,(nx+stride-1)/stride,(ny+stride-1)/stride);
                 if(tile.isNull()){status->setText("读取分块失败");continue;}
                 im=new QImage(tile);tiles.insert(id,im,1+int(tile.sizeInBytes()/1024));
             }
-            p->drawImage(QRectF(x,y,nx,ny),*im);
+            if(power&&recipe.mode==4){
+                auto copy=im->copy();
+                int split=mapToScene(QPoint(viewport()->width()*swipe/100,0)).x();
+                for(int j=0;j<copy.height();++j){
+                    auto row=reinterpret_cast<QRgb*>(copy.scanLine(j));
+                    for(int i=0;i<copy.width();++i)if(qAlpha(row[i])){
+                        int v=sx*(x+(i+.5)*nx/copy.width()-split)<0?qRed(row[i]):qGreen(row[i]);
+                        row[i]=qRgb(v,v,v);
+                    }
+                }
+                p->drawImage(QRectF(x,y,nx,ny),copy);
+            }else p->drawImage(QRectF(x,y,nx,ny),*im);
         }
         if(!stackRows.isEmpty()){
             p->save();
@@ -352,15 +440,14 @@ protected:
         if(box.isVisible()){box.setGeometry(QRect(origin,e->pos()).normalized());return;}
         QGraphicsView::mouseMoveEvent(e);if(!ds)return;
         auto pos=mapToScene(e->pos());int x=int(std::floor(pos.x())),y=int(std::floor(pos.y()));
-        if(x<0||y<0||x>=w||y>=h){status->clear();return;}
+        if(x<0||y<0||x>=w||y>=h){hover.stop();hoverPoint={-1,-1};status->clear();return;}
+        if(power&&!recipe.a.path.isEmpty()){
+            hover.start(90);hoverPoint=QPoint(x,y);
+            status->setText(QString("行 %1   列 %2").arg(y+1).arg(x+1));return;
+        }
         double v=0;
         bool ok=ds->GetRasterBand(1)->RasterIO(GF_Read,x,y,1,1,&v,1,1,GDT_Float64,0,0)==CE_None;
-        QString text=QString("行 %1  列 %2    值 %3    %4%").arg(y+1).arg(x+1).arg(ok&&good(v)?QString::number(v,'g',10):"NoData").arg(transform().m11()*100,0,'f',1);
-        if(power){
-            status->setText(QString("行 %1   列 %2   ").arg(y+1).arg(x+1)+
-                ((ok&&good(v)&&v>0)?QString("线性 %1    %2 dB").arg(v,0,'g',10).arg(10.*std::log10(v),0,'f',4):"NoData"));
-            return;
-        }
+        QString text=QString("行 %1  列 %2    值 %3    %4%").arg(y+1).arg(x+1).arg(ok&&good(v)?QString::number(v,'g',10):"NoData").arg(std::abs(transform().m11())*100,0,'f',1);
         auto segment=single;int local=y;
         for(auto row:stackRows){
             auto o=row.toObject();int dy=y-o["stackFirstLine0"].toInt();

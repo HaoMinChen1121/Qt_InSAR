@@ -1,4 +1,8 @@
 #pragma once
+#include <QSlider>
+#include <QProgressDialog>
+#include <QSaveFile>
+#include "renderers/SarDisplayExport.h"
 #include <QPlainTextEdit>
 #include "services/grd/BackscatterProduct.h"
 #include "ui/RadarPreview.h"
@@ -22,7 +26,17 @@ class Workspace:public QObject {
     QTreeWidget* info;
     QLabel *title,*chart,*status;
     radarPreview::View* view;
-    QComboBox* mode;
+    QComboBox *mode,*direction,*style;
+    QSlider* split;
+    QLabel* north;
+    QDoubleSpinBox *gammaSpin,*ratioMin,*ratioMax;
+    sarDisplay::Orientation axes;
+    void orient(){
+        bool automatic=direction->currentIndex()==0;
+        view->orient(automatic?axes:sarDisplay::Orientation{});
+        north->setText(!axes.known?"北向未知 · 原始行列":automatic?"北 ↑ 近似":axes.y<0?"北 ↓ 近似":"北 ↑ 近似");
+        if(!active.isEmpty())states[active]["native"]=!automatic;
+    }
     QDoubleSpinBox *low,*high;
     QPushButton *raw,*map,*filter,*rd;
     QMap<QString,Product> products;
@@ -32,6 +46,36 @@ class Workspace:public QObject {
     QTemporaryDir cache;
     QMap<QString,QString> maps;
     QString dn;
+    void saveStyle(){
+        if(active.isEmpty())return;
+        auto path=QFileDialog::getSaveFileName(page,"同目录另存显示清单",QFileInfo(active).dir().filePath("display.qsar"),"QSAR (*.qsar)");
+        if(path.isEmpty())return;
+        if(QFileInfo(path).exists()||QFileInfo(path).dir().canonicalPath()!=QFileInfo(active).dir().canonicalPath()){
+            warn("请选择产品目录下尚未使用的新文件名，以保持相对引用");return;
+        }
+        auto root=products[active].metadata;
+        root["display671"]=states[active];
+        QSaveFile file(path);
+        auto bytes=QJsonDocument(root).toJson();
+        if(!file.open(QIODevice::WriteOnly)||file.write(bytes)!=bytes.size()||!file.commit())warn("清单写入失败");
+    }
+    void exportColor(){
+        if(active.isEmpty()||view->recipe.mode!=1){warn("请先应用 RGB 组合");return;}
+        auto path=QFileDialog::getSaveFileName(page,"导出全景显示影像（未地形校正）","SAR_color.tif","GeoTIFF (*.tif)");
+        if(path.isEmpty())return;
+        auto stop=std::make_shared<std::atomic_bool>(false);
+        QProgressDialog busy("正在生成全景 RGB 和金字塔…","取消",0,0,page);
+        busy.setWindowModality(Qt::ApplicationModal);
+        QFutureWatcher<QString> task;
+        connect(&busy,&QProgressDialog::canceled,&task,[stop]{stop->store(true);});
+        connect(&task,&QFutureWatcher<QString>::finished,&busy,&QDialog::accept);
+        task.setFuture(QtConcurrent::run([s=view->recipe,path,stop]{return sarDisplay::exportRgb(s,path,stop);}));
+        if(!task.isFinished())busy.exec();
+        if(!task.isFinished())stop->store(true);
+        auto err=task.result();
+        if(!err.isEmpty())warn(err);
+        else QMessageBox::information(page,"显示影像已导出",path);
+    }
     void warn(QString msg){QMessageBox::warning(tabs,"后向散射",msg);}
     void metadata(const Product& p,const Band& b){
         info->clear();
@@ -50,6 +94,8 @@ class Workspace:public QObject {
         field("原始产品",root["sourceMaster"].toString());field("IPF",root["ipf"].toString());
         field("成果版本",root["softwareVersion"].toString());field("生成时间",root["created"].toString());
         field("空间参考","原始地距格网，未地形校正");
+        field("合成模式",style->currentText());
+        field("统计对象",b.pol+" · "+b.caption);
         field("显示",raw->isChecked()?"原始 DN":b.mask?"有效 1 / 无效 0":mode->currentText());
         if(!b.mask){
             field("宽 × 高",QString("%1 × %2").arg(b.data["width"].toInt()).arg(b.data["height"].toInt()));
@@ -103,10 +149,50 @@ class Workspace:public QObject {
         view->boxing->setEnabled(!original&&!b.mask);
         if(original||b.mask)view->setCrop({});
         map->setEnabled(!original);rd->setEnabled(!original&&!b.mask);filter->setEnabled(!original&&!b.mask&&!p.metadata.contains("speckle"));
+        sarDisplay::Recipe s;
+        auto source=[&](const Band& band){
+            sarDisplay::Source a;a.path=band.path;
+            for(auto m:p.bands)if(m.mask&&m.pol==band.pol)a.mask=m.path;
+            auto stats=band.data["stats"].toObject();
+            a.low=stats["dbP02Approx"].toDouble(-30);a.high=stats["dbP98Approx"].toDouble(-5);
+            if(a.low>=a.high){a.low=-30;a.high=-5;}
+            return a;
+        };
+        s.a=source(b);s.gamma=gammaSpin->value();
+        s.ratioLow=ratioMin->value();s.ratioHigh=ratioMax->value();
+        auto first=sarDisplay::openDisplay(b.path);
+        axes=sarDisplay::Orientation::from(first.get());
+        if(!axes.known)for(auto m:p.bands)if(!m.mask&&m.pol==b.pol){
+            axes=sarDisplay::Orientation::from(sarDisplay::openDisplay(m.path).get());
+            if(axes.known)break;
+        }
+        orient();
+        for(auto m:p.bands)if(!original&&!b.mask&&!m.mask&&m.caption==b.caption&&
+            ((b.pol=="VV"&&m.pol=="VH")||(b.pol=="VH"&&m.pol=="VV"))){
+            auto second=sarDisplay::openDisplay(m.path);
+            if(sarDisplay::aligned(first.get(),second.get()))s.b=source(m);
+        }
+        bool dual=!s.b.path.isEmpty();
+        style->setEnabled(dual);
+        if(!dual)style->setCurrentIndex(0);
+        s.mode=style->currentIndex();
+        if(s.mode&&s.ratioLow>=s.ratioHigh){warn("比值上限必须大于下限");return;}
+        if(s.mode){db=true;QSignalBlocker lock(mode);mode->setCurrentIndex(0);}
+        mode->setEnabled(!s.mode&&!original&&!b.mask);
+        s.db=db;s.a.low=db?l:std::pow(10.,l/10);s.a.high=db?h:std::pow(10.,h/10);
+        if(s.mode&&b.pol=="VH")std::swap(s.a,s.b);
+        if(s.mode){
+            // Processing and approximate map preview operate on scalar bands only.
+            map->setEnabled(false);filter->setEnabled(false);rd->setEnabled(false);
+            raw->setEnabled(false);
+        }else raw->setEnabled(!b.mask);
+        split->setEnabled(s.mode==4);
+        view->recipe=s;
         view->powerStyle(!original&&!b.mask,db,db?l:std::pow(10.,l/10),db?h:std::pow(10.,h/10));
         view->alignTo(active);view->load(original?dn:b.path);
         title->setText(p.caption+"   "+b.pol+" · "+(original?"原始 DN":b.caption)+"    |    原始地距格网 · 未地形校正");
-        states[active]=QJsonObject{{"band",QFileInfo(b.path).fileName()},{"linear",!db},{"low",l},{"high",h}};
+        if(s.mode)title->setText(p.caption+" · "+b.caption+" · "+style->currentText()+" · 未地形校正");
+        states[active]=QJsonObject{{"native",direction->currentIndex()==1},{"style",s.mode},{"gamma",s.gamma},{"ratioLo",s.ratioLow},{"ratioHi",s.ratioHigh},{"split",split->value()},{"band",QFileInfo(b.path).fileName()},{"linear",!db},{"low",l},{"high",h}};
         metadata(p,b);
     }
     void select(QString path,int k){
@@ -115,6 +201,11 @@ class Workspace:public QObject {
         active=path;index=k;dn.clear();
         const auto& b=products[path].bands[k];
         auto prev=states.value(path);auto stats=b.data["stats"].toObject();
+        direction->setCurrentIndex(prev["native"].toBool()?1:0);
+        style->setCurrentIndex(qBound(0,prev["style"].toInt(),4));
+        gammaSpin->setValue(prev["gamma"].toDouble(1));
+        ratioMin->setValue(prev["ratioLo"].toDouble(-5));ratioMax->setValue(prev["ratioHi"].toDouble(20));
+        split->setValue(prev["split"].toInt(50));
         bool restore=prev["band"].toString()==QFileInfo(b.path).fileName();
         QSignalBlocker blocker(mode);
         mode->setCurrentIndex(prev["linear"].toBool()?1:0);
@@ -168,9 +259,34 @@ public:
         connect(clearCrop,&QPushButton::clicked,this,[this]{view->setCrop({});});
         layout->addWidget(view,1);layout->addWidget(status);
         mode=new QComboBox;mode->addItems({"dB","线性功率"});bar->addWidget(mode);
+        auto row=new QHBoxLayout;layout->insertLayout(2,row);
+        direction=new QComboBox;direction->setObjectName("sarDirection");
+        direction->addItems({"北向近似","原始方向"});row->addWidget(direction);
+        north=new QLabel;row->addWidget(north);
+        connect(direction,QOverload<int>::of(&QComboBox::activated),this,[this]{orient();});
+        style=new QComboBox;style->setObjectName("sarStyle");
+        style->addItems({"单波段","RGB · VV / VH / 比值","VV/VH (dB)","VV−VH (线性)","卷帘 · VV | VH"});
+        row->addWidget(style);
+        style->setToolTip("同一清单、同量纲的 VV 和 VH 可合成。切回单波段执行滤波、地图预览和地形校正。");
+
+        connect(style,QOverload<int>::of(&QComboBox::activated),this,[this]{render();});
+        row->addWidget(new QLabel("比值 dB"));
+        ratioMin=new QDoubleSpinBox;ratioMax=new QDoubleSpinBox;
+        for(auto spin:{ratioMin,ratioMax}){spin->setRange(-100,100);row->addWidget(spin);}
+        row->addWidget(new QLabel("Gamma"));
+        gammaSpin=new QDoubleSpinBox;gammaSpin->setRange(.1,5);gammaSpin->setSingleStep(.1);row->addWidget(gammaSpin);
+        auto save=new QPushButton("另存显示 QSAR");row->addWidget(save);
+        connect(save,&QPushButton::clicked,this,[this]{saveStyle();});
+        auto output=new QPushButton("导出 RGB");row->addWidget(output);
+        connect(output,&QPushButton::clicked,this,[this]{exportColor();});
+        split=new QSlider(Qt::Horizontal);split->setRange(0,100);split->setValue(50);row->addWidget(split);
+        connect(split,&QSlider::valueChanged,this,[this](int v){
+            view->swipe=v;view->viewport()->update();if(!active.isEmpty())states[active]["split"]=v;
+        });
         bar->addWidget(new QLabel("拉伸范围（dB）"));
         low=new QDoubleSpinBox;high=new QDoubleSpinBox;
         for(auto spin:{low,high}){spin->setRange(-200,200);bar->addWidget(spin);}
+        low->setToolTip("当前树选中波段的范围，另一极化采用自身 P2–P98");
         auto button=[&](QString text,auto callback){
             auto b=new QPushButton(text);bar->addWidget(b);connect(b,&QPushButton::clicked,this,callback);return b;
         };
@@ -237,6 +353,7 @@ public:
     void open(QString file,QJsonObject restored={}){
         try{
             auto p=Product::read(file);products[p.manifest]=p;
+            if(restored.isEmpty()&&!states.contains(p.manifest))restored=p.metadata["display671"].toObject();
             if(!restored.isEmpty())states[p.manifest]=restored;
             int i=0;
             for(int k=0;k<p.bands.size();++k)if(QFileInfo(p.bands[k].path).fileName()==states.value(p.manifest)["band"].toString())i=k;

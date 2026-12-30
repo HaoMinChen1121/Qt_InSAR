@@ -257,6 +257,8 @@
     <ClInclude Include="renderers\Sentinel1RasterProvider.h"><Filter>renderers</Filter></ClInclude>
     <ClInclude Include="renderers\InSarTiffRasterProvider.h"><Filter>renderers</Filter></ClInclude>
     <ClInclude Include="renderers\SarDisplayGrid.h"><Filter>renderers</Filter></ClInclude>
+    <ClInclude Include="renderers\SarDisplayEngine.h"><Filter>renderers</Filter></ClInclude>
+    <ClInclude Include="renderers\SarDisplayExport.h"><Filter>renderers</Filter></ClInclude>
   </ItemGroup>
   <!-- services -->
   <ItemGroup>
