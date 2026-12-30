@@ -63,6 +63,9 @@ class View:public QGraphicsView{
     DS ds{nullptr,GDALClose};
     DS iq{nullptr,GDALClose};
     QString current;
+    bool power=false,decibels=false;
+    QString alignment;
+    double limitLo=0,limitHi=0;
     int mode=0;
     double ratio=1;
     QJsonArray stackRows,pairs;
@@ -113,7 +116,12 @@ class View:public QGraphicsView{
                 else v=v>0?std::arg(z[j]):NAN;
             }
         }
-        if(init){
+        if(power)for(auto& value:data){
+            if(!good(value)||value<=0)value=NAN;
+            else if(decibels)value=10.*std::log10(value);
+        }
+        if(power&&limitHi>limitLo){lo=limitLo;hi=limitHi;}
+        else if(init){
             std::vector<double> s;
             for(auto v:data)if(good(v))s.push_back(v);
             if(!s.empty()){std::sort(s.begin(),s.end());lo=s[s.size()/50];hi=s[s.size()*49/50];}
@@ -185,12 +193,22 @@ public:
         full=false;if(aspect)aspect->setChecked(false);resetTransform();centerOn(p);
     }}
     void step(double z){zoom(z);}
+    void alignTo(QString id){alignment=id;}
+    void releaseBand(){
+        ds.reset();iq.reset();current.clear();tiles.clear();key.clear();status->clear();
+        viewport()->update();
+    }
+    void powerStyle(bool enabled,bool db,double lower,double upper){
+        power=enabled;decibels=db;limitLo=lower;limitHi=upper;
+        tiles.clear();viewport()->update();
+    }
     void load(QString path){
+        if(path.isEmpty()){releaseBand();return;}
         if(aspect&&QFileInfo(current).absolutePath()!=QFileInfo(path).absolutePath())aspect->setChecked(true);
         pairs=QJsonArray();single=QJsonObject();
         current=path;iq.reset();ratio=1;stackRows=QJsonArray();
         auto info=QFileInfo(path);auto folder=info.dir();
-        bool burst=folder.exists("burst.qsar");
+        bool burst=!power&&folder.exists("burst.qsar");
         if(burst){
             auto stem=info.completeBaseName().section('_',0,-2);
             auto obj=[&](QString f){QFile file(folder.filePath(f));if(!file.open(QIODevice::ReadOnly))return QJsonObject();return QJsonDocument::fromJson(file.readAll()).object();};
@@ -220,13 +238,15 @@ public:
             lookup=QDir::cleanPath(dir.filePath("../geocoded/S1_"+QFileInfo(path).fileName().section('_',1,1)+"_radar_index.tif"));
         auto prev=mapToScene(viewport()->rect()).boundingRect().center();
         ds=std::move(next);tiles.clear();w=ds->GetRasterXSize();h=ds->GetRasterYSize();
-        QString id=(lookup.isEmpty()?dir.absolutePath():lookup)+QString("|%1x%2").arg(w).arg(h);
+        QString id=(!alignment.isEmpty()?alignment:lookup.isEmpty()?dir.absolutePath():lookup)+QString("|%1x%2").arg(w).arg(h);
         bool same=id==key;key=id;if(!same)index(lookup);
         legendText=legend(QFileInfo(path).fileName());
         nd=ds->GetRasterBand(1)->GetNoDataValue(&has);
         double factor=std::max(1.,std::max(w,h)/512.);
+        if(power&&limitHi>limitLo&&!eye){lo=limitLo;hi=limitHi;}else{
         auto thumb=sample(0,0,w,h,std::max(1,int(w/factor)),std::max(1,int(h/factor)),true);
         if(eye){eye->image=thumb;eye->update();}
+        }
         setSceneRect(0,0,w,h);if(!same||full)fit();else centerOn(prev);
         viewport()->update();status->setText(QString("%1 × %2  ·  行列从 1 开始").arg(w).arg(h));
     }
@@ -322,6 +342,11 @@ protected:
         double v=0;
         bool ok=ds->GetRasterBand(1)->RasterIO(GF_Read,x,y,1,1,&v,1,1,GDT_Float64,0,0)==CE_None;
         QString text=QString("行 %1  列 %2    值 %3    %4%").arg(y+1).arg(x+1).arg(ok&&good(v)?QString::number(v,'g',10):"NoData").arg(transform().m11()*100,0,'f',1);
+        if(power){
+            status->setText(QString("行 %1   列 %2   ").arg(y+1).arg(x+1)+
+                ((ok&&good(v)&&v>0)?QString("线性 %1    %2 dB").arg(v,0,'g',10).arg(10.*std::log10(v),0,'f',4):"NoData"));
+            return;
+        }
         auto segment=single;int local=y;
         for(auto row:stackRows){
             auto o=row.toObject();int dy=y-o["stackFirstLine0"].toInt();
@@ -350,13 +375,13 @@ protected:
     }
 };
 inline void clear(QTabWidget* tabs){
-    if(tabs->count()<2)return;
+    if(tabs->count()<2||tabs->widget(1)->objectName()=="backscatterPage")return;
     auto page=tabs->widget(1);tabs->removeTab(1);page->deleteLater();
 }
 inline void open(QTabWidget* tabs,QStringList paths,std::function<void(QString)> select){
     if(paths.isEmpty())return;
     auto page=tabs->widget(1);
-    if(!page){
+    if(!page||page->objectName()=="backscatterPage"){
         page=new QWidget;
         auto layout=new QVBoxLayout(page);layout->setContentsMargins(3,3,3,3);
         auto bar=new QHBoxLayout;layout->addLayout(bar);
@@ -379,7 +404,7 @@ inline void open(QTabWidget* tabs,QStringList paths,std::function<void(QString)>
                 if(s=="1:1")view->one();else if(s=="全景")view->fit();else view->step(s=="+"?1.4:1/1.4);
             });
         }
-        tabs->addTab(page,"雷达 · 距离向 × 方位向（非北向上）");
+        tabs->insertTab(1,page,"雷达 · 距离向 × 方位向（非北向上）");
     }
     tabs->setCurrentWidget(page);QString path=paths.first(),n=QFileInfo(path).fileName();
     page->findChild<QLabel*>("bandTitle")->setText(n);

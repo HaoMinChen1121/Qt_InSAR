@@ -23,6 +23,7 @@ class QToolButton;
 #include "dataaccess/annotation/SlcAnnotation.h"
 
 namespace spatial { class PixelProbe; }
+namespace backscatter {class Workspace;}
 class MainWindow;
 class WorkerManager;
 class QMenu;
@@ -122,6 +123,7 @@ private:
     QString mSelectedSlavePath;
 
     // 当前正在加载的产品分组名
+    backscatter::Workspace* mBackscatter=nullptr;
     QString mPendingGroupName;
 
     // 待自动选择: -1=无, 0=辅, 1=主

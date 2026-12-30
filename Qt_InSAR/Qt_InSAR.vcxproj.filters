@@ -280,6 +280,7 @@
   <ItemGroup>
     <ClInclude Include="services\grd\GrdLut.h"><Filter>services\grd</Filter></ClInclude>
     <ClInclude Include="services\grd\GrdProcess.h"><Filter>services\grd</Filter></ClInclude>
+    <ClInclude Include="services\grd\BackscatterProduct.h"><Filter>services\grd</Filter></ClInclude>
   </ItemGroup>
   <!-- services\interferogram -->
   <ItemGroup>
@@ -381,6 +382,7 @@
     <ClInclude Include="ui\SpatialControls.h"><Filter>ui</Filter></ClInclude>
     <ClInclude Include="ui\ExitGate.h"><Filter>ui</Filter></ClInclude>
     <ClInclude Include="ui\GrdWorkbench.h"><Filter>ui</Filter></ClInclude>
+    <ClInclude Include="ui\BackscatterWorkspace.h"><Filter>ui</Filter></ClInclude>
   </ItemGroup>
   <!-- ui\BurstExtract -->
   <ItemGroup>

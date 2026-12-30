@@ -10,11 +10,13 @@ class QToolBar;
 class QSlider;
 class QLabel;
 struct SarProductModel;
+namespace backscatter {struct Product;}
 
 class LayerPanel : public QWidget
 {
     Q_OBJECT
 public:
+    void addBackscatter(const backscatter::Product&,int index=0);
     void addSarBand(const QString& id,const SarProductModel& model,const QString& path,bool visible);
     void focusBurst(QString path);
     void registerRadar(QString product,QStringList paths,bool activate);
@@ -29,6 +31,10 @@ public:
     QStringList orderedLayerIds() const;
 
 signals:
+    void backscatterSelected(QString manifest,int index);
+    void backscatterFocus();
+    void backscatterRemoved(QString manifest);
+    void backscatterQuick(QString manifest);
     void radarSelected(QString path);
     void radarRemoved();
     void radarActivated();

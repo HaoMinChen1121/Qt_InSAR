@@ -11,7 +11,7 @@
 #include "ui/Terrain/TerrainDialog.h"
 #include "domain/spatial/CanvasTransform.h"
 #include "ApplicationController.h"
-#include "ui/GrdWorkbench.h"
+#include "ui/BackscatterWorkspace.h"
 #include "domain/Stage.h"
 #include "ui/RadarPreview.h"
 #include <QStatusBar>
@@ -350,11 +350,37 @@ void ApplicationController::wireConnections()
     });
 
     auto tabs=qobject_cast<QTabWidget*>(mMainWindow->centralWidget());
+    if(tabs){
+        auto dock=new QDockWidget(tr("后向散射与质量"),mMainWindow);
+        dock->setObjectName("BackscatterMetadata");dock->setMinimumWidth(360);
+        mMainWindow->addDockWidget(Qt::RightDockWidgetArea,dock);
+        if(auto sar=mMainWindow->findChild<QDockWidget*>("SarMetadataDock"))mMainWindow->tabifyDockWidget(sar,dock);
+        dock->hide();
+        mBackscatter=new backscatter::Workspace(layerPanel,tabs,dock);
+        mBackscatter->showMap=[this,layerPanel,tabs](QString file,QString title){
+            auto project=QgsProject::instance();
+            auto focus=[&](QgsMapLayer* l){
+                tabs->setCurrentIndex(0);
+                if(auto node=project->layerTreeRoot()->findLayer(l->id()))node->setItemVisibilityChecked(true);
+                rebuildCanvasLayers();
+                emit layerPanel->zoomToLayerRequested(l->id());
+            };
+            for(auto l:project->mapLayers())if(l->customProperty("backscatterPreview").toString()==file){focus(l);return;}
+            auto l=new QgsRasterLayer(file,title,"gdal");
+            if(!l->isValid()||!l->crs().isValid()){delete l;QMessageBox::warning(mMainWindow,tr("地图预览"),tr("预览图层定位失败"));return;}
+            l->setCustomProperty("backscatterPreview",file);
+            project->addMapLayer(l);
+            layerPanel->onLayerLoaded(l->id(),title,tr("预览"));
+            if(!mViewPolicy.initialized)applyView(spatial::ViewCommand::FirstLayer,l->crs());
+            mMainWindow->processingMonitorPanel()->appendLog(tr("定位点近似预览，未地形校正，不用于精确测量。"),"#BB6600");
+            focus(l);
+        };
+    }
     connect(layerPanel,&LayerPanel::radarSelected,this,[this,tabs](QString p){
         if(!tabs||mShuttingDown)return;
         radarPreview::open(tabs,{p},[this](QString path){mMainWindow->showPhaseMetadata(path);});
     });
-    connect(layerPanel,&LayerPanel::radarActivated,this,[tabs](){if(tabs&&tabs->count()>1)tabs->setCurrentIndex(1);});
+    connect(layerPanel,&LayerPanel::radarActivated,this,[tabs](){if(tabs&&tabs->count()>1&&tabs->widget(1)->objectName()!="backscatterPage")tabs->setCurrentIndex(1);});
     connect(layerPanel,&LayerPanel::radarRemoved,this,[this,tabs](){mMainWindow->clearPhaseMetadata();if(tabs)radarPreview::clear(tabs);});
     mMainWindow->terrainPanel()->applyElevation=[](const QString& id,const terrain::ElevationRamp& style){
         auto layer=qobject_cast<QgsRasterLayer*>(QgsProject::instance()->mapLayer(id));
@@ -415,7 +441,7 @@ void ApplicationController::wireConnections()
                     }
                     continue;
                 }
-                if(root["productType"]=="GRDBackscatter"){grd::preview(mMainWindow,f);continue;}
+                if(root["productType"]=="GRDBackscatter"){if(mBackscatter)mBackscatter->open(f);continue;}
                 QsarProduct qsar = QsarIO::read(f);
                 if(root["radar"].toBool()){
                     QStringList paths;
@@ -1465,13 +1491,14 @@ void ApplicationController::saveSpatialProject(){
         auto encode=[](const QgsCoordinateReferenceSystem& crs){
             return crs.authid().startsWith("EPSG:")?crs.authid():crs.toWkt();
         };
+        if(mBackscatter)s.backscatterRefs=mBackscatter->save(QFileInfo(path).absoluteDir());
         s.project=encode(project->crs());
         s.canvas=encode(c->mapSettings().destinationCrs());
         s.following=mViewPolicy.following;
         s.x=c->center().x();s.y=c->center().y();s.scale=c->scale();
         for(auto node:project->layerTreeRoot()->findLayers()){
             auto layer=node->layer();
-            if(!layer||layer->customProperty("isTerrainQuality").toBool())continue;
+            if(!layer||layer->customProperty("isTerrainQuality").toBool()||layer->customProperty("backscatterPreview").isValid())continue;
             auto f=layer->customProperty("projectSource",layer->source()).toString();
             if(layer->customProperty("isTerrain").toBool()){
                 auto product=mMainWindow->terrainPanel()->products.find(layer->source());
@@ -1479,8 +1506,9 @@ void ApplicationController::saveSpatialProject(){
             }
             if(QFileInfo(f).isFile()&&!s.files.contains(f))s.files.prepend(QFileInfo(f).absoluteFilePath());
         }
+        if(!s.backscatterRefs.isEmpty()&&s.files.isEmpty()&&!mViewPolicy.initialized){s.project.clear();s.canvas.clear();}
         s.save(path);
-        mMainWindow->statusBar()->showMessage(tr("空间工程已保存，引用 %1 个文件").arg(s.files.size()),5000);
+        mMainWindow->statusBar()->showMessage(tr("空间工程已保存，引用 %1 个文件").arg(s.files.size()+s.backscatterRefs.size()),5000);
     }catch(const std::exception& e){QMessageBox::warning(mMainWindow,tr("保存失败"),QString::fromUtf8(e.what()));}
 }
 void ApplicationController::openSpatialProject(){
@@ -1494,10 +1522,15 @@ void ApplicationController::openSpatialProject(){
                 QgsCoordinateReferenceSystem::fromWkt(text);
         };
         auto p=decode(s.project),v=decode(s.canvas);
-        spatial::ProjectState::require(horizontalView(p)&&horizontalView(v));
+        bool onlyRadar=!s.backscatterRefs.isEmpty()&&s.project.isEmpty();
+        spatial::ProjectState::require(onlyRadar||(horizontalView(p)&&horizontalView(v)));
         if(QMessageBox::question(mMainWindow,tr("恢复空间工程"),
-            tr("将恢复工程和画布坐标系，保留现有图层并合并 %1 个文件引用。请仅打开可信工程。继续？").arg(s.files.size()),
+            tr("将恢复工程和画布坐标系，保留现有图层并合并 %1 个文件引用。请仅打开可信工程。继续？").arg(s.files.size()+s.backscatterRefs.size()),
             QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+        if(onlyRadar){
+            if(mBackscatter)mBackscatter->restore(QFileInfo(path).absoluteDir(),s.backscatterRefs);
+            return;
+        }
         if(!applyView(spatial::ViewCommand::Canvas,v)||!applyView(spatial::ViewCommand::Project,p))return;
         if(s.following&&!applyView(spatial::ViewCommand::Follow,p))return;
         QSet<QString> loaded;
@@ -1514,6 +1547,7 @@ void ApplicationController::openSpatialProject(){
             loaded.insert(info.canonicalFilePath());
         }
         auto c=mMainWindow->mapCanvasWidget()->mapCanvas();
+        if(mBackscatter)mBackscatter->restore(QFileInfo(path).absoluteDir(),s.backscatterRefs);
         c->setCenter(QgsPointXY(s.x,s.y));c->zoomScale(s.scale);c->refresh();
         updateCrsLabel();
     }catch(const std::exception& e){QMessageBox::warning(mMainWindow,tr("打开失败"),QString::fromUtf8(e.what()));}

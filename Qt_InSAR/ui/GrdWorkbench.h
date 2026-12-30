@@ -1,5 +1,6 @@
 #pragma once
 #include "services/grd/GrdProcess.h"
+#include <functional>
 #include <QDialog>
 #include <QFileDialog>
 #include <QFormLayout>
@@ -73,7 +74,7 @@ inline void preview(QWidget* parent,QString path){
     QObject::connect(&band,&QComboBox::currentTextChanged,&d,update);
     update();d.exec();
 }
-inline void run(QWidget* parent){
+inline void run(QWidget* parent,std::function<void(QString)> onReady){
     auto path=QFileDialog::getOpenFileName(parent,"选择 Sentinel-1 GRD ZIP 或 SAFE 内的 manifest.safe",{},"Sentinel-1 (*.zip manifest.safe)");
     if(path.isEmpty())return;
     QDialog d(parent);d.setWindowTitle("GRD 辐射定标");QFormLayout form(&d);
@@ -110,6 +111,6 @@ inline void run(QWidget* parent){
     watcher.waitForFinished();
     if(p.cancel&&watcher.result().isEmpty())return;
     if(!error.isEmpty()){QMessageBox::warning(parent,"定标未完成",error);return;}
-    QMessageBox::information(parent,"定标完成",watcher.result());preview(parent,watcher.result());
+    onReady(watcher.result());
 }
 }

@@ -7,6 +7,7 @@
 #include <QFileInfo>
 #include <QDir>
 #include "LayerPanel.h"
+#include "services/grd/BackscatterProduct.h"
 #include "dataaccess/SarProductModel.h"
 #include "Terrain/TerrainProductNode.h"
 namespace {constexpr int TerrainOwner=Qt::UserRole+95;}
@@ -80,6 +81,33 @@ void LayerPanel::addSarBand(const QString& id,const SarProductModel& model,const
     auto leaf=make(parent,label,b->polarization+" / "+b->subSwath+"\n"+path,id);
     leaf->setCheckState(0,visible?Qt::Checked:Qt::Unchecked);
     leaf->setText(2,b->burstCount>0?QString("%1 Burst").arg(b->burstCount):b->dataType);
+}
+namespace {constexpr int BackPath=Qt::UserRole+135,BackIndex=BackPath+1;}
+void LayerPanel::addBackscatter(const backscatter::Product& p,int index){
+    QSignalBlocker block(mTree);
+    for(int i=0;i<mTree->topLevelItemCount();++i)
+        if(mTree->topLevelItem(i)->data(0,BackPath)==p.manifest){delete mTree->takeTopLevelItem(i);break;}
+    auto root=new QTreeWidgetItem;
+    root->setText(1,p.caption);root->setToolTip(1,p.manifest);
+    root->setIcon(1,IconManager::icon("map/stack-2"));
+    root->setData(0,BackPath,p.manifest);root->setFlags(Qt::ItemIsEnabled|Qt::ItemIsSelectable);
+    root->setBackground(1,QColor("#dceef6"));mTree->insertTopLevelItem(0,root);
+    QMap<QString,QTreeWidgetItem*> nodes;
+    QTreeWidgetItem* focus=nullptr;
+    for(int k=0;k<p.bands.size();++k){
+        const auto& b=p.bands[k];
+        auto& pol=nodes[b.pol];
+        if(!pol){
+            pol=new QTreeWidgetItem(root);pol->setText(1,b.pol);pol->setData(0,BackPath,p.manifest);
+            pol->setFlags(root->flags());pol->setExpanded(true);
+        }
+        auto leaf=new QTreeWidgetItem(pol);
+        leaf->setText(1,b.caption);leaf->setToolTip(1,b.path);
+        leaf->setData(0,BackPath,p.manifest);leaf->setData(0,BackIndex,k);leaf->setFlags(root->flags());
+        if(index==k)focus=leaf;
+    }
+    root->setExpanded(true);mTree->setCurrentItem(focus?focus:root);
+    block.unblock();onItemSelectionChanged();
 }
 LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) { setupUI(); }
 
@@ -183,6 +211,7 @@ void LayerPanel::setupUI()
         emit layerOrderChanged(orderedLayerIds());
     });
     connect(mTree,&QTreeWidget::itemClicked,this,[this](QTreeWidgetItem* item,int){
+        if(item->data(0,BackPath).isValid())emit backscatterFocus();
         if(item->data(0,Qt::UserRole+48).isValid())emit radarActivated();
     });
     connect(new QShortcut(QKeySequence(Qt::Key_F7),this),&QShortcut::activated,this,[this]{compareMaps();});
@@ -283,6 +312,12 @@ void LayerPanel::onRemoveLayer()
     QList<QTreeWidgetItem*> selected = mTree->selectedItems();
     if (selected.isEmpty()) return;
 
+    if(selected.first()->data(0,BackPath).isValid()){
+        auto r=selected.first();while(r->parent())r=r->parent();
+        auto path=r->data(0,BackPath).toString();
+        {QSignalBlocker block(mTree);delete r;}
+        emit backscatterRemoved(path);return;
+    }
     auto owner=selected.first()->data(0,TerrainOwner).toString();
     if(!owner.isEmpty()){
         auto group=selected.first();
@@ -336,7 +371,7 @@ void LayerPanel::onZoomToLayer()
 void LayerPanel::onMoveUp()
 {
     QList<QTreeWidgetItem*> sel = mTree->selectedItems();
-    if (sel.isEmpty()) return;
+    if (sel.isEmpty()||sel.first()->data(0,BackPath).isValid()) return;
     QTreeWidgetItem* item = sel.first();
     if(item->parent()&&item->data(0,TerrainOwner).isValid())item=item->parent();
     QTreeWidgetItem* parent = item->parent();
@@ -351,7 +386,7 @@ void LayerPanel::onMoveUp()
 void LayerPanel::onMoveDown()
 {
     QList<QTreeWidgetItem*> sel = mTree->selectedItems();
-    if (sel.isEmpty()) return;
+    if (sel.isEmpty()||sel.first()->data(0,BackPath).isValid()) return;
     QTreeWidgetItem* item = sel.first();
     if(item->parent()&&item->data(0,TerrainOwner).isValid())item=item->parent();
     QTreeWidgetItem* parent = item->parent();
@@ -503,6 +538,10 @@ void LayerPanel::onItemSelectionChanged()
     if (!sel.isEmpty()) {
         auto item=mTree->currentItem();
         if(!item || !item->isSelected())item=sel.first();
+        if(item->data(0,BackPath).isValid()){
+            while(item->childCount())item=item->child(0);
+            emit backscatterSelected(item->data(0,BackPath).toString(),item->data(0,BackIndex).toInt());return;
+        }
         if(item->data(0,TerrainOwner).isValid()&&(item->childCount()||item->data(0,Qt::UserRole).toString().isEmpty())){
             emit layerSelectionChanged(item->data(0,TerrainOwner).toString());return;
         }
@@ -529,6 +568,15 @@ void LayerPanel::onContextMenu(const QPoint& pos)
     QString id = item->data(0, Qt::UserRole).toString();
 
     QMenu menu(this);
+    if(item->data(0,BackPath).isValid()){
+        mTree->setCurrentItem(item);
+        auto quick=menu.addAction(tr("快速预览"));
+        auto remove=menu.addAction(tr("移除整个定标产品（保留文件）"));
+        auto a=menu.exec(mTree->viewport()->mapToGlobal(pos));
+        if(a==quick)emit backscatterQuick(item->data(0,BackPath).toString());
+        if(a==remove)onRemoveLayer();
+        return;
+    }
     auto owner=item->data(0,TerrainOwner).toString();
     if(!owner.isEmpty()){
         mTree->setCurrentItem(item);

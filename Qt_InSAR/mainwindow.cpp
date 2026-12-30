@@ -264,10 +264,10 @@ void MainWindow::initUI()
     auto calibrate=createAction(tr("GRD 辐射定标"),":/icon/icon/folder-table.svg","actGrdCalibration");
     auto viewGrd=createAction(tr("打开定标成果"),":/icon/icon/folder-stats.svg","actGrdView");
     grdPanel->addLargeAction(calibrate);grdPanel->addLargeAction(viewGrd);
-    connect(calibrate,&QAction::triggered,this,[this]{grd::run(this);});
+    connect(calibrate,&QAction::triggered,this,[this]{grd::run(this,[this](QString path){emit mLayerPanel->layerAddRequested({path});});});
     connect(viewGrd,&QAction::triggered,this,[this]{
         auto f=QFileDialog::getOpenFileName(this,tr("打开 GRD 定标成果"),{},tr("定标产品 (calibrated.qsar)"));
-        if(!f.isEmpty())grd::preview(this,f);
+        if(!f.isEmpty())emit mLayerPanel->layerAddRequested({f});
     });
     SARibbonCategory* catTools = ribbonBar->addCategoryPage(QStringLiteral("工具"));
     catTools->setObjectName("catTools");
