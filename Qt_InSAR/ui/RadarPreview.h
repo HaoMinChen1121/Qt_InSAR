@@ -1,5 +1,5 @@
 #pragma once
-#include "renderers/SarDisplayEngine.h"
+#include "renderers/SarPowerCache.h"
 #include <QSet>
 #include <QPainterPath>
 #include "domain/BurstOverlap.h"
@@ -190,7 +190,7 @@ public:
         setTransform(QTransform::fromScale(sx*std::abs(transform().m11()),sy*std::abs(transform().m22())));
         centerOn(center);viewport()->update();
     }
-    void requestTile(QString id,QRect r,QSize size){
+    void requestTile(QString id,QRect r,int stride){
         if(pending.size()>=3||pending.contains(id)||failedTiles.contains(id))return;
         pending.insert(id);
         auto job=new QFutureWatcher<QImage>(this);
@@ -205,7 +205,7 @@ public:
             }else tiles.insert(id,new QImage(image),1+int(image.sizeInBytes()/1024));
             viewport()->update();
         });
-        job->setFuture(QtConcurrent::run([s=recipe,r,size,token]{return sarDisplay::paint(s,r,size,token);}));
+        job->setFuture(QtConcurrent::run([s=recipe,r,stride,token]{return sarDisplay::displayTile(s,r,stride,token);}));
     }
     QRect crop;
     std::function<void(QRect)> onCrop;
@@ -341,7 +341,16 @@ protected:
             auto im=tiles.object(id);
             if(!im){
                 if(power&&!recipe.a.path.isEmpty()){
-                    requestTile(id,QRect(x,y,nx,ny),QSize((nx+stride-1)/stride,(ny+stride-1)/stride));
+                    requestTile(id,QRect(x,y,nx,ny),stride);
+                    // Retain context while a finer level is loading.
+                    if(recipe.mode!=4)for(int parent=2*stride;parent<=1024;parent*=2){
+                        int step=parent*256,px=x/step*step,py=y/step*step;
+                        auto old=tiles.object(QString("%1/%2/%3").arg(px).arg(py).arg(parent));
+                        if(!old)continue;
+                        double kx=double(old->width())/qMin(step,w-px),ky=double(old->height())/qMin(step,h-py);
+                        p->drawImage(QRectF(x,y,nx,ny),*old,QRectF((x-px)*kx,(y-py)*ky,nx*kx,ny*ky));
+                        break;
+                    }
                     continue;
                 }
                 auto tile=sample(x,y,nx,ny,(nx+stride-1)/stride,(ny+stride-1)/stride);

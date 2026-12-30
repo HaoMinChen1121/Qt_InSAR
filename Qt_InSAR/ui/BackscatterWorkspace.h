@@ -1,5 +1,7 @@
 #pragma once
+#include "renderers/SarChannelStats.h"
 #include <QSlider>
+#include <QDialogButtonBox>
 #include <QProgressDialog>
 #include <QSaveFile>
 #include "renderers/SarDisplayExport.h"
@@ -77,6 +79,103 @@ class Workspace:public QObject {
         else QMessageBox::information(page,"显示影像已导出",path);
     }
     void warn(QString msg){QMessageBox::warning(tabs,"后向散射",msg);}
+    sarDisplay::Cancel statsToken;
+    QJsonObject samples;
+    QString sampleKey;
+    void ranges(bool automatic){
+        if(active.isEmpty()||!view->recipe.mode)return;
+        auto s=view->recipe;
+        QStringList keys{"VV dB","VH dB","VV/VH dB","VV−VH 线性"};
+        QDialog dlg(page);dlg.setWindowTitle("双极化显示范围");
+        QGridLayout grid(&dlg);
+        auto reset=new QPushButton("联合抽样 P2–P98");
+        grid.addWidget(reset,4,0);
+        QDoubleSpinBox boxes[4][2];
+        double initial[4][2]={{s.a.low,s.a.high},{s.b.low,s.b.high},{s.ratioLow,s.ratioHigh},
+            {s.diffHigh>s.diffLow?s.diffLow:-std::pow(10.,s.b.high/10),s.diffHigh>s.diffLow?s.diffHigh:std::pow(10.,s.a.high/10)}};
+        for(int i=0;i<4;++i){
+            grid.addWidget(new QLabel(keys[i]),i,0);
+            for(int j=0;j<2;++j){
+                auto& spin=boxes[i][j];spin.setDecimals(i==3?8:2);spin.setRange(i==3?-1e9:-100,i==3?1e9:100);
+                spin.setValue(initial[i][j]);grid.addWidget(&spin,i,j+1);
+            }
+        }
+        auto fill=[&]{
+            if(samples.isEmpty()){warn("联合抽样尚未完成，请稍后重试");return false;}
+            for(int i=0;i<4;++i){
+                auto t=samples[keys[i]].toObject();
+                if(t["hi"].toDouble()>t["lo"].toDouble()){
+                    boxes[i][0].setValue(t["lo"].toDouble());boxes[i][1].setValue(t["hi"].toDouble());
+                }
+            }
+            return true;
+        };
+        QDialogButtonBox buttons(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
+        grid.addWidget(&buttons,4,1,1,2);
+        connect(reset,&QPushButton::clicked,&dlg,fill);
+        connect(&buttons,&QDialogButtonBox::accepted,&dlg,&QDialog::accept);
+        connect(&buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject);
+        if(automatic?!fill():dlg.exec()!=QDialog::Accepted)return;
+        QJsonObject limits;
+        for(int i=0;i<4;++i){
+            double l=boxes[i][0].value(),h=boxes[i][1].value();
+            if(!(l<h)){warn(keys[i]+" 上限必须大于下限");return;}
+            limits[keys[i]]=QJsonArray{l,h};
+        }
+        auto& band=products[active].bands[index];
+        states[active]["ranges"]=limits;
+        int selected=band.pol=="VV"?0:1;
+        low->setValue(boxes[selected][0].value());high->setValue(boxes[selected][1].value());
+        ratioMin->setValue(boxes[2][0].value());ratioMax->setValue(boxes[2][1].value());
+        render();
+    }
+    void sampleChannels(){
+        if(!view->recipe.mode||active.isEmpty()){
+            if(statsToken)statsToken->store(true);
+            statsToken.reset();return;
+        }
+        auto recipe=view->recipe;
+        auto id=sarDisplay::fingerprint(recipe);
+        if(id==sampleKey&&!samples.isEmpty())return;
+        if(statsToken&&sampleKey==id)return;
+        if(statsToken)statsToken->store(true);
+        sampleKey=id;samples={};
+        auto token=statsToken=std::make_shared<std::atomic_bool>(false);
+        auto job=new QFutureWatcher<QJsonObject>(this);
+        connect(job,&QFutureWatcher<QJsonObject>::finished,this,[this,job,token]{
+            job->deleteLater();
+            if(token!=statsToken||active.isEmpty())return;
+            statsToken.reset();samples=job->result();
+            metadata(products[active],products[active].bands[index]);
+        });
+        job->setFuture(QtConcurrent::run([recipe,token]{return sarDisplay::channels(recipe,token);}));
+    }
+    void channelPanel(){
+        chart->clear();
+        if(samples.isEmpty()){chart->setText(statsToken?"联合抽样中…":"联合抽样失败");return;}
+        int m=view->recipe.mode;
+        QStringList names;
+        if(m==1||m==4)names<<"VV dB"<<"VH dB";
+        if(m==1||m==2)names<<"VV/VH dB";
+        if(m==3)names<<"VV−VH 线性";
+        QPixmap px(300,85*names.size());px.fill(QColor("#eef4fa"));QPainter pen(&px);
+        int i=0;
+        for(auto name:names){
+            auto st=samples[name].toObject();int y=i*85;
+            auto section=new QTreeWidgetItem(info,{name+" · 全景联合抽样"});section->setFirstColumnSpanned(true);
+            section->setBackground(0,QColor("#dcecf6"));section->setExpanded(true);
+            for(auto item:QStringList{"有效样本|count","最小|min","最大|max","均值|mean","标准差|std","下限 P2|lo","上限 P98|hi"}){
+                auto val=st[item.section('|',1)];
+                new QTreeWidgetItem(section,{item.section('|',0,0),val.isDouble()?QString::number(val.toDouble(),'g',7):QString("—")});
+            }
+            auto bins=st["bins"].toArray();int peak=1;for(auto n:bins)peak=qMax(peak,n.toInt());
+            pen.setPen(QColor("#23405a"));pen.drawText(5,y+16,name+(bins.isEmpty()?" 无有效样本":QString("   %1 ～ %2").arg(st["lo"].toDouble(),0,'g',4).arg(st["hi"].toDouble(),0,'g',4)));
+            pen.setPen(QColor(i==0?"#b95243":i==1?"#228264":"#376fb1"));
+            for(int j=0;j<bins.size();++j)if(bins[j].toInt())pen.drawLine(5+j,y+76,5+j,y+76-55*bins[j].toInt()/peak);
+            ++i;
+        }
+        pen.end();chart->setPixmap(px);
+    }
     void metadata(const Product& p,const Band& b){
         info->clear();
         QTreeWidgetItem* section=nullptr;
@@ -95,11 +194,11 @@ class Workspace:public QObject {
         field("成果版本",root["softwareVersion"].toString());field("生成时间",root["created"].toString());
         field("空间参考","原始地距格网，未地形校正");
         field("合成模式",style->currentText());
-        field("统计对象",b.pol+" · "+b.caption);
-        field("显示",raw->isChecked()?"原始 DN":b.mask?"有效 1 / 无效 0":mode->currentText());
+        field("统计对象",view->recipe.mode?style->currentText():b.pol+" · "+b.caption);
+        field("显示",view->recipe.mode==3?"线性差":raw->isChecked()?"原始 DN":b.mask?"有效 1 / 无效 0":mode->currentText());
         if(!b.mask){
             field("宽 × 高",QString("%1 × %2").arg(b.data["width"].toInt()).arg(b.data["height"].toInt()));
-            field("拉伸 dB",QString("%1 至 %2").arg(low->value()).arg(high->value()));
+            if(!view->recipe.mode)field("拉伸 dB",QString("%1 至 %2").arg(low->value()).arg(high->value()));
             if(b.caption=="Gamma⁰")field("定标类型","Gamma LUT，未做辐射地形平坦化");
         }
         auto f=root["speckle"].toObject();
@@ -110,7 +209,7 @@ class Workspace:public QObject {
             field("滤波覆盖率",QString::number(f["coverage"].toDouble()*100,'f',4)+"%");
             field("输入",f["parent"].toString());
         }
-        group("源定标与质量");
+        group("源定标与质量 · "+b.pol,!view->recipe.mode);
         field("边界阈值 DN",QString::number(root["edgeThresholdDN"].toInt()));
         for(auto item:root["reports"].toArray()){
             auto r=item.toObject();if(r["polarization"]!=b.pol)continue;
@@ -121,7 +220,8 @@ class Workspace:public QObject {
                 field(pair.section('|',0,0),r[pair.section('|',1)].toVariant().toString());
         }
         chart->clear();
-        if(!b.mask){
+        if(view->recipe.mode)channelPanel();
+        else if(!b.mask){
             auto stats=b.data["stats"].toObject();
             for(auto key:{"stats","dbStats"}){
                 group(QString(key)=="stats"?"线性功率统计":"dB 统计",mode->currentIndex()==(QString(key)=="stats"?1:0));
@@ -181,19 +281,29 @@ class Workspace:public QObject {
         mode->setEnabled(!s.mode&&!original&&!b.mask);
         s.db=db;s.a.low=db?l:std::pow(10.,l/10);s.a.high=db?h:std::pow(10.,h/10);
         if(s.mode&&b.pol=="VH")std::swap(s.a,s.b);
+        auto limits=states[active]["ranges"].toObject();
         if(s.mode){
+            auto other=limits[b.pol=="VV"?"VH dB":"VV dB"].toArray();
+            if(other.size()==2&&other[1].toDouble()>other[0].toDouble()){
+                auto& dst=b.pol=="VV"?s.b:s.a;
+                dst.low=other[0].toDouble();dst.high=other[1].toDouble();
+            }
+            limits[b.pol+" dB"]=QJsonArray{l,h};
+            auto diff=limits["VV−VH 线性"].toArray();
+            if(diff.size()==2){s.diffLow=diff[0].toDouble();s.diffHigh=diff[1].toDouble();}
             // Processing and approximate map preview operate on scalar bands only.
             map->setEnabled(false);filter->setEnabled(false);rd->setEnabled(false);
             raw->setEnabled(false);
         }else raw->setEnabled(!b.mask);
         split->setEnabled(s.mode==4);
+        dock->findChild<QPushButton*>("channelRanges")->setEnabled(s.mode!=0);
         view->recipe=s;
         view->powerStyle(!original&&!b.mask,db,db?l:std::pow(10.,l/10),db?h:std::pow(10.,h/10));
         view->alignTo(active);view->load(original?dn:b.path);
         title->setText(p.caption+"   "+b.pol+" · "+(original?"原始 DN":b.caption)+"    |    原始地距格网 · 未地形校正");
         if(s.mode)title->setText(p.caption+" · "+b.caption+" · "+style->currentText()+" · 未地形校正");
-        states[active]=QJsonObject{{"native",direction->currentIndex()==1},{"style",s.mode},{"gamma",s.gamma},{"ratioLo",s.ratioLow},{"ratioHi",s.ratioHigh},{"split",split->value()},{"band",QFileInfo(b.path).fileName()},{"linear",!db},{"low",l},{"high",h}};
-        metadata(p,b);
+        states[active]=QJsonObject{{"ranges",limits},{"quantity",b.caption},{"native",direction->currentIndex()==1},{"style",s.mode},{"gamma",s.gamma},{"ratioLo",s.ratioLow},{"ratioHi",s.ratioHigh},{"split",split->value()},{"band",QFileInfo(b.path).fileName()},{"linear",!db},{"low",l},{"high",h}};
+        sampleChannels();metadata(p,b);
     }
     void select(QString path,int k){
         if(!products.contains(path)||k<0||k>=products[path].bands.size())return;
@@ -206,6 +316,7 @@ class Workspace:public QObject {
         gammaSpin->setValue(prev["gamma"].toDouble(1));
         ratioMin->setValue(prev["ratioLo"].toDouble(-5));ratioMax->setValue(prev["ratioHi"].toDouble(20));
         split->setValue(prev["split"].toInt(50));
+        if(prev["quantity"].toString()!=b.caption){prev.remove("ranges");states[path].remove("ranges");}
         bool restore=prev["band"].toString()==QFileInfo(b.path).fileName();
         QSignalBlocker blocker(mode);
         mode->setCurrentIndex(prev["linear"].toBool()?1:0);
@@ -213,6 +324,8 @@ class Workspace:public QObject {
         for(QWidget* widget:QList<QWidget*>{raw,low,high,mode})widget->setEnabled(!b.mask);
         low->setValue(restore?prev["low"].toDouble():stats["dbP02Approx"].toDouble(-25));
         high->setValue(restore?prev["high"].toDouble():stats["dbP98Approx"].toDouble(0));
+        auto selected=prev["ranges"].toObject()[b.pol+" dB"].toArray();
+        if(!restore&&style->currentIndex()&&selected.size()==2){low->setValue(selected[0].toDouble());high->setValue(selected[1].toDouble());}
         if(low->value()>=high->value()){low->setValue(-30);high->setValue(0);}
         if(tabs->indexOf(page)<0)tabs->addTab(page,"后向散射");
         tabs->setCurrentWidget(page);dock->show();dock->raise();render();
@@ -291,7 +404,7 @@ public:
             auto b=new QPushButton(text);bar->addWidget(b);connect(b,&QPushButton::clicked,this,callback);return b;
         };
         button("应用",[this]{render();});
-        button("P2–P98",[this]{if(!active.isEmpty()){states[active].remove("band");select(active,index);}});
+        button("P2–P98",[this]{if(view->recipe.mode){ranges(true);return;}if(!active.isEmpty()){states[active].remove("band");select(active,index);}});
         button("全景",[this]{view->fit();});button("1:1",[this]{view->one();});
         raw=button("对照原始 DN",[this]{compare();});raw->setCheckable(true);
         map=button("地图预览（近似）",[this]{
@@ -326,6 +439,8 @@ public:
         info->setIndentation(12);info->setAlternatingRowColors(true);info->setWordWrap(true);
         info->header()->setSectionResizeMode(0,QHeaderView::ResizeToContents);
         chart=new QLabel;side->addWidget(info);side->addWidget(chart);
+        auto adjust=new QPushButton("多通道拉伸…");adjust->setObjectName("channelRanges");side->addWidget(adjust);
+        connect(adjust,&QPushButton::clicked,this,[this]{ranges(false);});
         auto report=new QPushButton("查看成果质量报告");side->addWidget(report);
         connect(report,&QPushButton::clicked,this,[this]{
             if(active.isEmpty())return;
@@ -343,6 +458,7 @@ public:
         connect(layers,&LayerPanel::backscatterRemoved,this,[this](QString path){
             products.remove(path);states.remove(path);
             if(active!=path)return;
+            if(statsToken)statsToken->store(true);statsToken.reset();
             active.clear();tabs->removeTab(tabs->indexOf(page));dock->hide();info->clear();chart->clear();
             view->setCrop({});view->releaseBand();dn.clear();
         });

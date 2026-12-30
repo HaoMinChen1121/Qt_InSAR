@@ -54,16 +54,23 @@ struct Recipe {
     Source a,b;
     bool db=true;
     int mode=0; // single, RGB, ratio, power difference, swipe
+    double diffLow=0,diffHigh=0;
     double gamma=1,ratioLow=-5,ratioHigh=20;
 };
 using Cancel=std::shared_ptr<std::atomic_bool>;
 inline int progress(double,const char*,void* flag){return !static_cast<std::atomic_bool*>(flag)->load();}
-inline bool window(const Source& src,QRect r,QSize size,QVector<float>& data,const Cancel& stop){
+struct Handles {
+    Raster raster{nullptr,GDALClose},mask{nullptr,GDALClose};
+};
+inline bool window(const Source& src,QRect r,QSize size,QVector<float>& data,const Cancel& stop,Handles* reuse=nullptr){
+    Handles local;
+    auto& handles=reuse?*reuse:local;
     data.resize(size.width()*size.height());
     for(int k=0;k<2;++k){
         if(k&&src.mask.isEmpty())break;
         if(stop->load())return false;
-        auto d=openDisplay(k?src.mask:src.path);
+        auto& d=k?handles.mask:handles.raster;
+        if(!d)d=openDisplay(k?src.mask:src.path);
         if(!d||!d->GetRasterCount())return false;
         auto band=d->GetRasterBand(1);
         GDALRasterIOExtraArg args;INIT_RASTERIO_EXTRA_ARG(args);
@@ -79,9 +86,7 @@ inline bool window(const Source& src,QRect r,QSize size,QVector<float>& data,con
     }
     return true;
 }
-inline QImage paint(Recipe s,QRect r,QSize size,Cancel stop){
-    QVector<float> a,b;
-    if(!window(s.a,r,size,a,stop)||(s.mode&&!window(s.b,r,size,b,stop)))return {};
+inline QImage colorize(const Recipe& s,QSize size,const QVector<float>& a,const QVector<float>& b,Cancel stop){
     QImage out(size,QImage::Format_ARGB32);
     if(out.isNull())return {};
     auto stretch=[&](double v,double l,double h){
@@ -105,10 +110,19 @@ inline QImage paint(Recipe s,QRect r,QSize size,Cancel stop){
             int blue=stretch(u-v,s.ratioLow,s.ratioHigh);
             if(s.mode==1)row[x]=qRgb(red,green,blue);
             if(s.mode==2)row[x]=gray(blue);
-            if(s.mode==3)row[x]=gray(stretch(double(a[i])-b[i],-std::pow(10.,s.b.high/10),std::pow(10.,s.a.high/10)));
+            if(s.mode==3){
+                bool custom=s.diffHigh>s.diffLow;
+                row[x]=gray(stretch(double(a[i])-b[i],custom?s.diffLow:-std::pow(10.,s.b.high/10),
+                                    custom?s.diffHigh:std::pow(10.,s.a.high/10)));
+            }
             if(s.mode==4)row[x]=qRgb(red,green,0);
         }
     }
     return out;
+}
+inline QImage paint(Recipe s,QRect r,QSize size,Cancel stop){
+    QVector<float> a,b;
+    if(!window(s.a,r,size,a,stop)||(s.mode&&!window(s.b,r,size,b,stop)))return {};
+    return colorize(s,size,a,b,stop);
 }
 }
