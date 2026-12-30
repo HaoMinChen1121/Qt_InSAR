@@ -1,5 +1,6 @@
 #pragma once
 #include "domain/QsarCatalog.h"
+#include "QsarMaintenanceDialog.h"
 #include <QDialog>
 #include <QTabWidget>
 #include <QListWidget>
@@ -121,6 +122,16 @@ inline QStringList choose(QWidget* parent){
         status->setText("正在扫描 QSAR 清单…");token=std::make_shared<std::atomic_bool>(false);
         watcher.setFuture(QtConcurrent::run([root,flag=token]{return scan(root,flag);}));
     };
+    auto maintain=[&](bool migrate){
+        QStringList paths;
+        for(auto row:tree->selectedItems())if(!row->isHidden())
+            paths<<result.items.at(row->data(0,Qt::UserRole).toInt()).path;
+        if(showMaintenance(&dlg,paths,migrate))start();
+    };
+    auto audit=new QPushButton("完整性检查"),repair=new QPushButton("修复路径…");
+    bar->addWidget(audit);bar->addWidget(repair);
+    QObject::connect(audit,&QPushButton::clicked,&dlg,[&]{maintain(false);});
+    QObject::connect(repair,&QPushButton::clicked,&dlg,[&]{maintain(true);});
     QObject::connect(refresh,&QPushButton::clicked,&dlg,start);
     QObject::connect(pick,&QPushButton::clicked,&dlg,[&]{
         auto root=QFileDialog::getExistingDirectory(&dlg,"选择成果根目录",folder->text());
