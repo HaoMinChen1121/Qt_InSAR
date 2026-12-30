@@ -296,6 +296,7 @@
     <ClInclude Include="services\grd\RdWarp.h"><Filter>services\grd</Filter></ClInclude>
     <ClInclude Include="services\grd\RdFacet.h"><Filter>services\grd</Filter></ClInclude>
     <ClInclude Include="services\grd\RdRangeGrid.h"><Filter>services\grd</Filter></ClInclude>
+    <ClInclude Include="services\grd\RdMesh.h"><Filter>services\grd</Filter></ClInclude>
     <ClInclude Include="services\grd\RdCrop.h"><Filter>services\grd</Filter></ClInclude>
   </ItemGroup>
   <!-- services\interferogram -->

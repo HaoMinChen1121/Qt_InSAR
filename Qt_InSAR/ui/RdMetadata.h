@@ -42,6 +42,22 @@ inline QList<Key> legend(const QString &type){
     }
     return keys;
 }
+inline QString algorithm(const QJsonObject &o){
+    const auto id=o.value("rtcAlgorithm").toString().trimmed();
+    if(!id.isEmpty())return id;
+    // Older manifests have free-text method descriptions only.
+    const auto method=o.value("rtcMethod").toString();
+    if(method.startsWith("map cell TIN projected area ratio"))return "TIN";
+    if(method.startsWith("experimental 30m range strips"))return "RangeGrid";
+    return {};
+}
+inline QString algorithmLabel(const QJsonObject &o){
+    const auto id=algorithm(o);
+    if(id=="Mesh2D")return "Mesh2D · 二维雷达格网";
+    if(id=="RangeGrid")return "RangeGrid · 距离格网";
+    if(id=="TIN")return "TIN · 地形三角网";
+    return id.isEmpty()?QStringLiteral("旧版未标识"):id;
+}
 inline QJsonObject read(QString path,QString manifest={}){
     QFileInfo fi(path);
     if(!fi.fileName().startsWith("RD_",Qt::CaseInsensitive)&&!fi.fileName().startsWith("RTC_")&&manifest.isEmpty())return {};
@@ -57,7 +73,7 @@ inline QJsonObject read(QString path,QString manifest={}){
         for(auto row:o.value(qs?"bands":"outputs").toArray()){
             auto b=row.toObject();
             if(QFileInfo(QFileInfo(name).dir().absoluteFilePath(b["file"].toString()))!=fi)continue;
-            for(auto k:{"polarization","layerType","dem","resampling","source","annotation","radiometricFlattening","geometryScope","geometryPassed","sceneGeometryPassed","diagnosticOnly","rasterMs","experimental","sharedGeometry","azimuthSeedLut","rtcMethod","inputLayerType","rangeGridMs","profilesWithGaps","rangeGridBytes"})
+            for(auto k:{"polarization","layerType","dem","resampling","source","annotation","radiometricFlattening","geometryScope","geometryPassed","sceneGeometryPassed","diagnosticOnly","rasterMs","experimental","sharedGeometry","azimuthSeedLut","rtcMethod","rtcAlgorithm","inputLayerType","rangeGridMs","profilesWithGaps","rangeGridBytes"})
                 if(!b.contains(k))b[k]=o.value(k);
             b["metadata"]=name;
             return b;
@@ -80,6 +96,7 @@ inline bool show(QTreeWidget* panel,QString path,QString manifest){
     if(b.contains("geometryPassed"))add("当前范围几何",b["geometryPassed"].toBool()?"通过":"未通过");
     if(b.contains("sceneGeometryPassed"))add("整景几何",b["sceneGeometryPassed"].toBool()?"通过":"未通过");
     if(b.contains("rasterMs"))add("栅格处理（秒）",QString::number(b["rasterMs"].toDouble()/1000.0,'f',2));
+    if(rtc)add("RTC 算法",algorithmLabel(b));
     if(rtc&&b["experimental"].toBool())add("实验成果","待独立验证");
     if(b["rtcAux"].toBool()){
         const auto type=b["layerType"].toString();
@@ -103,6 +120,24 @@ inline bool show(QTreeWidget* panel,QString path,QString manifest){
     add("波段",b["polarization"].toString()+" · "+b["layerType"].toString());
     add("地图坐标系","EPSG:"+QString::number(b["epsg"].toInt()));
     add("存储单位","线性功率");
+    if(rtc){
+        const auto lay=b.value("layoverStats").toObject();
+        const auto gamma=b.value("gammaStats").toObject();
+        auto stat=[&](const QJsonObject &obj,QString key,QString label,int digits){
+            const auto value=obj.value(key);
+            if(value.isDouble())add(label,QString::number(value.toDouble(),'f',digits));
+        };
+        stat(lay,"active","主动叠掩（像元）",0);
+        stat(lay,"passive","被动叠掩（像元）",0);
+        stat(gamma,"count","Gamma⁰ 统计像元",0);
+        if(gamma.value("count").toDouble()>0){
+            stat(gamma,"meanLinear","Gamma⁰ 均值（线性）",8);
+            stat(gamma,"minDb","Gamma⁰ 最小 dB",3);
+            stat(gamma,"maxDb","Gamma⁰ 最大 dB",3);
+            stat(gamma,"meanDb","Gamma⁰ 均值 dB",3);
+            stat(gamma,"stdDb","Gamma⁰ 标准差 dB",3);
+        }
+    }
     if(b.contains("rtcQuality")){
         add("RTC 方法",b["rtcMethod"].toString("未记录"));
         if(b.contains("rangeGridMs")){
@@ -119,7 +154,7 @@ inline bool show(QTreeWidget* panel,QString path,QString manifest){
         add("叠掩（位 2）",QString::number(q["layover"].toDouble(),'f',0));
         add("高程不全（位 4）",QString::number(q["incomplete"].toDouble(),'f',0));
         add("临界坡面（位 8）",QString::number(q["grazing"].toDouble(),'f',0));
-    }else if(b["experimental"].toBool())add("实验成果","局部坡面近似，未做阴影追踪及叠掩累积");
+    }
     if(b.contains("sharedGeometry"))add("双极化共享几何",b["sharedGeometry"].toBool()?"是":"否");
     add("RTC",b["radiometricFlattening"].toBool()?"是":"否");
     add("重采样",b["resampling"].toString());

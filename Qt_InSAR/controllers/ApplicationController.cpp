@@ -500,7 +500,7 @@ void ApplicationController::wireConnections()
                 bool maps=qsar.productType=="GRDTerrainCorrected"||qsar.productType=="ASFDiagnostics"||qsar.productType=="LOSDisplacement"||qsar.productType=="Interferogram"||qsar.productType=="UnwrappedPhase"||qsar.productType=="GeocodedPhase";
                 if (!qsar.bands.isEmpty()) {
                     // 设置分组名
-                    mPendingGroupName = (qsar.productType=="GRDTerrainCorrected"?(root.value("radiometricFlattening").toBool()?tr("RTC 辐射地形平坦化"):tr("RD 地形校正")):qsar.productType=="ASFDiagnostics"?tr("ASF 差异诊断"):qsar.productType=="LOSDisplacement"?tr("LOS 相对位移"):qsar.productType=="Interferogram"?tr("干涉图"):qsar.productType=="GeocodedPhase"?tr("地理编码"):qsar.productType=="UnwrappedPhase"?tr("解缠"):qsar.productType=="RegisteredSLC"?tr("配准"):qsar.productType)
+                    mPendingGroupName = (qsar.productType=="GRDTerrainCorrected"?(root.value("radiometricFlattening").toBool()?tr("RTC 辐射地形平坦化 · ")+rdDisplay::algorithmLabel(root):tr("RD 地形校正")):qsar.productType=="ASFDiagnostics"?tr("ASF 差异诊断"):qsar.productType=="LOSDisplacement"?tr("LOS 相对位移"):qsar.productType=="Interferogram"?tr("干涉图"):qsar.productType=="GeocodedPhase"?tr("地理编码"):qsar.productType=="UnwrappedPhase"?tr("解缠"):qsar.productType=="RegisteredSLC"?tr("配准"):qsar.productType)
                         +" · "+(maps?QFileInfo(f).dir().dirName():qsar.sourceMaster);
                     if(qsar.productType=="GeocodedPhase"){
                         auto report=stage::read(QFileInfo(f).dir().filePath("geocoded_quality.json"));
@@ -587,6 +587,8 @@ void ApplicationController::wireConnections()
                 ? new QgsRasterLayer(uri, name)
                 : new QgsRasterLayer(uri, name, providerKey);
             if (layer->isValid()) {
+                if(rd.value("radiometricFlattening").toBool())
+                    layer->setCustomProperty("rtcAlgorithm",rdDisplay::algorithm(rd));
                 layer->setCustomProperty("phaseReportSource",path);
                 layer->setCustomProperty("projectSource",manifests.value(path,path));
                 layer->setCustomProperty("geoManifest",geoReports.value(path));

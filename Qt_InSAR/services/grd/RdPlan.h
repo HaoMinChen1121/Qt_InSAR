@@ -119,7 +119,24 @@ inline QJsonObject plan(const Request& job,Geometry* model=nullptr){
     report["rangeModel"]="linear GRSR at azimuth time, SRGR-seeded Newton, bounded endpoint hold";
     report["recordInverse"]=residuals(geometry,true);
     auto invCheck=report["inverse"].toObject();
-    bool passed=report["rangePassed"].toBool()&&invCheck["withinOnePixel"].toBool();
+    // The terminal tie row can reproduce the nearest conversion exactly while
+    // disagreeing with continuous interpolation. Never switch the warp to discrete
+    // records. Quarantine the entire unsound tie interval, even for near-range ROIs.
+    const auto stats=report["rangeDiagnostics"].toObject();
+    const int previous=stats["previousTieLine0"].toInt(-1);
+    bool passed=stats["completeLattice"].toBool()&&report["rangePassed"].toBool()&&invCheck["withinOnePixel"].toBool();
+    const bool terminalOnly=!passed&&previous>0&&stats["completeLattice"].toBool()
+        &&stats["overLimit"].toInt()>0&&stats["overLimit"]==stats["lastLineOverLimit"]
+        &&invCheck["passingStart0"].toInt(-1)>=0&&invCheck["maxLine"].toDouble()<=1
+        &&report["maxClosureM"].toDouble()<geometry.spacing&&stats["nearestMaxM"].toDouble()<.01
+        &&report["recordInverse"].toObject()["withinOnePixel"].toBool();
+    const int start=std::max(invCheck["firstInteriorLine0"].toInt(),invCheck["passingStart0"].toInt());
+    const int end=std::min(previous,invCheck["passingEnd0"].toInt());
+    report["boundaryPolicy"]=passed?"sceneVerified":terminalOnly?"quarantineBoundaryIntervals":"blocked";
+    if(terminalOnly)report["interiorTieSpan"]=QJsonObject{{"firstLine0",start},{"lastLine0",end},
+        {"firstLineFailures",invCheck["firstLineFailures"]},{"lastLineFailures",invCheck["lastLineFailures"]}};
+    if(terminalOnly)report["quarantine"]=QJsonObject{{"firstLine0",previous+1},{"lastLine0",geometry.height-1},
+        {"lineCount",geometry.height-1-previous},{"reason","terminal continuous GRSR residual exceeds spacing"}};
     report["sceneGeometryPassed"]=passed;
     report["geometryScope"]=job.crop.isValid()?"sourceCrop":"scene";
     if(job.crop.isValid()){
@@ -147,7 +164,7 @@ inline QJsonObject plan(const Request& job,Geometry* model=nullptr){
         roi["passed"]=localPass;
         report["roiGeometry"]=roi;
         // Require the whole enclosing azimuth strip to pass, including near and far range.
-        bool isolated=top>0&&geometry.height-1>bottom&&report["maxClosureM"].toDouble()<geometry.spacing
+        bool isolated=terminalOnly&&top>=start&&bottom<=end&&report["maxClosureM"].toDouble()<geometry.spacing
             &&invCheck["maxLine"].toDouble()<=1&&report["recordInverse"].toObject()["withinOnePixel"].toBool()
             &&report["rangeDiagnostics"].toObject()["nearestMaxM"].toDouble()<.01;
         for(auto p:geometry.points)if(p.line>=top&&p.line<=bottom){
@@ -159,26 +176,7 @@ inline QJsonObject plan(const Request& job,Geometry* model=nullptr){
         passed=localPass&&(passed||isolated);
     }
     report["geometryPassed"]=passed;
-    report["diagnosticEligible"]=false;
-    if(!passed){
-        auto reference=residuals(geometry,true);
-        report["recordInverse"]=reference;
-        const auto stats=report["rangeDiagnostics"].toObject();
-        const auto last=geometry.height-1;
-        bool endOnly=stats["overLimit"].toInt()>0 && job.crop.isValid()
-            && job.crop.bottom()<last-1 && invCheck["maxLine"].toDouble()<=1;
-        int previous=-1;
-        for(auto point:geometry.points){
-            if(point.line<last)previous=std::max(previous,point.line);
-        }
-        for(auto item:stats["points"].toArray()){
-            auto row=item.toObject();
-            if(row["line0"].toInt()!=last&&std::abs(row["linearMinusXmlM"].toDouble())>=geometry.spacing)endOnly=false;
-        }
-        report["diagnosticEligible"]=endOnly&&job.crop.bottom()<=previous
-            &&report["maxClosureM"].toDouble()<geometry.spacing&&stats["nearestMaxM"].toDouble()<0.01
-            &&reference["withinOnePixel"].toBool();
-    }
+    report["diagnosticEligible"]=!passed&&terminalOnly&&job.crop.isValid()&&job.crop.top()>=start&&job.crop.bottom()<=end;
     if(model)*model=std::move(geometry);
     report["layerType"]=b.data["layerType"];
     report["manifest"]=p.manifest;report["band"]=b.path;report["polarization"]=b.pol;

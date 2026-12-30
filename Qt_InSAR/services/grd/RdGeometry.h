@@ -134,7 +134,7 @@ struct Geometry {
             auto e=pts.at(i).toElement();
             Tie p{number(text(e,"longitude")),number(text(e,"latitude")),seconds(text(e,"azimuthTime")),
                 number(text(e,"slantRangeTime"))*149896229.,grd::integer(e,"pixel"),grd::integer(e,"line"),number(text(e,"height"))};
-            require(p.col<w&&p.line<h&&std::abs(p.t-p.line*g.dt)<2*g.dt&&p.slant>0,"定位点行列、斜距或时刻异常");
+            require(p.col>=0&&p.line>=0&&p.col<w&&p.line<h&&std::abs(p.t-p.line*g.dt)<2*g.dt&&p.slant>0,"定位点行列、斜距或时刻异常");
             if((!p.col||p.col==w-1)&&(!p.line||p.line==h-1))corners.insert((p.col?1:0)+(p.line?2:0));
             g.extent.add(p.lon,p.lat);g.points.push_back(p);
         }
@@ -152,7 +152,13 @@ struct Geometry {
         QJsonArray details;
         QJsonObject worst;
         int over=0,tailOver=0;double interiorMax=0;
+        int previous=-1;
+        QSet<int> rows,cols;
+        QSet<qint64> nodes;
         for(auto p:points){
+            rows.insert(p.line);cols.insert(p.col);
+            nodes.insert(qint64(p.line)*width+p.col);
+            if(p.line<height-1)previous=std::max(previous,p.line);
             double x=p.col*spacing;
             double s=distance(p.t,x,true);
             auto& rec=nearestRecord(p.t);
@@ -181,6 +187,9 @@ struct Geometry {
         auto pct=[&](double q){return errors[size_t(std::ceil(q*errors.size()))-1];};
         QJsonObject stats{{"signedMeanM",sum/errors.size()},{"rmseM",std::sqrt(sq/errors.size())},
             {"p95AbsM",pct(.95)},{"p99AbsM",pct(.99)},{"overLimit",over},{"worst",worst},
+            {"previousTieLine0",previous},
+            {"completeLattice",rows.size()>=2&&cols.size()>=2&&size_t(nodes.size())==points.size()&&
+                qint64(rows.size())*cols.size()==nodes.size()},
             {"lastLineOverLimit",tailOver},{"nonLastLineMaxM",interiorMax},{"nearestMaxM",nearMax},{"points",details}};
         return {{"rangeDiagnostics",stats},{"rangePassed",closure<spacing&&err<spacing},{"orbitCount",int(orbit.size())},{"conversionCount",int(conversions.size())},{"tiePoints",int(points.size())},
             {"firstUtcUs",QString::number(epoch)},{"durationS",duration},{"lineIntervalS",dt},{"groundSpacingM",spacing},

@@ -389,6 +389,7 @@
     <ClInclude Include="services\grd\RdWarp.h" />
     <ClInclude Include="services\grd\RdFacet.h" />
     <ClInclude Include="services\grd\RdRangeGrid.h" />
+    <ClInclude Include="services\grd\RdMesh.h" />
     <ClInclude Include="services\grd\RdCrop.h" />
     <ClInclude Include="dataaccess\ISarProduct.h" />
     <ClInclude Include="dataaccess\SarProductFactory.h" />

@@ -12,11 +12,27 @@
 #include <QRect>
 #include <QPolygonF>
 namespace grdrd {
+struct GammaStats {
+    qint64 count=0;
+    double sum=0,mean=0,m2=0,lo=0,hi=0;
+    void ingest(const std::vector<float>& data,const std::vector<GByte>& mask){
+        for(size_t i=0;i<data.size();++i)if(mask[i]){
+            double db=10*std::log10(double(data[i]));
+            if(!count)lo=hi=db;
+            lo=std::min(lo,db);hi=std::max(hi,db);
+            double delta=db-mean;mean+=delta/(++count);m2+=delta*(db-mean);sum+=data[i];
+        }
+    }
+    QJsonObject json()const{
+        if(!count)return {{"count",0}};
+        return {{"count",double(count)},{"meanLinear",sum/count},{"meanDb",mean},{"minDb",lo},{"maxDb",hi},{"stdDb",std::sqrt(m2/count)}};
+    }
+};
 struct Warp {
     Request input;
     QString folder;
     int threads=2;
-    bool dual=false,predict=true,rtc=false,globalRtc=false;
+    bool dual=false,predict=true,rtc=false,globalRtc=false,mesh=false;
     bool bilinear=true,strict=false;
     int zone=0;   // EPSG, 0 selects all planned grids
     QRect window; // optional zero-based map pixel window on a single planned grid
@@ -67,7 +83,7 @@ public:
         }else quality=band->GetMaskBand();
         require(quality,"缺少有效掩膜");
     }
-    Result sample(double x,double y,bool bilinear,float& out){
+    Result sample(double x,double y,bool bilinear,float& out,const RangeGrid* grid=nullptr){
         if(!(x>=-.5&&x<w-.5&&y>=-.5&&y<h-.5))return Result::OutsideRadar;
         if(!bilinear){
             float z=value(int(x+.5),int(y+.5));
@@ -75,15 +91,22 @@ public:
             out=z;return Result::Valid;
         }
         int a=int(std::floor(x)),b=int(std::floor(y));
-        double u=x-a,v=y-b,total=0;
+        double u=x-a,v=y-b,total=0,used=0;
         for(int j=0;j<2;++j)for(int i=0;i<2;++i){
             double weight=(i?u:1-u)*(j?v:1-v);
             if(!weight)continue;
+            double correction=1;
+            if(grid){
+                if(!grid->box.contains(a+i,b+j))continue;
+                correction=grid->data[size_t(b+j-grid->box.top())*grid->box.width()+a+i-grid->box.left()];
+                if(correction<=0)continue;
+            }
             float z=value(a+i,b+j);
             if(z<=0)return Result::InvalidPower;
-            total+=weight*z;
+            total+=weight*z*correction;used+=weight;
         }
-        out=float(total);return Result::Valid;
+        if(!(used>0))return Result::InvalidPower;
+        out=float(total/used);return Result::Valid;
     }
 };
 inline grd::Dataset output(QString file,int w,int h,double* gt,OGRSpatialReference& crs,bool mask){
@@ -198,14 +221,24 @@ inline QString execute(const Warp& job,grd::Progress& progress){
     if(job.rtc)report["layerType"]="Gamma0 RTC TIN Linear";
     QTemporaryDir tmp(QDir(job.folder).absoluteFilePath(".rd-XXXXXX"));
     require(tmp.isValid(),"无法创建临时目录");
+    require(!job.mesh||job.globalRtc,"二维积分需距离格网");
+    if(job.rtc){
+        report["rtcAlgorithm"]=job.mesh?"Mesh2D":job.globalRtc?"RangeGrid":"TIN";
+        report["validationStatus"]="experimental";
+    }
     RangeGrid rangeGrid;
     if(job.globalRtc){
         require(job.rtc,"全距离向扫描需启用 RTC");
         auto start=time.elapsed();
-        int gaps=rangeGrid.build(g,job.input,job.threads,progress);
+        int gaps=rangeGrid.build(g,job.input,job.threads,progress,job.mesh);
         report["rangeGridMs"]=double(time.elapsed()-start);report["profilesWithGaps"]=gaps;
         report["rangeGridBytes"]=double(rangeGrid.data.size()*sizeof(float));
         report["rtcMethod"]="experimental 30m range strips, unit azimuth, interpolated factor, available DEM only";
+        if(job.mesh){
+            report["rtcMethod"]="2D terrain triangles clipped to radar cells, 30m x up to 3 lines";
+            report["layerType"]="Gamma0 RTC Mesh2D Linear";
+        }else report["layerType"]="Gamma0 RTC RangeGrid Linear";
+        report["maskPolicy"]="nearest cell plus local facet; exclude flagged neighbours";
         report.remove("rtcProfileRadiusM");report["profileMarginM"]=3000;
         require(!job.strict||!gaps,"严格模式要求完整距离向高程");
     }
@@ -246,6 +279,8 @@ inline QString execute(const Warp& job,grd::Progress& progress){
         grd::Dataset localAngle(nullptr,GDALClose),projAngle(nullptr,GDALClose),qa(nullptr,GDALClose);
         QString aux=QString("RTC_%1_").arg(code);
         std::array<qint64,16> histogram{};
+        GammaStats gamma1,gamma2;
+        qint64 activeLay=0,passiveLay=0;
         if(job.rtc){
             localAngle=output(tmp.filePath(aux+"lia.tif"),w,h,gt,dst,false);
             projAngle=output(tmp.filePath(aux+"plia.tif"),w,h,gt,dst,false);
@@ -275,6 +310,7 @@ inline QString execute(const Warp& job,grd::Progress& progress){
             Counts local2;
             std::vector<float> lia,plia;
             std::vector<GByte> quality;
+            qint64 activeLay,passiveLay;
         };
         std::deque<Tile> pending;
         std::condition_variable changed;
@@ -308,11 +344,12 @@ inline QString execute(const Warp& job,grd::Progress& progress){
                     std::vector<GByte> mask2(data2.size(),0);
                     std::vector<float> lia(job.rtc?bw*bh:0,-9999),plia=lia;
                     std::vector<GByte> quality(lia.size(),255);
+                    qint64 localActive=0,localPassive=0;
                     RowSeed lut[256];
                     RadarPoint p;
                     double factor=1;
                     auto readPower=[&](Samples& band,float& value){
-                        auto r=band.sample(p.col,p.line,job.bilinear,value);
+                        auto r=band.sample(p.col,p.line,job.bilinear,value,job.globalRtc?&rangeGrid:nullptr);
                         if(job.rtc&&r==Result::Valid){
                             value=float(value*factor);
                             if(!(value>0&&std::isfinite(value))){value=-9999;return Result::InvalidPower;}
@@ -354,14 +391,17 @@ inline QString execute(const Warp& job,grd::Progress& progress){
                             if(p.col<-.5||p.line<-.5||p.col>=g.width-.5||p.line>=g.height-.5)return Result::OutsideRadar;
                             const auto beforeRtc=sampled?tick.nsecsElapsed():0;
                             auto r=rtcPixel(terrain,lon,lat,groundPoint,g.state(p.t),step,!job.globalRtc);
-                            if(job.globalRtc)rangeGrid.apply(p,r,job.bilinear);
+                            bool reversed=r.localReverse;
+                            if(job.globalRtc)rangeGrid.apply(p,r,false);
+                            if(reversed)++localActive;
+                            else if((r.flags&Layover)&&!(r.flags&Incomplete))++localPassive;
                             require(!terrain.failed(),"RTC 地形读取失败");
                             if(sampled){rtcNs=tick.nsecsElapsed()-beforeRtc;stats.rns+=rtcNs;++stats.rn;}
                             int n=(line-y)*bw+col-x;
                             lia[n]=r.local;plia[n]=r.projected;quality[n]=GByte(r.flags);
                             if(job.strict&&(r.flags&Incomplete))throw std::runtime_error("严格模式下 RTC 剖面高程缺失");
                             if(r.flags)return Result::InvalidFacet;
-                            factor=r.factor;
+                            factor=job.globalRtc&&job.bilinear?1.:r.factor;
                         }
                         return result;
                     };
@@ -395,7 +435,7 @@ inline QString execute(const Warp& job,grd::Progress& progress){
                     changed.wait(guard,[&]{return failed||progress.cancel||pending.size()<capacity;});
                     stats.queue+=tick.nsecsElapsed()-queueBegin;
                     if(failed||progress.cancel)return;
-                    pending.push_back({x,y,bw,bh,std::move(data),std::move(mask),local,std::move(data2),std::move(mask2),local2,std::move(lia),std::move(plia),std::move(quality)});
+                    pending.push_back({x,y,bw,bh,std::move(data),std::move(mask),local,std::move(data2),std::move(mask2),local2,std::move(lia),std::move(plia),std::move(quality),localActive,localPassive});
                     peak=std::max(peak,pending.size());
                     guard.unlock();
                     changed.notify_all();
@@ -425,6 +465,11 @@ inline QString execute(const Warp& job,grd::Progress& progress){
                 pending.pop_front();
                 guard.unlock();
                 changed.notify_all();
+                if(job.rtc){
+                    gamma1.ingest(tile.data,tile.mask);
+                    if(job.dual)gamma2.ingest(tile.data2,tile.mask2);
+                    activeLay+=tile.activeLay;passiveLay+=tile.passiveLay;
+                }
                 auto start=time.nsecsElapsed();
                 transfer(out->GetRasterBand(1),tile.x,tile.y,tile.w,tile.h,tile.data.data(),GDT_Float32,true);
                 transfer(flags->GetRasterBand(1),tile.x,tile.y,tile.w,tile.h,tile.mask.data(),GDT_Byte,true);
@@ -499,6 +544,8 @@ inline QString execute(const Warp& job,grd::Progress& progress){
                 rtc[name]=sum;bit*=2;
             }
             entry["rtcQuality"]=rtc;
+            entry["gammaStats"]=gamma1.json();
+            entry["layoverStats"]=QJsonObject{{"active",double(activeLay)},{"passive",double(passiveLay)},{"unclassified",rtc["layover"].toDouble()-activeLay-passiveLay}};
             entry["localIncidenceDeg"]=aux+"lia.tif";
             entry["projectedIncidenceDeg"]=aux+"plia.tif";
             entry["rtcMask"]=aux+"quality.tif";
@@ -511,6 +558,7 @@ inline QString execute(const Warp& job,grd::Progress& progress){
             i=0;
             for(auto key:{"valid","outsideZoneOrEnvelope","missingHeight","outsideRadar","nonConvergent","invalidSource","outsideCrop","invalidFacet"})
                 quality[key]=double(counts2[i++]);
+            if(job.rtc)second["gammaStats"]=gamma2.json();
             second["counts"]=quality;second["coverage"]=coverage(quality);
             outputs.append(second);
         }

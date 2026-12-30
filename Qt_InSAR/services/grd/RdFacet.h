@@ -19,6 +19,7 @@ struct RtcPixel {
     double factor=0;
     float local=-9999,projected=-9999;
     unsigned flags=0;
+    bool localReverse=false;
 };
 inline double degrees(double cosine){
     return std::acos(std::clamp(cosine,-1.,1.))*57.29577951308232;
@@ -53,7 +54,7 @@ inline RtcPixel integrateRtc(tops::Vec east,tops::Vec north,tops::Vec up,tops::V
         auto v=(b-a).cross(c-a)*.5;
         double g=v.dot(look),s=v.dot(axis);
         if(g<=0)r.flags|=Shadow;
-        if(s<=0)r.flags|=Layover;
+        if(s<=0){r.flags|=Layover;r.localReverse=true;}
         if(std::min(std::abs(s),std::abs(g))<.05*v.norm())r.flags|=Grazing;
         beta+=s;gamma+=g;area=area+v;
     };
