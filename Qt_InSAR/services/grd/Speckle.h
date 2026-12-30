@@ -139,7 +139,7 @@ inline QString run(QString manifest,QString bandPath,QString folder,Options o,gr
     root["calibrationVersion"]=root["softwareVersion"];root["softwareVersion"]=INSAR_VERSION;
     root["created"]=QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
     root["speckle"]=QJsonObject{{"method",names()[o.method]},{"window",o.size},{"looks",o.looks},
-        {"damping",o.damping},{"parent",product.manifest},{"domain","linear power"},{"coverage",double(lin.count)/w/h}};
+        {"damping",o.damping},{"parent",product.manifest},{"parentRelative",QDir(tmp.path()).relativeFilePath(product.manifest)},{"domain","linear power"},{"coverage",double(lin.count)/w/h}};
     save(tmp.filePath("speckle_quality.json"),root);
     save(tmp.filePath("filtered.qsar"),root);
     QString dest=QDir(folder).absoluteFilePath("GRD_FILTER_"+QUuid::createUuid().toString(QUuid::WithoutBraces).left(12));

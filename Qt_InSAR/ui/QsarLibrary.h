@@ -1,6 +1,8 @@
 #pragma once
 #include "domain/QsarCatalog.h"
 #include <QDialog>
+#include <QTabWidget>
+#include <QListWidget>
 #include <QFileDialog>
 #include <QSettings>
 #include <QLineEdit>
@@ -15,7 +17,7 @@
 namespace qsarCatalog {
 inline QStringList choose(QWidget* parent){
     QDialog dlg(parent);
-    dlg.resize(1050,650);dlg.setWindowTitle("QSAR 成果库");
+    dlg.resize(1120,740);dlg.setWindowTitle("QSAR 成果库");
     auto layout=new QVBoxLayout(&dlg);
     auto bar=new QHBoxLayout;layout->addLayout(bar);
     auto pick=new QPushButton("选择目录…"),refresh=new QPushButton("重新扫描"),cancel=new QPushButton("停止扫描");
@@ -29,7 +31,12 @@ inline QStringList choose(QWidget* parent){
     tree->setRootIsDecorated(false);tree->setSelectionMode(QAbstractItemView::ExtendedSelection);
     tree->setSortingEnabled(true);tree->sortByColumn(0,Qt::AscendingOrder);
     layout->addWidget(tree,3);
-    auto details=new QPlainTextEdit;details->setReadOnly(true);layout->addWidget(details,1);
+    auto details=new QPlainTextEdit;details->setReadOnly(true);auto tabs=new QTabWidget;
+    auto links=new QListWidget;
+    auto history=new QPlainTextEdit;history->setReadOnly(true);
+    tabs->addTab(details,"成果详情");tabs->addTab(links,"关联成果");tabs->addTab(history,"处理历史");
+    layout->addWidget(tabs,2);
+    links->setToolTip("双击定位关联清单，清除当前搜索条件");
     auto bottom=new QHBoxLayout;layout->addLayout(bottom);
     auto status=new QLabel("选择目录后递归扫描，检查文件引用，不改写成果。");
     auto open=new QPushButton("打开所选成果"),close=new QPushButton("关闭");
@@ -50,7 +57,7 @@ inline QStringList choose(QWidget* parent){
         for(int i=0;i<tree->topLevelItemCount();++i){
             auto row=tree->topLevelItem(i);
             const auto& e=result.items.at(row->data(0,Qt::UserRole).toInt());
-            bool match=(e.label+e.version+e.details()).contains(search->text().trimmed(),Qt::CaseInsensitive);
+            bool match=(e.label+e.version+e.details()+e.history.join(" ")).contains(search->text().trimmed(),Qt::CaseInsensitive);
             row->setHidden(!match);
             if(match){++shown;if(e.ready())++ready;}
         }
@@ -61,7 +68,34 @@ inline QStringList choose(QWidget* parent){
     QObject::connect(search,&QLineEdit::textChanged,&dlg,filter);
     QObject::connect(tree,&QTreeWidget::itemSelectionChanged,&dlg,[&]{open->setEnabled(!selected().isEmpty());});
     QObject::connect(tree,&QTreeWidget::currentItemChanged,&dlg,[&](QTreeWidgetItem* row){
-        details->setPlainText(row?result.items.at(row->data(0,Qt::UserRole).toInt()).details():QString());
+        links->clear();details->clear();history->clear();
+        tabs->setTabText(1,"关联成果");
+        if(!row)return;
+        const auto& e=result.items.at(row->data(0,Qt::UserRole).toInt());
+        details->setPlainText(e.details());
+        history->setPlainText(e.history.isEmpty()?QString("清单没有记录处理历史"):e.history.join("\n"));
+        tabs->setTabText(1,QString("上游 %1  /  下游 %2").arg(e.upstream.size()).arg(e.downstream.size()));
+        auto append=[&](QString role,int index){
+            const auto& target=result.items.at(index);
+            auto item=new QListWidgetItem(role+"  ·  "+target.label+"  ·  "+target.state()+"  ·  "+target.path,links);
+            item->setData(Qt::UserRole,index);
+            item->setToolTip(target.path);
+        };
+        for(int n:e.upstream)append("上游",n);
+        for(int n:e.downstream)append("下游",n);
+        links->addItems(e.unresolved);
+        if(!links->count())links->addItem("本次扫描未发现关联成果");
+    });
+    QObject::connect(links,&QListWidget::itemDoubleClicked,&dlg,[&](QListWidgetItem* item){
+        if(!item->data(Qt::UserRole).isValid())return;
+        int id=item->data(Qt::UserRole).toInt();
+        search->clear();
+        for(int i=0;i<tree->topLevelItemCount();++i){
+            auto row=tree->topLevelItem(i);
+            if(row->data(0,Qt::UserRole).toInt()!=id)continue;
+            tree->setCurrentItem(row,0,QItemSelectionModel::ClearAndSelect);
+            tree->scrollToItem(row);break;
+        }
     });
     QObject::connect(&watcher,&QFutureWatcher<Result>::finished,&dlg,[&]{
         pick->setEnabled(true);refresh->setEnabled(true);cancel->setEnabled(false);search->setEnabled(true);
