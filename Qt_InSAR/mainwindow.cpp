@@ -1,3 +1,4 @@
+#include "ui/QsarLibrary.h"
 #include "ui/ExitGate.h"
 #include <QCloseEvent>
 #include <QKeyEvent>
@@ -879,6 +880,12 @@ void MainWindow::createCategoryFile(SARibbonCategory* page)
     QAction* actOpenQsar = createAction(QStringLiteral("打开QSAR\n产品"),
                                          ":/icon/icon/presentationFile.svg", "actOpenQsar");
     pnlGeneral->addLargeAction(actOpenQsar);
+    auto libraryAction=createAction(QStringLiteral("QSAR\n成果库"), ":/icon/icon/folder-stats.svg","actQsarLibrary");
+    pnlGeneral->addLargeAction(libraryAction);
+    connect(libraryAction,&QAction::triggered,this,[this]{
+        auto paths=qsarCatalog::choose(this);
+        if(mLayerPanel)for(const auto& path:paths)emit mLayerPanel->layerAddRequested({path});
+    });
     connect(actOpenQsar, &QAction::triggered, this, [this]() {
         QString f = QFileDialog::getOpenFileName(this,
             QStringLiteral("选择 QSAR 产品文件"),

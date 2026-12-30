@@ -179,6 +179,7 @@
   <ItemGroup>
     <ClInclude Include="domain\OrbitInfo.h"><Filter>domain</Filter></ClInclude>
     <ClInclude Include="domain\QsarProduct.h"><Filter>domain</Filter></ClInclude>
+    <ClInclude Include="domain\QsarCatalog.h"><Filter>domain</Filter></ClInclude>
     <ClInclude Include="domain\SarComplexTypes.h"><Filter>domain</Filter></ClInclude>
     <ClInclude Include="domain\SarProductType.h"><Filter>domain</Filter></ClInclude>
     <ClInclude Include="domain\SarSensorInfo.h"><Filter>domain</Filter></ClInclude>
@@ -399,6 +400,7 @@
     <ClInclude Include="ui\RdPreflight.h"><Filter>ui</Filter></ClInclude>
     <ClInclude Include="ui\RdRun.h"><Filter>ui</Filter></ClInclude>
     <ClInclude Include="ui\SarMeasurement.h"><Filter>ui</Filter></ClInclude>
+    <ClInclude Include="ui\QsarLibrary.h"><Filter>ui</Filter></ClInclude>
   </ItemGroup>
   <!-- ui\BurstExtract -->
   <ItemGroup>

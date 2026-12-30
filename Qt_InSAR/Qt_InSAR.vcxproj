@@ -276,6 +276,7 @@
     <ClInclude Include="ui\RdPreflight.h" />
     <ClInclude Include="ui\RdRun.h" />
     <ClInclude Include="ui\SarMeasurement.h" />
+    <ClInclude Include="ui\QsarLibrary.h" />
     <ClInclude Include="IconManager.h" />
     <ClInclude Include="icons6528\InsarIcon.h" />
     <ClInclude Include="algorithms\RadarGeocode.h" />
@@ -330,6 +331,7 @@
     <ClInclude Include="algorithms\SincInterpolator.h" />
     <ClInclude Include="domain\OrbitInfo.h" />
     <ClInclude Include="domain\QsarProduct.h" />
+    <ClInclude Include="domain\QsarCatalog.h" />
     <ClInclude Include="domain\product\InterferogramProduct.h" />
     <ClInclude Include="domain\product\ProductManager.h" />
     <ClInclude Include="domain\product\RegisteredSLCProduct.h" />
