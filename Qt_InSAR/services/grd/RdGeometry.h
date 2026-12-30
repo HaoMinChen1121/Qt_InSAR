@@ -38,7 +38,7 @@ struct Conversion {
     }
 };
 struct Orbit {double t;tops::State state;};
-struct Tie {double lon,lat,t,slant;int col,line;};
+struct Tie {double lon,lat,t,slant;int col,line;double height;};
 template<class T> inline int interval(const std::vector<T>& v,double t){
     require(v.size()>=2&&std::isfinite(t),"时间序列不可用");
     auto i=std::upper_bound(v.begin(),v.end(),t,[](double a,const T& b){return a<b.t;});
@@ -108,7 +108,7 @@ struct Geometry {
         for(int i=0;i<pts.count();++i){
             auto e=pts.at(i).toElement();
             Tie p{number(text(e,"longitude")),number(text(e,"latitude")),seconds(text(e,"azimuthTime")),
-                number(text(e,"slantRangeTime"))*149896229.,grd::integer(e,"pixel"),grd::integer(e,"line")};
+                number(text(e,"slantRangeTime"))*149896229.,grd::integer(e,"pixel"),grd::integer(e,"line"),number(text(e,"height"))};
             require(p.col<w&&p.line<h&&std::abs(p.t-p.line*g.dt)<2*g.dt&&p.slant>0,"定位点行列、斜距或时刻异常");
             if((!p.col||p.col==w-1)&&(!p.line||p.line==h-1))corners.insert((p.col?1:0)+(p.line?2:0));
             g.extent.add(p.lon,p.lat);g.points.push_back(p);

@@ -1,5 +1,5 @@
 #pragma once
-#include "RdGeometry.h"
+#include "RdInverse.h"
 namespace grdrd {
 // Each zone gets a conservative rectangle. Pixels outside the zone and actual
 // radar footprint must be masked by the future inverse mapping stage.
@@ -69,7 +69,7 @@ inline QJsonObject inspect(const Geometry& g,const Request& job){
     if(good){report["minEllipsoidM"]=lo;report["maxEllipsoidM"]=hi;}
     return report;
 }
-inline QJsonObject plan(const Request& job){
+inline QJsonObject plan(const Request& job,Geometry* model=nullptr){
     auto p=backscatter::Product::read(job.manifest);
     require(!p.metadata["terrainCorrected"].toBool(),"仅接受未地形校正的 GRD");
     backscatter::Band b;
@@ -93,6 +93,8 @@ inline QJsonObject plan(const Request& job){
     require(found,"源 SAFE 与当前成果的注释名或极化不一致");
     auto geometry=Geometry::read(inv.safeRoot+"/annotation/"+expected,b.pol,b.data["width"].toInt(),b.data["height"].toInt());
     auto report=inspect(geometry,job);
+    report["inverse"]=residuals(geometry);
+    if(model)*model=std::move(geometry);
     report["manifest"]=p.manifest;report["band"]=b.path;report["polarization"]=b.pol;
     report["source"]=job.source;report["annotation"]=expected;
     report["orbitSource"]="SAFE annotation Earth Fixed, cubic Hermite";

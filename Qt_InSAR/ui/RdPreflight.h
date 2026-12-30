@@ -1,6 +1,6 @@
 #pragma once
 #include <QLineEdit>
-#include "services/grd/RdPlan.h"
+#include "ui/RdRun.h"
 #include "ui/GrdWorkbench.h"
 #include <QPlainTextEdit>
 #include <QDoubleSpinBox>
@@ -11,6 +11,9 @@ inline QString summary(QJsonObject r){
          <<QString("最大地距闭合差 %1 m　最大注释斜距差 %2 m（非地图精度）").arg(r["maxClosureM"].toDouble(),0,'f',4).arg(r["maxAnnotationSlantResidualM"].toDouble(),0,'f',4);
     if(r["startHoldS"].toDouble()>0||r["endHoldS"].toDouble()>0)
         lines<<QString("距离系数端点沿用（秒）　首 %1　尾 %2").arg(r["startHoldS"].toDouble()).arg(r["endHoldS"].toDouble());
+    auto check=r["inverse"].toObject();
+    lines<<QString("注释反算 RMSE　行 %1　列 %2 像元").arg(check["lineRMSE"].toDouble(),0,'f',4).arg(check["columnRMSE"].toDouble(),0,'f',4);
+    if(!check["withinOnePixel"].toBool())lines<<"最大反算残差超过 1 像元，禁止执行。";
     auto tiles=r["grids"].toArray();
     if(tiles.size()>1)lines<<"场景跨 UTM 分带，已分区规划。";
     for(auto item:tiles){
@@ -26,7 +29,7 @@ inline QString summary(QJsonObject r){
         else if(s!="allSamplesValid")lines<<"覆盖不完整，请检查 DEM 范围、无效区与格网。";
         if(r.contains("minEllipsoidM"))lines<<QString("抽检椭球高 %1 ～ %2 m").arg(r["minEllipsoidM"].toDouble()).arg(r["maxEllipsoidM"].toDouble());
     }
-    lines<<"仅预检，未生成地形校正影像。";
+    lines<<"预检报告不含输出，执行后请查看 rd_quality.json。";
     return lines.join("\n");
 }
 inline void dialog(QWidget* parent,Request req){
@@ -43,12 +46,12 @@ inline void dialog(QWidget* parent,Request req){
     QDoubleSpinBox step;step.setRange(1,1000);step.setValue(req.step);step.setSuffix(" m");
     form.addRow("目标间距",&step);
     QPlainTextEdit output;output.setReadOnly(true);form.addRow(&output);
-    QHBoxLayout actions;QPushButton run("开始预检"),save("导出 JSON"),close("关闭");
-    for(auto b:{&run,&save,&close})actions.addWidget(b);
+    QPushButton warp("执行地形校正…");warp.setEnabled(false);QHBoxLayout actions;QPushButton run("开始预检"),save("导出 JSON"),close("关闭");
+    for(auto b:{&run,&save,&warp,&close})actions.addWidget(b);
     form.addRow(&actions);save.setEnabled(false);
     QJsonObject report;
 
-    auto dirty=[&]{save.setEnabled(false);output.clear();};
+    auto dirty=[&]{save.setEnabled(false);warp.setEnabled(false);output.clear();};
     QObject::connect(&src,&QLineEdit::textChanged,&d,dirty);
     QObject::connect(&step,QOverload<double>::of(&QDoubleSpinBox::valueChanged),&d,dirty);
     QObject::connect(&close,&QPushButton::clicked,&d,&QDialog::reject);
@@ -65,6 +68,8 @@ inline void dialog(QWidget* parent,Request req){
             if(report.contains("error")){output.setPlainText("预检失败　"+report["error"].toString());return;}
             output.setPlainText(summary(report)+"\n\n"+QString::fromUtf8(QJsonDocument(report).toJson()));
             save.setEnabled(true);
+            auto status=report["demStatus"].toString();
+            warp.setEnabled(!req.dem.isEmpty()&&status!="blocked"&&status!="readError"&&report["inverse"].toObject()["withinOnePixel"].toBool());
         });
         watcher->setFuture(QtConcurrent::run([req]()->QJsonObject{
             try{return plan(req);}
@@ -72,6 +77,7 @@ inline void dialog(QWidget* parent,Request req){
             catch(...){return {{"error","预检异常"}};}
         }));
     });
+    QObject::connect(&warp,&QPushButton::clicked,&d,[&]{runDialog(&d,req,report);});
     QObject::connect(&save,&QPushButton::clicked,&d,[&]{
         auto f=QFileDialog::getSaveFileName(&d,"保存预检报告","rd_preflight.json","JSON (*.json)");
         if(f.isEmpty())return;
