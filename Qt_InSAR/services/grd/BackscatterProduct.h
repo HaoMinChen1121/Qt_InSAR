@@ -25,6 +25,7 @@ struct Product {
         if(src=="manifest.safe")src=QFileInfo(root["sourcePath"].toString()).dir().dirName();
         auto date=QRegularExpression("([0-9]{8})T[0-9]{6}").match(src).captured(1);
         p.caption="定标 · "+(date.isEmpty()?dir.dirName():date+" · "+dir.dirName().right(5));
+        if(root.contains("speckle"))p.caption=root["speckle"].toObject()["method"].toString()+" · "+dir.dirName().right(6);
         QSet<QString> seen;QMap<QString,QString> masks;
         auto resolve=[&](QString name,int w,int h,bool mask){
             require(QRegularExpression("^[a-zA-Z0-9_.-]+[.]tiff?$",QRegularExpression::CaseInsensitiveOption).match(name).hasMatch(),"非法波段文件名");
@@ -64,6 +65,21 @@ inline QString mapPreview(const Band& b,QString folder){
     grd::require(src&&((src->GetGCPCount()>=3&&src->GetGCPSpatialRef())||
         (src->GetGeoTransform(gt)==CE_None&&src->GetSpatialRef())),"缺少有效定位点或空间参考，仅可查看原始行列");
     QString file=QDir(folder).filePath("GRD_preview_"+QUuid::createUuid().toString(QUuid::WithoutBraces)+".vrt");
+    // Limit transient previews to 2048 pixels on the long side. GDAL scales GCP pixel coordinates.
+    int longest=std::max(src->GetRasterXSize(),src->GetRasterYSize());
+    if(longest>2048){
+        CPLStringList opt;
+        opt.AddString("-outsize");
+        for(int n:{src->GetRasterXSize(),src->GetRasterYSize()})
+            opt.AddString(CPLSPrintf("%d",std::max(1,int(2048LL*n/longest))));
+        opt.AddString("-r");opt.AddString("nearest");
+        auto options=GDALTranslateOptionsNew(opt.List(),nullptr);
+        grd::require(options,"无法初始化预览降采样");
+        auto previewDataset=GDALTranslate((file+".tif").toUtf8(),src.get(),options,nullptr);
+        GDALTranslateOptionsFree(options);
+        grd::require(previewDataset,"无法创建降采样预览");
+        src.reset(static_cast<GDALDataset*>(previewDataset));
+    }
     CPLStringList args;
     for(auto s:{"-of","VRT","-t_srs","EPSG:4326","-r","near","-et","0"})args.AddString(s);
     auto opts=GDALWarpAppOptionsNew(args.List(),nullptr);

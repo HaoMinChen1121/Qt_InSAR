@@ -1443,8 +1443,7 @@ void ApplicationController::beginExit()
 }
 bool ApplicationController::exitPending() const{
     return mInterferogramFuture.isRunning()||mUnwrapFuture.isRunning()||
-        mRegistrationFuture.isRunning()||mGeoFuture.isRunning()||
-        QThreadPool::globalInstance()->activeThreadCount()>0;
+        mRegistrationFuture.isRunning()||mGeoFuture.isRunning();
 }
 void ApplicationController::shutdown(){
     if(mClosed)return;

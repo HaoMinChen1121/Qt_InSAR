@@ -10,6 +10,7 @@
 #include <QDoubleSpinBox>
 #include <QDesktopServices>
 #include <QUrl>
+#include "ui/SpeckleDialog.h"
 
 namespace backscatter {
 class Workspace:public QObject {
@@ -22,7 +23,7 @@ class Workspace:public QObject {
     radarPreview::View* view;
     QComboBox* mode;
     QDoubleSpinBox *low,*high;
-    QPushButton *raw,*map;
+    QPushButton *raw,*map,*filter;
     QMap<QString,Product> products;
     QMap<QString,QJsonObject> states;
     QString active;
@@ -46,7 +47,7 @@ class Workspace:public QObject {
         group("产品概览");
         field("产品",p.caption);field("波段",b.pol+" · "+b.caption);
         field("原始产品",root["sourceMaster"].toString());field("IPF",root["ipf"].toString());
-        field("定标版本",root["softwareVersion"].toString());field("生成时间",root["created"].toString());
+        field("成果版本",root["softwareVersion"].toString());field("生成时间",root["created"].toString());
         field("空间参考","原始地距格网，未地形校正");
         field("显示",raw->isChecked()?"原始 DN":b.mask?"有效 1 / 无效 0":mode->currentText());
         if(!b.mask){
@@ -54,7 +55,15 @@ class Workspace:public QObject {
             field("拉伸 dB",QString("%1 至 %2").arg(low->value()).arg(high->value()));
             if(b.caption=="Gamma⁰")field("定标类型","Gamma LUT，未做辐射地形平坦化");
         }
-        group("定标与质量");
+        auto f=root["speckle"].toObject();
+        if(!f.isEmpty()){
+            group("相干斑滤波");field("算法",f["method"].toString());field("窗口",QString::number(f["window"].toInt()));
+            if(f["method"].toString().contains("Lee"))field("配置视数",QString::number(f["looks"].toDouble()));
+            if(f["method"]=="Enhanced Lee"||f["method"]=="Frost")field("阻尼",QString::number(f["damping"].toDouble()));
+            field("滤波覆盖率",QString::number(f["coverage"].toDouble()*100,'f',4)+"%");
+            field("输入",f["parent"].toString());
+        }
+        group("源定标与质量");
         field("边界阈值 DN",QString::number(root["edgeThresholdDN"].toInt()));
         for(auto item:root["reports"].toArray()){
             auto r=item.toObject();if(r["polarization"]!=b.pol)continue;
@@ -90,7 +99,7 @@ class Workspace:public QObject {
         double l=low->value(),h=high->value();
         if(!b.mask&&l>=h){warn("拉伸上限必须大于下限");return;}
         bool original=raw->isChecked()&&!dn.isEmpty();
-        map->setEnabled(!original);
+        map->setEnabled(!original);filter->setEnabled(!original&&!b.mask&&!p.metadata.contains("speckle"));
         view->powerStyle(!original&&!b.mask,db,db?l:std::pow(10.,l/10),db?h:std::pow(10.,h/10));
         view->alignTo(active);view->load(original?dn:b.path);
         title->setText(p.caption+"   "+b.pol+" · "+(original?"原始 DN":b.caption)+"    |    原始地距格网 · 未地形校正");
@@ -162,6 +171,12 @@ public:
                 showMap(maps[b.path],b.pol+" "+b.caption+" · 近似定位，未地形校正");
             }catch(const std::exception& e){warn(QString::fromUtf8(e.what()));}
         });
+        filter=button("相干斑滤波",[this]{
+            if(active.isEmpty())return;
+            auto p=products.value(active);
+            auto file=speckle::dialog(page,p,p.bands[index]);
+            if(!file.isEmpty())open(file);
+        });
         button("快速预览",[this]{if(!active.isEmpty())grd::preview(page,active);});bar->addStretch();
         connect(mode,&QComboBox::currentTextChanged,this,[this]{render();});
         auto body=new QWidget;auto side=new QVBoxLayout(body);dock->setWidget(body);
@@ -169,10 +184,10 @@ public:
         info->setIndentation(12);info->setAlternatingRowColors(true);info->setWordWrap(true);
         info->header()->setSectionResizeMode(0,QHeaderView::ResizeToContents);
         chart=new QLabel;side->addWidget(info);side->addWidget(chart);
-        auto report=new QPushButton("查看定标质量报告");side->addWidget(report);
+        auto report=new QPushButton("查看成果质量报告");side->addWidget(report);
         connect(report,&QPushButton::clicked,this,[this]{
             if(active.isEmpty())return;
-            QDialog dialog(page);dialog.setWindowTitle("定标质量报告");QVBoxLayout box(&dialog);
+            QDialog dialog(page);dialog.setWindowTitle("成果质量报告");QVBoxLayout box(&dialog);
             QPlainTextEdit text;text.setReadOnly(true);box.addWidget(&text);
             auto data=products[active].metadata;
             data.remove("bands");text.setPlainText(QString::fromUtf8(QJsonDocument(data).toJson()));

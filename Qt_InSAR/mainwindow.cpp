@@ -51,6 +51,7 @@
 #include "ui/SlcMetadataDialog.h"
 #include "ui/S1MetadataView.h"
 #include "ui/GrdWorkbench.h"
+#include <QFutureWatcher>
 #include "dataaccess/SarProductFactory.h"
 
 #include "controllers/ApplicationController.h"
@@ -262,11 +263,11 @@ void MainWindow::initUI()
     auto grdPage=ribbonBar->addCategoryPage(tr("SAR 预处理"));
     auto grdPanel=grdPage->addPanel(tr("Sentinel-1 GRD"));
     auto calibrate=createAction(tr("GRD 辐射定标"),":/icon/icon/folder-table.svg","actGrdCalibration");
-    auto viewGrd=createAction(tr("打开定标成果"),":/icon/icon/folder-stats.svg","actGrdView");
+    auto viewGrd=createAction(tr("打开后向散射"),":/icon/icon/folder-stats.svg","actGrdView");
     grdPanel->addLargeAction(calibrate);grdPanel->addLargeAction(viewGrd);
     connect(calibrate,&QAction::triggered,this,[this]{grd::run(this,[this](QString path){emit mLayerPanel->layerAddRequested({path});});});
     connect(viewGrd,&QAction::triggered,this,[this]{
-        auto f=QFileDialog::getOpenFileName(this,tr("打开 GRD 定标成果"),{},tr("定标产品 (calibrated.qsar)"));
+        auto f=QFileDialog::getOpenFileName(this,tr("打开 GRD 后向散射成果"),{},tr("后向散射 (calibrated.qsar filtered.qsar);;QSAR (*.qsar)"));
         if(!f.isEmpty())emit mLayerPanel->layerAddRequested({f});
     });
     SARibbonCategory* catTools = ribbonBar->addCategoryPage(QStringLiteral("工具"));
@@ -1592,8 +1593,14 @@ void MainWindow::closeEvent(QCloseEvent* event)
         }
         mAppController->beginExit();
     },[this]{
-        return (mOverviewWidget&&mOverviewWidget->exitPending())||
-               (mAppController&&mAppController->exitPending());
+        QStringList waits;
+        if(mOverviewWidget&&mOverviewWidget->exitPending())waits<<tr("鹰眼渲染");
+        if(mAppController&&mAppController->exitPending())waits<<tr("SAR 计算");
+        int workers=insar::pendingWindowJobs(this);
+        if(workers)waits<<tr("窗口任务 %1").arg(workers);
+        setWindowTitle(waits.isEmpty()?tr("正在退出，释放地图资源…"):
+            tr("正在退出，等待 %1…").arg(waits.join(" / ")));
+        return !waits.isEmpty();
     }))return;
     setProperty("exitFinalizing",true);
     mAppController->shutdown();

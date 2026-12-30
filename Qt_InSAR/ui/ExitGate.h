@@ -1,10 +1,17 @@
 #pragma once
 #include <QVariant>
+#include <QFutureWatcher>
 #include <QWidget>
 #include <QTimer>
 #include <QCloseEvent>
 #include <functional>
 namespace insar {
+inline int pendingWindowJobs(QWidget* window){
+    int workers=0;
+    for(auto watcher:window->findChildren<QFutureWatcherBase*>())
+        if(watcher->isRunning())++workers;
+    return workers;
+}
 inline bool canClose(QWidget* w,QCloseEvent* event,std::function<void()> start,std::function<bool()> pending){
     if(!w->property("exitStarted").toBool()){
         w->setProperty("exitStarted",true);
