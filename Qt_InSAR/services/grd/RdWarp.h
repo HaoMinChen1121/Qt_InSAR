@@ -1,5 +1,6 @@
 #pragma once
 #include "RdPlan.h"
+#include "domain/Provenance.h"
 #include <thread>
 #include <mutex>
 #include <QCache>
@@ -231,6 +232,26 @@ inline QString execute(const Warp& job,grd::Progress& progress){
     report["resampling"]=job.bilinear?"bilinear":"nearest";report["strict"]=job.strict;
     report["threads"]=job.threads;report["unit"]="linear power";report["radiometricFlattening"]=false;
     grd::save(tmp.filePath("rd_quality.json"),report);
+    QJsonArray bands;
+    for(auto value:outputs){
+        auto b=value.toObject();
+        b["polarization"]=report.value("polarization");
+        b["layerType"]=report.value("layerType");
+        b["defaultVisible"]=true;
+        b["unit"]="linear power";
+        bands.append(b);
+    }
+    auto manifest=report;
+    manifest.remove("outputs");
+    manifest["bands"]=bands;
+    manifest["format"]="QSAR-1.0";
+    manifest["schemaVersion"]="2.0";
+    manifest["report"]="rd_quality.json";
+    manifest["radar"]=false;
+    manifest["sourceProduct"]=job.input.source;
+    manifest["sourceMaster"]=QFileInfo(job.input.source).fileName();
+    provenance::stamp(QDir(tmp.path()),manifest,"GRDTerrainCorrected",job.input.manifest,false);
+    grd::save(tmp.filePath("terrain_corrected.qsar"),manifest);
     auto dest=QDir(job.folder).absoluteFilePath("GRD_RD_"+QUuid::createUuid().toString(QUuid::WithoutBraces));
     require(!progress.cancel,"已取消");
     require(QDir().rename(tmp.path(),dest),"无法提交地形校正目录");

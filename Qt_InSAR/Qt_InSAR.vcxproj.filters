@@ -404,6 +404,8 @@
     <ClInclude Include="ui\QsarLibrary.h"><Filter>ui</Filter></ClInclude>
     <ClInclude Include="ui\QsarMaintenanceDialog.h"><Filter>ui</Filter></ClInclude>
     <ClInclude Include="ui\RegistrationMetadata.h"><Filter>ui</Filter></ClInclude>
+    <ClInclude Include="ui\RdMetadata.h"><Filter>ui</Filter></ClInclude>
+    <ClInclude Include="ui\RdRgb.h"><Filter>ui</Filter></ClInclude>
   </ItemGroup>
   <!-- ui\BurstExtract -->
   <ItemGroup>

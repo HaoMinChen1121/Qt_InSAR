@@ -7,7 +7,7 @@
 #include <cpl_string.h>
 namespace sarDisplay {
 // RGB is a display derivative in the original radar grid, never calibrated power.
-inline QString exportRgb(Recipe recipe,QString file,Cancel stop){
+inline QString exportRgb(Recipe recipe,QString file,Cancel stop,bool rd=false){
     QFileInfo dest(file);
     QTemporaryDir tmp(dest.dir().filePath(".rgb-XXXXXX"));
     if(!tmp.isValid()||dest.exists())return "输出文件已存在或目录不可写";
@@ -28,7 +28,7 @@ inline QString exportRgb(Recipe recipe,QString file,Cancel stop){
     }else if(src->GetGeoTransform(gt)==CE_None){
         if(out->SetGeoTransform(gt)!=CE_None||out->SetProjection(src->GetProjectionRef())!=CE_None)return "空间参考写入失败";
     }
-    out->SetMetadataItem("SAR_DISPLAY","VV_dB,VH_dB,VV_minus_VH_dB; not terrain corrected");
+    out->SetMetadataItem("SAR_DISPLAY",rd?"VV_dB,VH_dB,VV_minus_VH_dB; geometric terrain correction":"VV_dB,VH_dB,VV_minus_VH_dB; not terrain corrected");
     for(int k=1;k<=4;k++)out->GetRasterBand(k)->SetColorInterpretation(GDALColorInterp(GCI_RedBand+k-1));
     recipe.mode=1;
     for(int y=0;y<h;y+=256)for(int x=0;x<w;x+=2048){

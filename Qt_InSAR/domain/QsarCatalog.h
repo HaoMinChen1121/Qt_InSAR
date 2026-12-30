@@ -48,7 +48,7 @@ inline Entry inspect(QString file){
     auto o=doc.object();
     e.type=o["productType"].toString();
     static const QMap<QString,QString> names{
-        {"Terrain","地形"},{"GRDBackscatter","GRD 定标"},{"RegisteredSLC","配准 SLC"},
+        {"GRDTerrainCorrected","RD 地形校正"},{"Terrain","地形"},{"GRDBackscatter","GRD 定标"},{"RegisteredSLC","配准 SLC"},
         {"BurstSLC","Burst 子集"},{"FilteredPhase","滤波相位"},
         {"Interferogram","干涉图"},{"UnwrappedPhase","解缠相位"},{"GeocodedPhase","地理编码"},
         {"LOSDisplacement","LOS 位移"},{"ASFDiagnostics","ASF 差异诊断"}};

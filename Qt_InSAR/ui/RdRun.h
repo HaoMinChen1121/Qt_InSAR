@@ -80,7 +80,7 @@ inline void runDialog(QWidget* parent,const Request& request,const QJsonObject& 
         if(!busy.progress.cancel)QMessageBox::warning(parent,"地形校正失败",error);
         return;
     }
-    if(QMessageBox::question(parent,"地形校正完成","成果已保存到 "+folder+"\n打开输出目录？")==QMessageBox::Yes)
+    if(QMessageBox::question(parent,"地形校正完成","成果已保存到 "+folder+"\n请通过“打开 QSAR 产品”加载 terrain_corrected.qsar。打开输出目录？")==QMessageBox::Yes)
         QDesktopServices::openUrl(QUrl::fromLocalFile(folder));
 }
 }

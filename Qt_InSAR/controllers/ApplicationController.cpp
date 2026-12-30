@@ -1,3 +1,5 @@
+#include "ui/RdMetadata.h"
+#include <cmath>
 #include "domain/spatial/ProjectState.h"
 #include <QThreadPool>
 #include <QAction>
@@ -71,6 +73,30 @@
 #include <algorithm>
 
 namespace {
+void applyRdStyle(QgsRasterLayer* layer,bool linear){
+    auto pol=layer->customProperty("rdPol").toString();
+    if(pol.isEmpty())return;
+    bool cross=pol=="VH"||pol=="HV";
+    double low=cross?-32:-25,high=cross?-5:0;
+    double lo=std::pow(10.,low/10),hi=std::pow(10.,high/10);
+    auto ramp=new QgsColorRampShader(lo,hi);
+    ramp->setColorRampType(Qgis::ShaderInterpolationMethod::Linear);
+    ramp->setClip(false);
+    QList<QgsColorRampShader::ColorRampItem> stops;
+    for(int i=0;i<256;++i){
+        double t=i/255.,db=low+t*(high-low);
+        double v=linear?lo+t*(hi-lo):std::pow(10.,db/10);
+        stops.append(QgsColorRampShader::ColorRampItem(v,QColor(i,i,i),linear?QString::number(v):QString::number(db,'f',2)+" dB"));
+    }
+    ramp->setColorRampItemList(stops);
+    auto shader=new QgsRasterShader(lo,hi);
+    shader->setRasterShaderFunction(ramp);
+    auto renderer=new QgsSingleBandPseudoColorRenderer(layer->dataProvider(),1,shader);
+    if(layer->renderer())renderer->setOpacity(layer->renderer()->opacity());
+    layer->setRenderer(renderer);
+    layer->triggerRepaint();
+}
+
 // "/vsizip/F:/data/x.zip/...SAFE/measurement/iw1-vv.tiff" → sentinel1zip URI
 QString toSentinel1Uri(const QString& path)
 {
@@ -409,6 +435,12 @@ void ApplicationController::wireConnections()
     };
     connect(layerPanel,&LayerPanel::layerSelectionChanged,this,[tabs](QString){if(tabs)tabs->setCurrentIndex(0);});
     connect(layerPanel,&LayerPanel::layerVisibilityChanged,this,[tabs](QString,bool on){if(tabs&&on)tabs->setCurrentIndex(0);});
+    if(auto action=mMainWindow->findChild<QAction*>("actRdLinear"))
+        connect(action,&QAction::toggled,this,[canvas](bool on){
+            for(auto map:QgsProject::instance()->mapLayers())
+                if(auto raster=qobject_cast<QgsRasterLayer*>(map))applyRdStyle(raster,on);
+            canvas->refresh();
+        });
     connect(layerPanel, &LayerPanel::layerAddRequested, this,
         [this, canvas, layerPanel, monitor](const QStringList& files) {
         if (mShuttingDown) return;
@@ -465,10 +497,10 @@ void ApplicationController::wireConnections()
                     }
                     layerPanel->registerRadar(f,radar,false);
                 }
-                bool maps=qsar.productType=="ASFDiagnostics"||qsar.productType=="LOSDisplacement"||qsar.productType=="Interferogram"||qsar.productType=="UnwrappedPhase"||qsar.productType=="GeocodedPhase";
+                bool maps=qsar.productType=="GRDTerrainCorrected"||qsar.productType=="ASFDiagnostics"||qsar.productType=="LOSDisplacement"||qsar.productType=="Interferogram"||qsar.productType=="UnwrappedPhase"||qsar.productType=="GeocodedPhase";
                 if (!qsar.bands.isEmpty()) {
                     // 设置分组名
-                    mPendingGroupName = (qsar.productType=="ASFDiagnostics"?tr("ASF 差异诊断"):qsar.productType=="LOSDisplacement"?tr("LOS 相对位移"):qsar.productType=="Interferogram"?tr("干涉图"):qsar.productType=="GeocodedPhase"?tr("地理编码"):qsar.productType=="UnwrappedPhase"?tr("解缠"):qsar.productType=="RegisteredSLC"?tr("配准"):qsar.productType)
+                    mPendingGroupName = (qsar.productType=="GRDTerrainCorrected"?tr("RD 地形校正"):qsar.productType=="ASFDiagnostics"?tr("ASF 差异诊断"):qsar.productType=="LOSDisplacement"?tr("LOS 相对位移"):qsar.productType=="Interferogram"?tr("干涉图"):qsar.productType=="GeocodedPhase"?tr("地理编码"):qsar.productType=="UnwrappedPhase"?tr("解缠"):qsar.productType=="RegisteredSLC"?tr("配准"):qsar.productType)
                         +" · "+(maps?QFileInfo(f).dir().dirName():qsar.sourceMaster);
                     if(qsar.productType=="GeocodedPhase"){
                         auto report=stage::read(QFileInfo(f).dir().filePath("geocoded_quality.json"));
@@ -522,6 +554,7 @@ void ApplicationController::wireConnections()
             QString providerKey;
             TerrainProfile profile;
             const auto stem=fi.completeBaseName().toLower();
+            auto rd=rdDisplay::read(path,manifests.value(path));
             const bool configured=QFileInfo(path).isFile() && TerrainProfile::load(path,profile);
             const bool isTerrain=QFileInfo(path).isFile() && !terrain::TerrainProductNode::quality(path) && (configured
                 || stem.endsWith("_dem") || stem.endsWith("_dsm") || stem.endsWith("_dtm"));
@@ -535,7 +568,7 @@ void ApplicationController::wireConnections()
                     providerKey = QStringLiteral("sentinel1zip");
                 }
             } else {
-                QString converted = (isTerrain||stem.contains("_los_"))?QString():toInSarTiffUri(path);
+                QString converted = (isTerrain||!rd.isEmpty()||stem.startsWith("rd_rgb_")||stem.contains("_los_"))?QString():toInSarTiffUri(path);
                 if (!converted.isEmpty()) {
                     uri = converted;
                     providerKey = QStringLiteral("insartiff");
@@ -573,6 +606,11 @@ void ApplicationController::wireConnections()
                     layer->setCustomProperty("isTerrain",true);
                     layer->setCustomProperty("terrainKind",profile.kind);
                 }
+                else if(!rd.isEmpty()){
+                    layer->setCustomProperty("rdPol",rd["polarization"].toString());
+                    auto action=mMainWindow->findChild<QAction*>("actRdLinear");
+                    applyRdStyle(layer,action&&action->isChecked());
+                }
                 else if(stem=="differencelevel"&&fi.dir().exists("asfdiagnostic.qsar")){
                     auto ramp=new QgsColorRampShader(1,7);
                     ramp->setColorRampType(Qgis::ShaderInterpolationMethod::Exact);
@@ -594,7 +632,7 @@ void ApplicationController::wireConnections()
                     layer->setRenderer(new QgsSingleBandPseudoColorRenderer(layer->dataProvider(),1,shader));
                 }
                 else if(!refMask) RasterRenderer::applyAutoRenderer(layer, name);
-                QString layerType = QStringLiteral("Raster");
+                QString layerType = rd.isEmpty()?QStringLiteral("Raster"):QStringLiteral("RD");
                 if (name.contains("_phase")) layerType = QStringLiteral("相位");
                 else if (name.contains("_coh") || name.contains("_corr")) layerType = QStringLiteral("相干性");
                 if(isTerrain)layerType=profile.kind;
