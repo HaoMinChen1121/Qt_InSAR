@@ -207,6 +207,9 @@ public:
         });
         job->setFuture(QtConcurrent::run([s=recipe,r,stride,token]{return sarDisplay::displayTile(s,r,stride,token);}));
     }
+    sarDisplay::SourceCoordinates coordinates()const{
+        return {viewportTransform().inverted(),{w,h}};
+    }
     QRect crop;
     std::function<void(QRect)> onCrop;
     void setCrop(QRect r){
@@ -437,7 +440,7 @@ protected:
             box.hide();boxing->setChecked(false);
             auto a=mapToScene(box.geometry()).boundingRect().intersected(sceneRect());
             if(onCrop){
-                if(box.width()>5&&box.height()>5&&!a.isEmpty())setCrop(a.toAlignedRect().intersected(QRect(0,0,w,h)));
+                if(box.width()>5&&box.height()>5&&!a.isEmpty())setCrop(coordinates().crop(box.geometry()));
                 return;
             }
             if(box.width()>5&&box.height()>5&&!a.isEmpty()){full=false;fitRect(a);}
@@ -448,7 +451,7 @@ protected:
     void mouseMoveEvent(QMouseEvent* e)override{
         if(box.isVisible()){box.setGeometry(QRect(origin,e->pos()).normalized());return;}
         QGraphicsView::mouseMoveEvent(e);if(!ds)return;
-        auto pos=mapToScene(e->pos());int x=int(std::floor(pos.x())),y=int(std::floor(pos.y()));
+        auto pos=coordinates().pixel(e->pos());int x=pos.x(),y=pos.y();
         if(x<0||y<0||x>=w||y>=h){hover.stop();hoverPoint={-1,-1};status->clear();return;}
         if(power&&!recipe.a.path.isEmpty()){
             hover.start(90);hoverPoint=QPoint(x,y);

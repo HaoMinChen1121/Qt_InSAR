@@ -1,5 +1,6 @@
 #pragma once
 #include "ISarProduct.h"
+#include "renderers/SarRasterSource.h"
 #include <QFileInfo>
 #include <QJsonObject>
 
@@ -8,6 +9,15 @@ struct SarProductModel {
     QString source;
     SarSensorInfo sensor;
     QList<SarBandDescriptor> bands;
+    sarDisplay::BandCollection displayBands() const {
+        sarDisplay::BandCollection result;
+        if(type()!="SLC"&&type()!="GRD")return result;
+        for(const auto& b:bands){
+            result.bands.append(sarDisplay::BandDescriptor{b.rasterPath,b.polarization,b.subSwath,b.rasterSize,
+                b.isComplex||type()=="SLC"?sarDisplay::Quantity::Amplitude:sarDisplay::Quantity::DN});
+        }
+        return result;
+    }
     bool sentinel() const {
         return sensor.sensorType=="Sentinel-1" || sensor.missionId.startsWith("S1");
     }

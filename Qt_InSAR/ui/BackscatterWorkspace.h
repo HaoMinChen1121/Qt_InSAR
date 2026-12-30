@@ -32,6 +32,7 @@ class Workspace:public QObject {
     QSlider* split;
     QLabel* north;
     QDoubleSpinBox *gammaSpin,*ratioMin,*ratioMax;
+    QString gridStatus;
     sarDisplay::Orientation axes;
     void orient(){
         bool automatic=direction->currentIndex()==0;
@@ -193,6 +194,7 @@ class Workspace:public QObject {
         field("原始产品",root["sourceMaster"].toString());field("IPF",root["ipf"].toString());
         field("成果版本",root["softwareVersion"].toString());field("生成时间",root["created"].toString());
         field("空间参考","原始地距格网，未地形校正");
+        field("双极化格网",gridStatus);
         field("合成模式",style->currentText());
         field("统计对象",view->recipe.mode?style->currentText():b.pol+" · "+b.caption);
         field("显示",view->recipe.mode==3?"线性差":raw->isChecked()?"原始 DN":b.mask?"有效 1 / 无效 0":mode->currentText());
@@ -267,11 +269,21 @@ class Workspace:public QObject {
             if(axes.known)break;
         }
         orient();
-        for(auto m:p.bands)if(!original&&!b.mask&&!m.mask&&m.caption==b.caption&&
-            ((b.pol=="VV"&&m.pol=="VH")||(b.pol=="VH"&&m.pol=="VV"))){
+        sarDisplay::BandCollection collection;
+        for(const auto& m:p.bands)
+            collection.bands.append(sarDisplay::BandDescriptor{m.path,m.pol,m.caption+"|"+m.data["subSwath"].toString(),
+                {m.data["width"].toInt(),m.data["height"].toInt()},
+                m.mask?sarDisplay::Quantity::Mask:sarDisplay::Quantity::Power});
+        int peer=collection.peer(index);
+        gridStatus="无可配对波段";
+        if(!original&&peer>=0){
+            const auto& m=p.bands[peer];
             auto second=sarDisplay::openDisplay(m.path);
-            if(sarDisplay::aligned(first.get(),second.get()))s.b=source(m);
+            auto check=sarDisplay::compareGrid(first.get(),second.get());
+            gridStatus=sarDisplay::gridText(check);
+            if(check==sarDisplay::GridMatch::Exact)s.b=source(m);
         }
+        style->setToolTip(gridStatus);
         bool dual=!s.b.path.isEmpty();
         style->setEnabled(dual);
         if(!dual)style->setCurrentIndex(0);

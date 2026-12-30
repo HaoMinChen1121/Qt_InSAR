@@ -1,3 +1,5 @@
+#include "SarRasterSource.h"
+#include "SarSpatialGrid.h"
 #pragma once
 #include <gdal_priv.h>
 #include <QImage>
@@ -33,19 +35,6 @@ struct Orientation {
         return {t[1]<0?-1:1,t[5]>0?-1:1,true};
     }
 };
-inline bool aligned(GDALDataset* a,GDALDataset* b){
-    if(!a||!b||a->GetRasterXSize()!=b->GetRasterXSize()||a->GetRasterYSize()!=b->GetRasterYSize()
-        ||a->GetGCPCount()!=b->GetGCPCount())return false;
-    auto same=[](const OGRSpatialReference* s,const OGRSpatialReference* t){return s&&t?s->IsSame(t)!=0:s==t;};
-    if(!same(a->GetGCPSpatialRef(),b->GetGCPSpatialRef())||!same(a->GetSpatialRef(),b->GetSpatialRef()))return false;
-    for(int i=0;i<a->GetGCPCount();++i){
-        auto u=a->GetGCPs()[i],v=b->GetGCPs()[i];
-        if(u.dfGCPLine!=v.dfGCPLine||u.dfGCPPixel!=v.dfGCPPixel||
-           std::abs(u.dfGCPX-v.dfGCPX)>1e-6||std::abs(u.dfGCPY-v.dfGCPY)>1e-6)return false;
-    }
-    double x[6],y[6];auto code=a->GetGeoTransform(x);
-    return code==b->GetGeoTransform(y)&&(code!=CE_None||std::equal(x,x+6,y));
-}
 struct Source {
     QString path,mask;
     double low=-25,high=0;
@@ -59,6 +48,21 @@ struct Recipe {
 };
 using Cancel=std::shared_ptr<std::atomic_bool>;
 inline int progress(double,const char*,void* flag){return !static_cast<std::atomic_bool*>(flag)->load();}
+struct GdalSource final:ISarRasterSource {
+    GDALDataset& dataset;
+    BandDescriptor band;
+    Cancel stop;
+    GdalSource(GDALDataset& d,QString id,Quantity q,Cancel token)
+        :dataset(d),band{id,{},{},{d.GetRasterXSize(),d.GetRasterYSize()},q},stop(token){}
+    BandDescriptor descriptor()const override{return band;}
+    int read(QRect r,QSize size,float* dst)override{
+        if(!valid(r,size,dst)||!dataset.GetRasterCount()||!stop||stop->load())return -1;
+        GDALRasterIOExtraArg args;INIT_RASTERIO_EXTRA_ARG(args);
+        args.pfnProgress=progress;args.pProgressData=stop.get();
+        return dataset.GetRasterBand(1)->RasterIO(GF_Read,r.x(),r.y(),r.width(),r.height(),dst,
+            size.width(),size.height(),GDT_Float32,0,0,&args)==CE_None&&!stop->load()?size.height():-1;
+    }
+};
 struct Handles {
     Raster raster{nullptr,GDALClose},mask{nullptr,GDALClose};
 };
@@ -73,13 +77,11 @@ inline bool window(const Source& src,QRect r,QSize size,QVector<float>& data,con
         if(!d)d=openDisplay(k?src.mask:src.path);
         if(!d||!d->GetRasterCount())return false;
         auto band=d->GetRasterBand(1);
-        GDALRasterIOExtraArg args;INIT_RASTERIO_EXTRA_ARG(args);
-        args.pfnProgress=progress;args.pProgressData=stop.get();
         QVector<float> mask;
         if(k)mask.resize(data.size());
         auto ptr=k?mask.data():data.data();
-        if(band->RasterIO(GF_Read,r.x(),r.y(),r.width(),r.height(),ptr,size.width(),size.height(),
-                          GDT_Float32,0,0,&args)!=CE_None)return false;
+        GdalSource reader(*d,k?src.mask:src.path,k?Quantity::Mask:Quantity::Power,stop);
+        if(reader.read(r,size,ptr)!=size.height())return false;
         int has=0;double nodata=band->GetNoDataValue(&has);
         for(int i=0;i<data.size();++i)
             if(!(ptr[i]>0)||!std::isfinite(ptr[i])||(has&&ptr[i]==nodata))data[i]=NAN;

@@ -261,6 +261,8 @@
     <ClInclude Include="renderers\SarDisplayExport.h"><Filter>renderers</Filter></ClInclude>
     <ClInclude Include="renderers\SarChannelStats.h"><Filter>renderers</Filter></ClInclude>
     <ClInclude Include="renderers\SarPowerCache.h"><Filter>renderers</Filter></ClInclude>
+    <ClInclude Include="renderers\SarRasterSource.h"><Filter>renderers</Filter></ClInclude>
+    <ClInclude Include="renderers\SarSpatialGrid.h"><Filter>renderers</Filter></ClInclude>
   </ItemGroup>
   <!-- services -->
   <ItemGroup>

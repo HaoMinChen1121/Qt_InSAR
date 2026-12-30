@@ -1,3 +1,4 @@
+#include "SarRasterSource.h"
 #include "SarDisplayGrid.h"
 #include "Sentinel1RasterProvider.h"
 
@@ -238,13 +239,15 @@ QgsRasterBlock* Sentinel1RasterProvider::block(int bandNo,
     // 被取消的请求/其他渲染可及时插入 (避免 canvas 交互卡顿)
     int got = 0;
     const int chunkRows = 256;
+    sarDisplay::StreamSource<TiffStreamDecoder,QgsRasterBlockFeedback> source(
+        *mDecoder,feedback,{mEntry,{},mMode,{xSize(),ySize()},
+        mTiff->isComplex()?sarDisplay::Quantity::Amplitude:sarDisplay::Quantity::DN},{xStride,yStride});
     for (int done = 0; done < nRows; ) {
         int cnt = std::min(chunkRows, nRows - done);
         int r0 = y0 + done * yStride;
-        int rh = cnt * yStride;
-        int g = mDecoder->readWindow(x0, r0, srcW, rh, yStride, xStride,
-                                     tmp.data() + static_cast<qsizetype>(done) * nCols,
-                                     feedback);
+        int rh = std::min(cnt*yStride,y1-r0);
+        int g = source.read(QRect(x0,r0,srcW,rh),QSize(nCols,cnt),
+                            tmp.data()+static_cast<qsizetype>(done)*nCols);
         if (g < 0 || (feedback && feedback->isCanceled())) {
             delete blk;
             return nullptr;

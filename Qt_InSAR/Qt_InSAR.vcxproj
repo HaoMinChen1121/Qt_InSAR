@@ -438,6 +438,8 @@
     <ClInclude Include="renderers\SarDisplayExport.h" />
     <ClInclude Include="renderers\SarChannelStats.h" />
     <ClInclude Include="renderers\SarPowerCache.h" />
+    <ClInclude Include="renderers\SarRasterSource.h" />
+    <ClInclude Include="renderers\SarSpatialGrid.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\snaphu\snaphu.vcxproj"><Project>{2EBD242F-3665-4B9A-8E4E-CCBA951DFDC3}</Project><LinkLibraryDependencies>false</LinkLibraryDependencies></ProjectReference>
