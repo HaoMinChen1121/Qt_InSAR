@@ -3,7 +3,7 @@
 
 #include <QString>
 #include <QHash>
-#include <QList>
+#include <list>
 #include <QMutex>
 #include <QVector>
 #include <memory>
@@ -42,8 +42,12 @@ private:
     friend uint qHash(const TileCache::Key& k, uint seed);
 
     mutable QMutex mMutex;
-    QHash<Key, std::shared_ptr<Tile>> mMap;
-    QList<Key> mLru;                // 头=最久未用
+    struct Entry {
+        std::shared_ptr<Tile> tile;
+        std::list<Key>::iterator position;
+    };
+    QHash<Key, Entry> mMap;
+    std::list<Key> mLru;                // 头=最久未用
     uint64_t mMaxBytes;
     uint64_t mBytes = 0;
 };

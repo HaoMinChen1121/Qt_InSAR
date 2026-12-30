@@ -245,7 +245,7 @@ QgsRasterBlock* Sentinel1RasterProvider::block(int bandNo,
         int g = mDecoder->readWindow(x0, r0, srcW, rh, yStride, xStride,
                                      tmp.data() + static_cast<qsizetype>(done) * nCols,
                                      feedback);
-        if (g < 0) {
+        if (g < 0 || (feedback && feedback->isCanceled())) {
             delete blk;
             return nullptr;
         }
@@ -269,6 +269,7 @@ QgsRasterBlock* Sentinel1RasterProvider::block(int bandNo,
     const double cellX = extent.width() / width;
     const double cellY = extent.height() / height;
     for (int i = 0; i < height; ++i) {
+        if (feedback && feedback->isCanceled()) { delete blk; return nullptr; }
         double crsY = extent.yMaximum() - (i + 0.5) * cellY;   // row 0 = 北
         float* outRow = out + static_cast<qsizetype>(i) * width;
         for (int j = 0; j < width; ++j) {

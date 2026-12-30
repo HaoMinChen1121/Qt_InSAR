@@ -40,6 +40,7 @@ public:
 
     // 后台任务专用: 分块解码直至统计累积 (供异步拉伸更新)
     void ensureStats();
+    bool warmGrdThrough(int lastRow);
 
     // annotation 场景统计预设 (不解码, 供初始拉伸占位)
     bool sampledPresetStats(double& min, double& max,
@@ -51,13 +52,13 @@ public:
 private:
     // 从 tile 缓存拼装 (全部命中才成功)
     bool assembleFromCache(int x0, int y0, int w, int h,
-                           int yStride, int xStride, float* dst) const;
+                           int yStride, int xStride, float* dst, QgsRasterBlockFeedback* feedback) const;
     // 从抽稀概览缓存拼装 (仅当全图抽稀已收集)
     bool assembleFromDecim(int x0, int y0, int w, int h,
                            int yStride, int xStride, float* dst) const;
     // 从磁盘 L2 行缓存拼装 (全部行已解码入库才成功)
     bool assembleFromL2(int x0, int y0, int w, int h,
-                        int yStride, int xStride, float* dst);
+                        int yStride, int xStride, float* dst, QgsRasterBlockFeedback* feedback);
     // 惰性创建 L2 文件 (调用前须持有 mL2Mutex; mClosed 后不再创建)
     bool ensureL2();
     // 解码行写入 L2 (内部加锁)

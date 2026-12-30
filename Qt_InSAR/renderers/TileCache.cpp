@@ -3,7 +3,7 @@
 
 uint qHash(const TileCache::Key& k, uint seed)
 {
-    return qHash(k.bandKey, seed) ^ qHash(k.tx) ^ qHash(k.ty);
+    return qHash(k.bandKey, seed) ^ (uint(k.tx) * 2654435761u) ^ (uint(k.ty) * 2246822519u);
 }
 
 TileCache::TileCache(uint64_t maxBytes)
@@ -19,9 +19,8 @@ std::shared_ptr<const TileCache::Tile> TileCache::get(const QString& bandKey,
     auto it = mMap.find(k);
     if (it == mMap.end()) return nullptr;
     // 移到 LRU 尾 (最近使用)
-    mLru.removeOne(k);
-    mLru.append(k);
-    return it.value();
+    mLru.splice(mLru.end(), mLru, it->position);
+    return it->tile;
 }
 
 void TileCache::put(const QString& bandKey, int tx, int ty,
@@ -34,19 +33,20 @@ void TileCache::put(const QString& bandKey, int tx, int ty,
     Key k{bandKey, tx, ty};
     auto it = mMap.find(k);
     if (it != mMap.end()) {
-        mLru.removeOne(k);
-        mBytes -= static_cast<uint64_t>(it.value()->data.size()) * sizeof(float);
+        mLru.erase(it->position);
+        mBytes -= static_cast<uint64_t>(it->tile->data.size()) * sizeof(float);
         mMap.erase(it);
     }
-    mMap.insert(k, tile);
-    mLru.append(k);
+    auto position = mLru.insert(mLru.end(), k);
+    mMap.insert(k, Entry{tile, position});
     mBytes += tileBytes;
 
-    while (mBytes > mMaxBytes && !mLru.isEmpty()) {
-        Key evict = mLru.takeFirst();
+    while (mBytes > mMaxBytes && !mLru.empty()) {
+        Key evict = mLru.front();
+        mLru.pop_front();
         auto ev = mMap.find(evict);
         if (ev != mMap.end()) {
-            mBytes -= static_cast<uint64_t>(ev.value()->data.size()) * sizeof(float);
+            mBytes -= static_cast<uint64_t>(ev->tile->data.size()) * sizeof(float);
             mMap.erase(ev);
         }
     }
@@ -62,11 +62,12 @@ void TileCache::setMaxBytes(uint64_t maxBytes)
 {
     QMutexLocker lock(&mMutex);
     mMaxBytes = maxBytes;
-    while (mBytes > mMaxBytes && !mLru.isEmpty()) {
-        Key evict = mLru.takeFirst();
+    while (mBytes > mMaxBytes && !mLru.empty()) {
+        Key evict = mLru.front();
+        mLru.pop_front();
         auto ev = mMap.find(evict);
         if (ev != mMap.end()) {
-            mBytes -= static_cast<uint64_t>(ev.value()->data.size()) * sizeof(float);
+            mBytes -= static_cast<uint64_t>(ev->tile->data.size()) * sizeof(float);
             mMap.erase(ev);
         }
     }

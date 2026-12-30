@@ -263,28 +263,29 @@ int TiffStreamDecoder::decodeRows(int maxRow,
 // ── 缓存拼装 ──
 bool TiffStreamDecoder::assembleFromCache(int x0, int y0, int w, int h,
                                           int yStride, int xStride,
-                                          float* dst) const
+                                          float* dst, QgsRasterBlockFeedback* feedback) const
 {
-    const int width = mTiff->width;
-    const int nOutRows = (h + yStride - 1) / yStride;
-    const int nOutCols = (w + xStride - 1) / xStride;
-
-    for (int i = 0; i < nOutRows; ++i) {
-        int row = y0 + i * yStride;
-        int ty = row / kTileSize;
-        int ry = row % kTileSize;
-        float* outRow = dst + static_cast<qsizetype>(i) * nOutCols;
-        for (int j = 0; j < nOutCols; ++j) {
-            int col = x0 + j * xStride;
-            if (col >= width) { outRow[j] = 0.0f; continue; }
-            int tx = col / kTileSize;
-            int cx = col % kTileSize;
-            auto tile = mCache->get(mCacheKey, tx, ty);
-            if (!tile) return false;
-            // 部分 tile (取消/中途停止的解码) 行数不足, 视为未命中
-            if (ry >= tile->height) return false;
-            outRow[j] = tile->data[static_cast<qsizetype>(ry) * tile->width + cx];
+    const int rows = (h-1)/yStride+1, cols = (w-1)/xStride+1;
+    // One LRU touch per intersecting tile, including strided views.
+    for (int i=0; i<rows;) {
+        const int ty=(y0+i*yStride)/kTileSize;
+        const int endRow=std::min(rows, ((ty+1)*kTileSize-1-y0)/yStride+1);
+        for (int j=0; j<cols;) {
+            if (feedback && feedback->isCanceled()) return false;
+            const int tx=(x0+j*xStride)/kTileSize;
+            const int endCol=std::min(cols, ((tx+1)*kTileSize-1-x0)/xStride+1);
+            auto tile=mCache->get(mCacheKey,tx,ty);
+            if (!tile || y0+(endRow-1)*yStride-ty*kTileSize>=tile->height ||
+                x0+(endCol-1)*xStride-tx*kTileSize>=tile->width) return false;
+            for (int r=i;r<endRow;++r) {
+                const int ry=y0+r*yStride-ty*kTileSize;
+                const float* src=tile->data.constData()+ry*tile->width+(x0+j*xStride-tx*kTileSize);
+                float* out=dst+qsizetype(r)*cols+j;
+                for (int c=0;c<endCol-j;++c) out[c]=src[c*xStride];
+            }
+            j=endCol;
         }
+        i=endRow;
     }
     return true;
 }
@@ -357,7 +358,7 @@ void TiffStreamDecoder::writeL2Row(int row, const float* rowF)
 
 bool TiffStreamDecoder::assembleFromL2(int x0, int y0, int w, int h,
                                        int yStride, int xStride,
-                                       float* dst)
+                                       float* dst, QgsRasterBlockFeedback* feedback)
 {
     QMutexLocker lock(&mL2Mutex);
     if (!ensureL2()) return false;
@@ -372,17 +373,17 @@ bool TiffStreamDecoder::assembleFromL2(int x0, int y0, int w, int h,
     }
 
     const qint64 rowBytes = static_cast<qint64>(width) * 4;
-    QVector<float> rowF(width);
-    for (int i = 0; i < nOutRows; ++i) {
-        int row = y0 + i * yStride;
-        if (!mL2File->seek(static_cast<qint64>(row) * rowBytes)) return false;
-        if (mL2File->read(reinterpret_cast<char*>(rowF.data()), rowBytes)
-            != rowBytes) return false;
-        float* outRow = dst + static_cast<qsizetype>(i) * nOutCols;
-        for (int j = 0; j < nOutCols; ++j) {
-            int col = x0 + j * xStride;
-            outRow[j] = (col < width) ? rowF[col] : 0.0f;
-        }
+    const int count=(nOutCols-1)*xStride+1;
+    const qint64 bytes=qint64(count)*sizeof(float);
+    QVector<float> scratch(xStride==1 ? 0 : count);
+    for (int i=0;i<nOutRows;++i) {
+        if (feedback && feedback->isCanceled()) return false;
+        float* out=dst+qsizetype(i)*nOutCols;
+        float* buffer=xStride==1 ? out : scratch.data();
+        if (!mL2File->seek(qint64(y0+i*yStride)*rowBytes+qint64(x0)*4) ||
+            mL2File->read(reinterpret_cast<char*>(buffer),bytes)!=bytes) return false;
+        if (xStride!=1)
+            for (int j=0;j<nOutCols;++j) out[j]=buffer[j*xStride];
     }
     return true;
 }
@@ -427,13 +428,15 @@ int TiffStreamDecoder::readWindow(int x0, int y0, int w, int h,
         return nOutRows;
 
     // 快速路径 2: tile 缓存
-    if (assembleFromCache(x0, y0, w, h, yStride, xStride, dst))
+    if (feedback && feedback->isCanceled()) return 0;
+    if (assembleFromCache(x0, y0, w, h, yStride, xStride, dst, feedback))
         return nOutRows;
 
     // 快速路径 3: 磁盘 L2 行缓存
     // (首次完整解码后, 任意缩放/平移的未命中由随机文件读服务,
     //  不再触发回卷重新 inflate)
-    if (assembleFromL2(x0, y0, w, h, yStride, xStride, dst))
+    if (feedback && feedback->isCanceled()) return 0;
+    if (assembleFromL2(x0, y0, w, h, yStride, xStride, dst, feedback))
         return nOutRows;
 
     // 需要抽稀概览 → 惰性分配
@@ -455,6 +458,25 @@ int TiffStreamDecoder::readWindow(int x0, int y0, int w, int h,
             return 0;
     }
 
+    // Another render or warm-up may have advanced while we waited.
+    if (!allowApproximateRows && mInflatedRows>y0) {
+        const int prefix=std::min(nOutRows,1+(mInflatedRows-1-y0)/yStride);
+        const int span=(prefix-1)*yStride+1;
+        if (assembleFromL2(x0,y0,w,span,yStride,xStride,dst,feedback)) {
+            int total=prefix;
+            if (prefix<nOutRows) {
+                int more=decodeRows(y0+h-1,wantedRows.mid(prefix),x0,w,xStride,
+                                     dst+qsizetype(prefix)*nOutCols,feedback);
+                total=more<0 ? -1 : prefix+more;
+            }
+            mCursorMutex.unlock();
+            return total;
+        }
+    }
+    if (feedback && feedback->isCanceled()) {
+        mCursorMutex.unlock();
+        return 0;
+    }
     int out = -1;
     const int maxRow = y0 + h - 1;
     if (mInflatedRows > y0) {
@@ -536,4 +558,12 @@ bool TiffStreamDecoder::sampledPresetStats(double& min, double& max,
         return true;
     }
     return false;
+}
+
+// Background work never seeks backwards or materializes a discarded preview.
+bool TiffStreamDecoder::warmGrdThrough(int lastRow)
+{
+    QMutexLocker lock(&mCursorMutex);
+    lastRow=std::min(lastRow,mTiff->height-1);
+    return lastRow<mInflatedRows || decodeRows(lastRow,{},0,0,1,nullptr,nullptr)>=0;
 }

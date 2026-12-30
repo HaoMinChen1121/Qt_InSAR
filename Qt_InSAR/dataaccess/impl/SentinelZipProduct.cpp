@@ -56,6 +56,15 @@ void warmUpEntry(const std::shared_ptr<SentinelZipProduct>& self,
     if (!tiff) return;
     std::shared_ptr<TiffStreamDecoder> dec = self->bandDecoder(entry);
     if (!dec) return;
+    if (entry.contains("-grd-",Qt::CaseInsensitive)) {
+        for (int y=0;y<tiff->height;y+=128) {
+            if (!dec->warmGrdThrough(y+127)) {
+                qWarning()<<"[ZipProduct] GRD warm-up failed"<<entry<<y;
+                return;
+            }
+        }
+        return;
+    }
     const int chunk = 2048;
     QVector<float> buf(static_cast<qsizetype>(chunk / 8 + 2)
                        * ((tiff->width + 7) / 8 + 2));
