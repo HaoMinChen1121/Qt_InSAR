@@ -45,6 +45,9 @@ struct Recipe {
     int mode=0; // single, RGB, ratio, power difference, swipe
     double diffLow=0,diffHigh=0;
     double gamma=1,ratioLow=-5,ratioHigh=20;
+    bool measurement=false,complexInput=false;
+    QString linkedDn;
+    Source linkedPower;
 };
 using Cancel=std::shared_ptr<std::atomic_bool>;
 inline int progress(double,const char*,void* flag){return !static_cast<std::atomic_bool*>(flag)->load();}
@@ -121,6 +124,32 @@ inline QImage colorize(const Recipe& s,QSize size,const QVector<float>& a,const 
         }
     }
     return out;
+}
+// Raw measurements use nearest samples. Preserve I/Q until magnitude calculation.
+inline bool magnitudeWindow(const Recipe& s,QRect r,QSize size,QVector<float>& a,Cancel stop){
+    if(!s.complexInput)return window(s.a,r,size,a,stop);
+    auto ds=openDisplay(s.a.path);
+    if(!ds||!ds->GetRasterCount()||stop->load())return false;
+    auto band=ds->GetRasterBand(1);
+    if(!GDALDataTypeIsComplex(band->GetRasterDataType()))return false;
+    a.resize(size.width()*size.height());
+    QVector<float> iq(2*a.size());
+    GDALRasterIOExtraArg args;INIT_RASTERIO_EXTRA_ARG(args);
+    args.pfnProgress=progress;args.pProgressData=stop.get();
+    if(band->RasterIO(GF_Read,r.x(),r.y(),r.width(),r.height(),iq.data(),size.width(),size.height(),
+                       GDT_CFloat32,0,0,&args)!=CE_None||stop->load())return false;
+    for(int i=0;i<a.size();++i){
+        float v=std::hypot(iq[2*i],iq[2*i+1]);
+        a[i]=v>0?v:NAN;
+    }
+    return true;
+}
+inline QImage rawTile(const Recipe& s,QRect r,int stride,Cancel stop){
+    QSize size((r.width()+stride-1)/stride,(r.height()+stride-1)/stride);
+    QVector<float> a;
+    if(!magnitudeWindow(s,r,size,a,stop))return {};
+    for(auto& v:a)v*=v;
+    return colorize(s,size,a,{},stop);
 }
 inline QImage paint(Recipe s,QRect r,QSize size,Cancel stop){
     QVector<float> a,b;

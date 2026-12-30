@@ -309,8 +309,10 @@ class Workspace:public QObject {
         }else raw->setEnabled(!b.mask);
         split->setEnabled(s.mode==4);
         dock->findChild<QPushButton*>("channelRanges")->setEnabled(s.mode!=0);
+        if(!original&&!b.mask&&!s.mode)s.linkedDn=dn;
+        if(original){s.linkedPower=s.a;s.measurement=true;s.a.path=dn;s.a.mask.clear();s.a.low=10;s.a.high=55;s.db=true;}
         view->recipe=s;
-        view->powerStyle(!original&&!b.mask,db,db?l:std::pow(10.,l/10),db?h:std::pow(10.,h/10));
+        view->powerStyle(!b.mask,db,db?l:std::pow(10.,l/10),db?h:std::pow(10.,h/10));
         view->alignTo(active);view->load(original?dn:b.path);
         title->setText(p.caption+"   "+b.pol+" · "+(original?"原始 DN":b.caption)+"    |    原始地距格网 · 未地形校正");
         if(s.mode)title->setText(p.caption+" · "+b.caption+" · "+style->currentText()+" · 未地形校正");
@@ -357,6 +359,10 @@ class Workspace:public QObject {
                 ds->GetRasterBand(1)->GetRasterDataType()!=GDT_UInt16||
                 ds->GetRasterXSize()!=b.data["width"].toInt()||ds->GetRasterYSize()!=b.data["height"].toInt()){
                 warn("请核对极化、文件名、尺寸与 UInt16 类型");return;
+            }
+            auto result=radarPreview::read(b.path);
+            if(!sarDisplay::aligned(ds.get(),result.get())){
+                warn("原始 DN 与成果定位格网未通过核验，无法联动");return;
             }
             dn=f;raw->setChecked(true);
         }
@@ -418,7 +424,7 @@ public:
         button("应用",[this]{render();});
         button("P2–P98",[this]{if(view->recipe.mode){ranges(true);return;}if(!active.isEmpty()){states[active].remove("band");select(active,index);}});
         button("全景",[this]{view->fit();});button("1:1",[this]{view->one();});
-        raw=button("对照原始 DN",[this]{compare();});raw->setCheckable(true);
+        raw=button("对照原始 DN",[this]{compare();});raw->setCheckable(true);raw->setToolTip("选择同景 measurement，切回单波段成果后悬停可同时查询 DN 和功率");
         map=button("地图预览（近似）",[this]{
             if(active.isEmpty()||!showMap)return;
             try{

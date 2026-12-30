@@ -124,6 +124,15 @@ struct Inventory {
                 {"rangeSpacing",a.rangePixelSpacing},{"azSpacing",a.azimuthPixelSpacing},
                 {"azimuthFrequency",a.azimuthFrequency},{"prf",main.prfs.join(" / ")},
                 {"thermal",main.thermal},{"grsr",main.conversion}};
+            row["measurementPath"]=root+"/measurement/"+QFileInfo(name).completeBaseName()+".tiff";
+            row["nearSeconds"]=a.slantRangeTime;
+            row["samplingHz"]=a.rangeSamplingRate;
+            QJsonArray times;
+            for(const auto& burst:a.burstList){
+                if(!burst.azimuthTime.isValid()){times={};break;}
+                times.append(QString::number(burst.azimuthTime.toMSecsSinceEpoch()*1000+qMax(0,burst.subMsUs)));
+            }
+            row["burstTimesUs"]=times;
             QStringList processing;
             for(const auto& w:a.processing.swaths)
                 processing<<QString("%1  %2 × %3 looks  %4 / %5 Hz").arg(w.swath).arg(w.rangeLooks).arg(w.azLooks).arg(w.rangeHz,0,'g',10).arg(w.azHz);

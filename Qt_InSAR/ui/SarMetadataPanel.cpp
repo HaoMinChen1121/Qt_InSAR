@@ -1,3 +1,4 @@
+#include "ui/SarMeasurement.h"
 #include "SarMetadataPanel.h"
 #include "dataaccess/annotation/S1Inventory.h"
 #include <QtConcurrent/QtConcurrentRun>
@@ -35,6 +36,12 @@ SarMetadataPanel::SarMetadataPanel(QWidget* parent):QWidget(parent){
     tree->setAlternatingRowColors(true);
     tree->setTextElideMode(Qt::ElideNone);
     box->addWidget(title);box->addWidget(search);box->addWidget(tree);
+    auto preview=new QPushButton("浏览当前波段 · 雷达方向");box->addWidget(preview);
+    connect(preview,&QPushButton::clicked,this,[this]{
+        auto b=product.find(raster);
+        if(b)for(auto v:rows)if(product.matches(*b,v.toObject())){sarMeasurement::browse(this,v.toObject());return;}
+        QMessageBox::information(this,"雷达浏览","请选择已匹配 SAFE 注释的 SLC 或 GRD 波段");
+    });
     auto remember=[this](QTreeWidgetItem* g){
         if(!g->parent()&&search->text().trimmed().isEmpty())g->setData(0,Qt::UserRole,g->isExpanded());
     };
@@ -169,6 +176,7 @@ void SarMetadataPanel::render(){
     };
     refreshTitle();
     group("产品概览",true);
+    if(b)add("同条带几何核验",sarMeasurement::audit(row,rows));
     add("传感器",s.sensorType);add("产品类型",product.type());add("成像模式",s.acquisitionMode);
     add("处理级别",product.level());add("极化",s.polarizations.join(" / "));
     add("整景时间来源",beginUtc.isEmpty()?(status.contains("正在")?"正在核查":"读取器回退值（非清单核验）"):"manifest.safe / acquisitionPeriod");

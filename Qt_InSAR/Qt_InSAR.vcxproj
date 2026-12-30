@@ -275,6 +275,7 @@
     <ClInclude Include="ui\SpeckleDialog.h" />
     <ClInclude Include="ui\RdPreflight.h" />
     <ClInclude Include="ui\RdRun.h" />
+    <ClInclude Include="ui\SarMeasurement.h" />
     <ClInclude Include="IconManager.h" />
     <ClInclude Include="icons6528\InsarIcon.h" />
     <ClInclude Include="algorithms\RadarGeocode.h" />

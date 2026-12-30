@@ -398,6 +398,7 @@
     <ClInclude Include="ui\SpeckleDialog.h"><Filter>ui</Filter></ClInclude>
     <ClInclude Include="ui\RdPreflight.h"><Filter>ui</Filter></ClInclude>
     <ClInclude Include="ui\RdRun.h"><Filter>ui</Filter></ClInclude>
+    <ClInclude Include="ui\SarMeasurement.h"><Filter>ui</Filter></ClInclude>
   </ItemGroup>
   <!-- ui\BurstExtract -->
   <ItemGroup>

@@ -205,7 +205,7 @@ public:
             }else tiles.insert(id,new QImage(image),1+int(image.sizeInBytes()/1024));
             viewport()->update();
         });
-        job->setFuture(QtConcurrent::run([s=recipe,r,stride,token]{return sarDisplay::displayTile(s,r,stride,token);}));
+        job->setFuture(QtConcurrent::run([s=recipe,r,stride,token]{return s.measurement?sarDisplay::rawTile(s,r,stride,token):sarDisplay::displayTile(s,r,stride,token);}));
     }
     sarDisplay::SourceCoordinates coordinates()const{
         return {viewportTransform().inverted(),{w,h}};
@@ -245,6 +245,20 @@ public:
             int x=pt.x(),y=pt.y();
             QVector<float> a,b;
             QString point=QString("行 %1   列 %2   ").arg(y+1).arg(x+1);
+            if(recipe.measurement){
+                if(!sarDisplay::magnitudeWindow(recipe,{x,y,1,1},{1,1},a,stop)||!std::isfinite(a[0]))return point+"NoData";
+                point+=(recipe.complexInput?QString("幅度 "):QString("DN "))+QString::number(a[0],'g',9);
+                if(!recipe.linkedPower.path.isEmpty()){
+                    if(!sarDisplay::window(recipe.linkedPower,{x,y,1,1},{1,1},b,stop)||!std::isfinite(b[0]))return point+"   成果 NoData";
+                    point+=QString("   线性 %1   %2 dB").arg(b[0],0,'g',9).arg(10*std::log10(double(b[0])),0,'f',4);
+                }
+                return point;
+            }
+            if(!recipe.linkedDn.isEmpty()){
+                sarDisplay::Source source;source.path=recipe.linkedDn;
+                QVector<float> dn;
+                point+="原始 DN "+(sarDisplay::window(source,{x,y,1,1},{1,1},dn,stop)&&std::isfinite(dn[0])?QString::number(dn[0]):QString("NoData"))+"   ";
+            }
             if(!sarDisplay::window(recipe.a,{x,y,1,1},{1,1},a,stop)||!std::isfinite(a[0]))return point+"NoData";
             if(!recipe.mode)return point+QString("线性 %1    %2 dB").arg(a[0],0,'g',10).arg(10*std::log10(double(a[0])),0,'f',4);
             if(sarDisplay::window(recipe.b,{x,y,1,1},{1,1},b,stop)
@@ -306,7 +320,7 @@ public:
         }
         if(aspect){aspect->setVisible(burst);aspect->setEnabled(ratio!=1);modes->setVisible(bool(iq));overlap->setVisible(!stackRows.isEmpty());}
         auto next=read(path);
-        if(!next||next->GetRasterCount()!=1||GDALDataTypeIsComplex(next->GetRasterBand(1)->GetRasterDataType())){
+        if(!next||next->GetRasterCount()!=1||(!recipe.complexInput&&GDALDataTypeIsComplex(next->GetRasterBand(1)->GetRasterDataType()))){
             tiles.clear();ds.reset();key.clear();if(eye){eye->image={};eye->update();}
             viewport()->update();status->setText("无法读取实数波段 "+path);return;
         }
