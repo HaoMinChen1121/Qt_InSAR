@@ -19,6 +19,15 @@ inline QString summary(QJsonObject r){
         .arg(stats["rmseM"].toDouble()).arg(stats["p95AbsM"].toDouble()).arg(stats["p99AbsM"].toDouble()).arg(stats["overLimit"].toInt())
         <<QString("最大差所在行 %1 列 %2（从 1 开始），最近记录最大差 %3 m")
         .arg(worst["line0"].toInt()+1).arg(worst["pixel0"].toInt()+1).arg(stats["nearestMaxM"].toDouble());
+    if(r.contains("roiGeometry")){
+        auto roi=r["roiGeometry"].toObject();
+        lines<<QString("整景 %1 · 框选包围网 %2 点，最大列差 %3 像元 · 当前范围 %4")
+            .arg(r["sceneGeometryPassed"].toBool()?"通过":"超限").arg(roi["tiePoints"].toInt())
+            .arg(roi["inverse"].toObject()["maxColumn"].toDouble()).arg(r["geometryPassed"].toBool()?"通过":"超限");
+    }
+    auto example=r["terrain"].toObject()["gridPreflight"].toObject()["example"].toObject();
+    if(!example.isEmpty())lines<<QString("抽样正高 %1 m，改正 %2 m，椭球高 %3 m").arg(example["sourceM"].toDouble()).arg(example["offsetM"].toDouble()).arg(example["ellipsoidM"].toDouble());
+    if(r["unitReviewRequired"].toBool())lines<<"高程单位需确认，请核查米与英尺。";
     if(!r["geometryPassed"].toBool()){
         lines<<"几何核查超限，禁止正式输出。可导出 JSON 查看逐点结果。";
         if(r["diagnosticEligible"].toBool())lines<<"当前框选区可试算，仅供流程测试。";
@@ -92,6 +101,10 @@ inline void dialog(QWidget* parent,Request req){
     });
     QObject::connect(&warp,&QPushButton::clicked,&d,[&]{
         auto selected=req;
+        if(report["unitReviewRequired"].toBool()){
+            if(QMessageBox::warning(&d,"核验高程单位",QString("当前每单位 %1 米，与文件提示冲突或缺少单位声明。GLO-30 原始数据应为 1。确认当前系数正确？").arg(req.profile.metres),QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+            selected.confirmedUnits=true;
+        }
         selected.diagnosticCrop=report["diagnosticEligible"].toBool();
         if(selected.diagnosticCrop&&QMessageBox::warning(&d,"几何核查未通过","仅测试框选流程，结果不可用于精确定位或量测。继续？",QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
         runDialog(&d,selected,report);

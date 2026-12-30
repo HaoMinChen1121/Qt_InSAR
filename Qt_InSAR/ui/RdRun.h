@@ -63,8 +63,11 @@ inline void runDialog(QWidget* parent,const Request& request,const QJsonObject& 
     QVBoxLayout box(&busy);QProgressBar bar;bar.setMinimumWidth(400);box.addWidget(&bar);
     QPushButton cancel("取消");box.addWidget(&cancel);
     QObject::connect(&cancel,&QPushButton::clicked,&busy,&BusyDialog::reject);
+    QElapsedTimer elapsed;elapsed.start();
     QTimer timer;QObject::connect(&timer,&QTimer::timeout,&busy,[&]{
-        bar.setValue(busy.progress.percent.load());cancel.setEnabled(!busy.progress.cancel);
+        int pc=busy.progress.percent.load();
+        if(pc>0&&!busy.progress.cancel)busy.setWindowTitle(QString("RD %1% · 预计剩余 %2 秒").arg(pc).arg(elapsed.elapsed()*(100-pc)/pc/1000));
+        bar.setValue(pc);cancel.setEnabled(!busy.progress.cancel);
     });timer.start(150);
     QString error;QFutureWatcher<QString> watcher;
     QObject::connect(&watcher,&QFutureWatcher<QString>::finished,&busy,&QDialog::accept);

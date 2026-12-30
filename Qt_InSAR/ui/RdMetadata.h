@@ -22,7 +22,7 @@ inline QJsonObject read(QString path,QString manifest={}){
         for(auto row:o.value(qs?"bands":"outputs").toArray()){
             auto b=row.toObject();
             if(QFileInfo(QFileInfo(name).dir().absoluteFilePath(b["file"].toString()))!=fi)continue;
-            for(auto k:{"polarization","layerType","dem","resampling","source","annotation","radiometricFlattening"})
+            for(auto k:{"polarization","layerType","dem","resampling","source","annotation","radiometricFlattening","geometryScope","geometryPassed","sceneGeometryPassed","diagnosticOnly","rasterMs"})
                 if(!b.contains(k))b[k]=o.value(k);
             b["metadata"]=name;
             return b;
@@ -39,7 +39,11 @@ inline bool show(QTreeWidget* panel,QString path,QString manifest){
         auto item=new QTreeWidgetItem(group,QStringList{key,value});
         item->setToolTip(1,value);
     };
-    if(QFileInfo(path).fileName().startsWith("RD_TEST_"))add("仅供试算","几何核查未通过，禁止量测");
+    if(b["diagnosticOnly"].toBool()||QFileInfo(path).fileName().startsWith("RD_TEST_"))add("仅供试算","几何核查未通过，禁止量测");
+    if(b.contains("geometryScope"))add("核查范围",b["geometryScope"].toString());
+    if(b.contains("geometryPassed"))add("当前范围几何",b["geometryPassed"].toBool()?"通过":"未通过");
+    if(b.contains("sceneGeometryPassed"))add("整景几何",b["sceneGeometryPassed"].toBool()?"通过":"未通过");
+    if(b.contains("rasterMs"))add("栅格处理（秒）",QString::number(b["rasterMs"].toDouble()/1000.0,'f',2));
     add("波段",b["polarization"].toString()+" · "+b["layerType"].toString());
     add("地图坐标系","EPSG:"+QString::number(b["epsg"].toInt()));
     add("存储单位","线性功率");

@@ -41,7 +41,7 @@ struct Request {
     TerrainProfile profile;
     double step=10;
     QRect crop;
-    bool diagnosticCrop=false;
+    bool diagnosticCrop=false,confirmedUnits=false;
 };
 inline QJsonObject inspect(const Geometry& g,const Request& job){
     QJsonObject report=g.check();
@@ -77,6 +77,13 @@ inline QJsonObject inspect(const Geometry& g,const Request& job){
         ++good;lo=std::min(lo,h);hi=std::max(hi,h);
     }
     auto stats=dem.report();
+    auto unit=stats["input"].toObject()["unit"].toString().trimmed().toLower();
+    auto name=QFileInfo(job.dem).baseName().toUpper();
+    bool metreHint=name.contains("GLO30")||name.contains("GLO_30")||name.startsWith("COPERNICUS_DSM")||
+        job.profile.source.contains("Copernicus",Qt::CaseInsensitive)||QStringList{"m","meter","metre","meters","metres"}.contains(unit);
+    bool feet=unit.contains("foot")||unit.contains("feet")||unit=="ft";
+    report["unitReviewRequired"]=(job.profile.metres!=1&&(metreHint||unit.isEmpty()))||(feet&&job.profile.metres==1);
+    report["metresPerUnit"]=job.profile.metres;
     report["terrain"]=stats;report["demHits"]=good;
     report["demStatus"]=stats["ioError"].toBool()?"readError":!good?"noOverlapAtSamples":
         good==int(samples.size())?"allSamplesValid":"partial";
@@ -108,8 +115,49 @@ inline QJsonObject plan(const Request& job,Geometry* model=nullptr){
     auto geometry=Geometry::read(inv.safeRoot+"/annotation/"+expected,b.pol,b.data["width"].toInt(),b.data["height"].toInt());
     auto report=inspect(geometry,job);
     report["inverse"]=residuals(geometry);
+    report["legacyInverse"]=residuals(geometry,false,true);
+    report["rangeModel"]="linear GRSR at azimuth time, SRGR-seeded Newton, bounded endpoint hold";
+    report["recordInverse"]=residuals(geometry,true);
     auto invCheck=report["inverse"].toObject();
     bool passed=report["rangePassed"].toBool()&&invCheck["withinOnePixel"].toBool();
+    report["sceneGeometryPassed"]=passed;
+    report["geometryScope"]=job.crop.isValid()?"sourceCrop":"scene";
+    if(job.crop.isValid()){
+        // Include the complete ring of grid nodes enclosing the requested pixel centres.
+        int left=-1,right=geometry.width,top=-1,bottom=geometry.height;
+        for(auto p:geometry.points){
+            if(p.col<=job.crop.left())left=std::max(left,p.col);
+            if(p.col>=job.crop.right())right=std::min(right,p.col);
+            if(p.line<=job.crop.top())top=std::max(top,p.line);
+            if(p.line>=job.crop.bottom())bottom=std::min(bottom,p.line);
+        }
+        Geometry local=geometry;
+        local.points.clear();
+        QSet<int> rows,cols;
+        QSet<qint64> nodes;
+        for(auto p:geometry.points)if(p.col>=left&&p.col<=right&&p.line>=top&&p.line<=bottom){
+            local.points.push_back(p);rows.insert(p.line);cols.insert(p.col);
+            nodes.insert(qint64(p.line)*geometry.width+p.col);
+        }
+        require(rows.size()>=2&&cols.size()>=2&&nodes.size()==rows.size()*cols.size()&&
+                left>=0&&right<geometry.width&&top>=0&&bottom<geometry.height,"选区定位网不完整");
+        auto roi=local.check(),back=residuals(local);
+        roi["inverse"]=back;
+        bool localPass=roi["rangePassed"].toBool()&&back["withinOnePixel"].toBool();
+        roi["passed"]=localPass;
+        report["roiGeometry"]=roi;
+        // Require the whole enclosing azimuth strip to pass, including near and far range.
+        bool isolated=top>0&&geometry.height-1>bottom&&report["maxClosureM"].toDouble()<geometry.spacing
+            &&invCheck["maxLine"].toDouble()<=1&&report["recordInverse"].toObject()["withinOnePixel"].toBool()
+            &&report["rangeDiagnostics"].toObject()["nearestMaxM"].toDouble()<.01;
+        for(auto p:geometry.points)if(p.line>=top&&p.line<=bottom){
+            RadarPoint a;
+            if(std::abs(geometry.distance(p.t,p.col*geometry.spacing,true)-p.slant)>=geometry.spacing||
+                inverse(geometry,ecef(p.lon,p.lat,p.height),a)!=Result::Valid||std::abs(a.col-p.col)>1)isolated=false;
+        }
+        report["endIsolated"]=isolated;
+        passed=localPass&&(passed||isolated);
+    }
     report["geometryPassed"]=passed;
     report["diagnosticEligible"]=false;
     if(!passed){

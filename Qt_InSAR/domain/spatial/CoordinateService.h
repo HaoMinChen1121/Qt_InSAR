@@ -73,6 +73,17 @@ public:
     }
     bool ready()const{return setup.status==Failure::Ok;}
     QString error()const{return setup.detail;}
+    // One projected scanline to EPSG:4326. Same area checks as convert().
+    bool geographicRow(double* x,double* y,int n,int* ok){
+        if(!ready()||src.kind==Kind::Geographic||dst.authority!="EPSG:4326"||n<=0)return false;
+        if(!geographic->Transform(n,x,y,nullptr,ok))return false;
+        for(int i=0;i<n;++i){
+            XY p{x[i],y[i]};
+            if(!ok[i]||!p.finite())return false;
+            ok[i]=validDegrees(p)&&inArea(src,p)&&inArea(dst,p);
+        }
+        return true;
+    }
     Result convert(XY p){
         if(!ready())return setup;
         if(!p.finite())return Result::fail(Failure::Input,"非有限输入坐标");

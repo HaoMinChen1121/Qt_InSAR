@@ -8,8 +8,8 @@ inline tops::Vec ecef(double lon,double lat,double h){
 }
 struct RadarPoint {double col=0,line=0,t=0,range=0;};
 enum class Result {Valid,OutsideZone,MissingHeight,OutsideRadar,NonConvergent,InvalidPower,OutsideCrop,Count};
-inline Result inverse(const Geometry& g,tops::Vec p,RadarPoint& out){
-    double t=g.duration*.5;
+inline Result inverse(const Geometry& g,tops::Vec p,RadarPoint& out,double seed=-1){
+    double t=seed>=0&&seed<=g.duration?seed:g.duration*.5;
     for(int i=0;i<12;++i){
         if(t<g.orbit.front().t||t>g.orbit.back().t)return Result::OutsideRadar;
         auto s=g.state(t);
@@ -19,7 +19,7 @@ inline Result inverse(const Geometry& g,tops::Vec p,RadarPoint& out){
         if(std::abs(delta)<1e-8){
             if(t<-.1||t>g.duration+.1)return Result::OutsideRadar;
             out.range=los.norm();out.t=t;
-            out.col=g.distance(std::clamp(t,0.,g.duration),out.range,false)/g.spacing;
+            out.col=g.ground(std::clamp(t,0.,g.duration),out.range)/g.spacing;
             out.line=t/g.dt;
             return Result::Valid;
         }
@@ -28,7 +28,7 @@ inline Result inverse(const Geometry& g,tops::Vec p,RadarPoint& out){
     return Result::NonConvergent;
 }
 // Validate against the annotated ellipsoid heights, independently of the selected DEM.
-inline QJsonObject residuals(const Geometry& g,bool annotationOnly=false){
+inline QJsonObject residuals(const Geometry& g,bool annotationOnly=false,bool legacy=false){
     double lc=0,cc=0,lmax=0,cmax=0,tmax=0;
     int n=0;
     for(auto p:g.points){
@@ -36,6 +36,7 @@ inline QJsonObject residuals(const Geometry& g,bool annotationOnly=false){
         require(inverse(g,ecef(p.lon,p.lat,p.height),a)==Result::Valid,"注释定位点反算失败");
         // XML diagnostic only. Never apply discrete record switches to the image.
         if(annotationOnly)a.col=g.nearestRecord(p.t).eval(a.range,false)/g.spacing;
+        if(legacy)a.col=g.distance(std::clamp(a.t,0.,g.duration),a.range,false)/g.spacing;
         double dl=a.line-p.line,dc=a.col-p.col;
         lc+=dl*dl;cc+=dc*dc;++n;
         lmax=std::max(lmax,std::abs(dl));cmax=std::max(cmax,std::abs(dc));

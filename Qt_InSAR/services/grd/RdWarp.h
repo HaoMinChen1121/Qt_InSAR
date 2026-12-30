@@ -2,6 +2,7 @@
 #include "RdPlan.h"
 #include "domain/Provenance.h"
 #include <thread>
+#include <QElapsedTimer>
 #include <mutex>
 #include <QCache>
 #include <QRect>
@@ -109,8 +110,12 @@ inline QString execute(const Warp& job,grd::Progress& progress){
     require(job.threads>=1&&job.threads<=8&&QDir(job.folder).exists()&&!job.folder.isEmpty(),"输出目录或线程数无效");
     require(!job.input.dem.isEmpty(),"请先设为处理地形");
     require(job.input.crop==QRect()||(!job.strict&&job.window==QRect()),"源裁剪不能与整景严格或目标窗口同时使用");
+    QElapsedTimer time;time.start();
     Geometry g;
     auto report=plan(job.input,&g);
+    require(!report["unitReviewRequired"].toBool()||job.input.confirmedUnits,"请核对 DEM 单位");
+    report["unitConfirmed"]=job.input.confirmedUnits;
+    auto planMs=time.elapsed();
     const bool trial=!report["geometryPassed"].toBool();
     require(!trial||(job.input.diagnosticCrop&&report["diagnosticEligible"].toBool()),"几何核查超限，禁止正式输出");
     report["diagnosticOnly"]=trial;
@@ -176,11 +181,20 @@ inline QString execute(const Warp& job,grd::Progress& progress){
                     std::vector<float> data(bw*bh,-9999);
                     std::vector<GByte> mask(bw*bh,0);
                     Counts local{};
+                    double xx[256],yy[256],seed=-1;
+                    int ok[256];
+                    bool batch=false;
                     auto compute=[&](int col,int line,float& z){
-                        auto pt=ll.convert({gt[0]+(col+.5)*step,gt[3]-(line+.5)*step});
-                        if(pt.status==spatial::Failure::Outside)return Result::OutsideZone;
-                        if(!pt.ok())throw std::runtime_error("地图像元逆投影失败");
-                        double lon=pt.point.x,lat=pt.point.y,height=0;
+                        double lon,lat,height=0;
+                        if(batch){
+                            if(!ok[col-x])return Result::OutsideZone;
+                            lon=xx[col-x];lat=yy[col-x];
+                        }else{
+                            auto pt=ll.convert({gt[0]+(col+.5)*step,gt[3]-(line+.5)*step});
+                            if(pt.status==spatial::Failure::Outside)return Result::OutsideZone;
+                            if(!pt.ok())throw std::runtime_error("地图像元逆投影失败");
+                            lon=pt.point.x;lat=pt.point.y;
+                        }
                         if(lon<west||lon>=east||lat<south||lat>north)return Result::OutsideZone;
                         if(!terrain.mapHeight(lon,lat,height)){
                             if(terrain.failed())throw std::runtime_error("DEM 或改正格网读取失败");
@@ -189,12 +203,18 @@ inline QString execute(const Warp& job,grd::Progress& progress){
                             return Result::MissingHeight;
                         }
                         RadarPoint p;
-                        auto result=inverse(g,ecef(lon,lat,height),p);
+                        const auto groundPoint=ecef(lon,lat,height);
+                        auto result=inverse(g,groundPoint,p,seed);
+                        if(result!=Result::Valid&&seed>=0)result=inverse(g,groundPoint,p);
+                        seed=result==Result::Valid?p.t:-1;
                         if(result==Result::Valid&&!inCrop(job.input.crop,p.col,p.line))return Result::OutsideCrop;
                         return result==Result::Valid?src.sample(p.col,p.line,job.bilinear,z):result;
                     };
                     for(int j=0;j<bh;++j){
                         if(progress.cancel||failed)return;
+                        seed=-1;
+                        for(int i=0;i<bw;++i){xx[i]=gt[0]+(x+i+.5)*step;yy[i]=gt[3]-(y+j+.5)*step;}
+                        batch=ll.geographicRow(xx,yy,bw,ok);
                         for(int i=0;i<bw;++i){
                             int n=j*bw+i;
                             auto result=compute(x+i,y+j,data[n]);
@@ -230,6 +250,9 @@ inline QString execute(const Warp& job,grd::Progress& progress){
         ++done;
     }
     require(done>0&&total>0,"所选区域无有效输出，请检查分带、DEM 及源掩膜");
+    report["elapsedThroughRasterMs"]=double(time.elapsed());
+    report["preflightMs"]=double(planMs);
+    report["rasterMs"]=double(time.elapsed()-planMs);
     report["outputs"]=outputs;report["stage"]="geometricTerrainCorrection";report["terrainCorrected"]=true;
     report["resampling"]=job.bilinear?"bilinear":"nearest";report["strict"]=job.strict;
     report["threads"]=job.threads;report["unit"]="linear power";report["radiometricFlattening"]=false;

@@ -66,6 +66,31 @@ struct Geometry {
         double u=std::clamp((t-a.t)/gap,0.,1.);
         return (1-u)*a.eval(x,toSlant)+u*b.eval(x,toSlant);
     }
+    // Invert the time-interpolated GRSR. SRGR provides only the initial guess.
+    double ground(double t,double slant)const{
+        double x=distance(t,slant,false);
+        int i=interval(conversions,t);
+        const auto &a=conversions[i],&b=conversions[i+1];
+        double u=std::clamp((t-a.t)/(b.t-a.t),0.,1.);
+        for(int k=0;k<4;++k){
+            auto value=[&](const Conversion& c,double& derivative){
+                double v=0;derivative=0;
+                for(auto it=c.grsr.rbegin();it!=c.grsr.rend();++it){
+                    derivative=derivative*(x-c.gr0)+v;
+                    v=v*(x-c.gr0)+*it;
+                }
+                return v;
+            };
+            double da,db;
+            double diff=(1-u)*value(a,da)+u*value(b,db)-slant;
+            double slope=(1-u)*da+u*db;
+            require(slope>1e-6&&std::isfinite(diff),"距离反解导数异常");
+            if(std::abs(diff)<1e-6)return x;
+            x-=diff/slope;
+        }
+        require(std::abs(distance(t,x,true)-slant)<1e-5,"距离反解未收敛");
+        return x;
+    }
     static Geometry read(QString path,QString pol,int w,int h){
         auto root=grd::xml(path),head=root.firstChildElement("adsHeader");
         require(root.tagName()=="product"&&text(head,"productType")=="GRD"&&text(head,"polarisation")==pol,"GRD 类型或极化不符");
