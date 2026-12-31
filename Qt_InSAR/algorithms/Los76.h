@@ -19,21 +19,33 @@ inline QString align(const QString& path,GDALDataset* target,const QString& dest
     record={{"source",path},{"sourceWkt",QString::fromUtf8(src->GetProjectionRef())},{"sourceTransform",gt},
         {"width",src->GetRasterXSize()},{"height",src->GetRasterYSize()},{"method","native"}};
     auto point=[](GDALDataset* d){return QString::fromUtf8(d->GetMetadataItem("AREA_OR_POINT"))=="Point";};
+    const char* registration=point(target)?"Point":"Area";
+    record["sourceRegistration"]=QString::fromLatin1(point(src.get())?"Point":"Area");
+    record["targetRegistration"]=QString::fromLatin1(registration);
     spatial::PixelGrid grid;
     if(src->GetRasterXSize()==w&&src->GetRasterYSize()==h&&src->GetSpatialRef()->IsSame(target->GetSpatialRef())
        &&grid.init(b,w,h)&&grid.aligned(a)&&point(src.get())==point(target))return path;
     Ptr dst(GetGDALDriverManager()->GetDriverByName("GTiff")->Create(dest.toUtf8(),w,h,1,GDT_Float64,nullptr),GDALClose);
     ensure(dst&&dst->SetSpatialRef(target->GetSpatialRef())==CE_None&&dst->SetGeoTransform(b)==CE_None
         &&dst->GetRasterBand(1)->SetNoDataValue(NAN)==CE_None,"无法创建对齐格网");
-    if(point(target))ensure(dst->SetMetadataItem("AREA_OR_POINT","Point")==CE_None,"无法写入像元约定");
+    ensure(dst->SetMetadataItem("AREA_OR_POINT",registration)==CE_None,"无法写入像元约定");
     char** args=nullptr;
-    for(auto s:{"-r","near","-et","0","-wo","INIT_DEST=NO_DATA","-dstnodata","nan","-ovr","NONE"})args=CSLAddString(args,s);
+    // Prevent GDALWarp from copying source AREA_OR_POINT onto our target grid.
+    // GDAL already exposes corner-based affines for both conventions.
+    for(auto s:{"-nomd","-r","near","-et","0","-wo","INIT_DEST=NO_DATA","-dstnodata","nan","-ovr","NONE"})args=CSLAddString(args,s);
     auto opt=GDALWarpAppOptionsNew(args,nullptr);CSLDestroy(args);
     ensure(opt!=nullptr,"GDAL 重投影参数错误");
     GDALDatasetH in=src.get();int usage=0;
     auto result=GDALWarp(nullptr,dst.get(),1,&in,opt,&usage);
     GDALWarpAppOptionsFree(opt);
     ensure(result&&!usage,"外部栅格重投影失败 "+path);
+    ensure(dst->SetMetadataItem("AREA_OR_POINT",registration)==CE_None,"写入目标像元约定失败 "+path);
+    dst.reset();
+    Ptr saved(static_cast<GDALDataset*>(GDALOpen(dest.toUtf8(),GA_ReadOnly)),GDALClose);
+    double actual[6];
+    ensure(saved&&saved->GetGeoTransform(actual)==CE_None&&grid.init(b,w,h)&&grid.aligned(actual),
+           "重投影后像元原点或间距不一致 "+path);
+    ensure(point(saved.get())==point(target),"重投影后像元约定不一致，目标为 "+QString::fromLatin1(registration)+"，源文件 "+path);
     record["method"]="nearest_to_local";
     return dest;
 }
