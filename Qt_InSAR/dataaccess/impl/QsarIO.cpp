@@ -2,6 +2,7 @@
 #include "QsarIO.h"
 
 #include <QFile>
+#include <QSaveFile>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
@@ -267,15 +268,18 @@ bool QsarIO::write(const QString& filePath, const QsarProduct& product)
     }
     root["bands"] = bands;
 
-    QFile file(filePath);
+    QSaveFile file(filePath);
     if (!file.open(QIODevice::WriteOnly)) {
         mLastError = QStringLiteral("无法写入: %1").arg(filePath);
         return false;
     }
 
     QJsonDocument doc(root);
-    file.write(doc.toJson(QJsonDocument::Indented));
-    file.close();
+    const auto bytes=doc.toJson(QJsonDocument::Indented);
+    if(file.write(bytes)!=bytes.size()||!file.commit()){
+        mLastError=filePath+" "+file.errorString();
+        return false;
+    }
     return true;
 }
 

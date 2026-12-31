@@ -324,6 +324,16 @@ void RegistrationServiceImpl::execute() {
             ++succeeded; lastOut = outPath;
             okPairIdx.append(i);
             auto& geometry=ctx.qualityReport.azimuthGeometry;
+            if(ctx.isTopsar){
+                QJsonArray matches;
+                for(const auto& m:ctx.burstPairs)
+                    matches.append(QJsonObject{{"master",m.masterBurstIdx},{"slave",m.slaveBurstIdx},
+                        {"residualSec",m.timeDeltaSec},{"valid",m.isValid}});
+                geometry["burstMatchMethod"]=ctx.burstMatchMethod;
+                geometry["burstMatches"]=matches;
+                geometry["masterBurstCount"]=ctx.data.burstCount;
+                geometry["slaveBurstCount"]=ctx.slaveBand->burstCount;
+            }
             geometry["masterPhase"]=masterAudit;
             geometry["slavePhase"]=slaveAudit;
             geometry["phaseMode"]=slaveAudit.isEmpty() ? "MEASURED_FALLBACK" : "COMMON_REFERENCE";
@@ -615,10 +625,9 @@ void RegistrationServiceImpl::execute() {
                 provenance::stamp(QDir(qsarDir),root,"RegistrationQuality",mProd,true);
                 root["secondarySource"]=sProd;
                 root["secondaryRelative"]=QDir(qsarDir).relativeFilePath(sProd);
-                QFile f(qsarDir + "/registration_quality.json");
-                if (f.open(QIODevice::WriteOnly)) {
-                    f.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
-                    f.close();
+                try{stage::save(qsarDir + "/registration_quality.json",root);}
+                catch(const std::exception& e){
+                    mRunning=false;emit errorOccurred(QString::fromUtf8(e.what()));emit finished(false,{});return;
                 }
             }
             if(!QsarIO::write(qsarDir + "/" + prefix + ".qsar", qsar)){

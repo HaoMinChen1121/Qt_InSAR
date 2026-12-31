@@ -39,6 +39,7 @@ bool BurstMatcher::execute(PipelineContext& ctx) {
             for (int i = 0; i < N; ++i)
                 if (mIds[i] <= 0 || sIds[i+d] != mIds[i]) same = false;
             if (!same) continue;
+            ctx.burstMatchMethod="absolute_id";
             for (int i = 0; i < N; ++i) ctx.burstPairs[i] = {i, i+d, 0.0, true};
             return true;
         }
@@ -88,6 +89,7 @@ bool BurstMatcher::execute(PipelineContext& ctx) {
         }
     } else {
         if (sN == N) {
+            ctx.burstMatchMethod="sequential_fallback";
             qWarning() << "No timing metadata, assuming sequential burst order";
             for (int i = 0; i < N; ++i) ctx.burstPairs[i] = {i, i, 0.0, true};
             return true;
@@ -95,6 +97,7 @@ bool BurstMatcher::execute(PipelineContext& ctx) {
         method = QStringLiteral("missing burst timing");
     }
 
+    ctx.burstMatchMethod=method;
     qDebug() << QStringLiteral("[Step2] matched %1/%2 bursts by %3").arg(matched).arg(N).arg(method);
     if (matched < N) {
         ctx.errorMessage = QStringLiteral("Only %1/%2 bursts matched. Select the common burst extent.").arg(matched).arg(N);

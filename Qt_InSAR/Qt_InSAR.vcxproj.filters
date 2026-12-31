@@ -196,6 +196,9 @@
     <ClInclude Include="domain\Provenance.h"><Filter>domain</Filter></ClInclude>
     <ClInclude Include="domain\BurstOverlap.h"><Filter>domain</Filter></ClInclude>
     <ClInclude Include="domain\PhaseScope.h"><Filter>domain</Filter></ClInclude>
+    <ClInclude Include="domain\Audit75.h"><Filter>domain</Filter></ClInclude>
+    <ClInclude Include="domain\Pair75.h"><Filter>domain</Filter></ClInclude>
+    <ClInclude Include="domain\Phase75.h"><Filter>domain</Filter></ClInclude>
   </ItemGroup>
   <!-- domain\params -->
   <ItemGroup>
@@ -415,6 +418,8 @@
     <ClInclude Include="ui\SarObjects.h"><Filter>ui</Filter></ClInclude>
     <ClInclude Include="ui\SarMapMarks.h"><Filter>ui</Filter></ClInclude>
     <ClInclude Include="ui\SarAnalysis.inc"><Filter>ui</Filter></ClInclude>
+    <ClInclude Include="ui\Audit75.h"><Filter>ui</Filter></ClInclude>
+    <ClInclude Include="ui\InSARCompare75.h"><Filter>ui</Filter></ClInclude>
   </ItemGroup>
   <!-- ui\BurstExtract -->
   <ItemGroup>

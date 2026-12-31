@@ -286,6 +286,8 @@
     <ClInclude Include="ui\SarObjects.h" />
     <ClInclude Include="ui\SarMapMarks.h" />
     <ClInclude Include="ui\SarAnalysis.inc" />
+    <ClInclude Include="ui\Audit75.h" />
+    <ClInclude Include="ui\InSARCompare75.h" />
     <ClInclude Include="IconManager.h" />
     <ClInclude Include="icons6528\InsarIcon.h" />
     <ClInclude Include="algorithms\RadarGeocode.h" />
@@ -447,6 +449,9 @@
     <ClInclude Include="domain\Provenance.h" />
     <ClInclude Include="domain\BurstOverlap.h" />
     <ClInclude Include="domain\PhaseScope.h" />
+    <ClInclude Include="domain\Audit75.h" />
+    <ClInclude Include="domain\Pair75.h" />
+    <ClInclude Include="domain\Phase75.h" />
     <ClInclude Include="domain\params\FilterParams.h" />
     <ClInclude Include="domain\params\GeocodingParams.h" />
     <ClInclude Include="domain\params\UnwrappingParams.h" />

@@ -1065,15 +1065,18 @@ void InterferogramServiceImpl::execute()
             {QStringLiteral("validRatio"), meta.quality.validRatio},
             {QStringLiteral("unwrapReady"), meta.quality.unwrapReady}
         };
-        QFile qf(outputDir + "/quality/quality.json");
-        if (qf.open(QIODevice::WriteOnly)) {
-            qf.write(QJsonDocument(qualityRoot).toJson(QJsonDocument::Indented));
-            qf.close();
+        try{stage::save(outputDir + "/quality/quality.json",qualityRoot);}
+        catch(const std::exception& e){
+            mRunning=false;emit errorOccurred(QString::fromUtf8(e.what()));emit finished(false,{});return;
         }
     }
-
+    if(!succeeded||mCancelled){
+        mRunning=false;emit finished(false,{});return;
+    }
     QString qsarPath = outputDir + "/" + mParams.outputPrefix + ".qsar";
-    QsarIO::write(qsarPath, qsar);
+    if(!QsarIO::write(qsarPath,qsar)){
+        mRunning=false;emit errorOccurred(QsarIO::lastError());emit finished(false,{});return;
+    }
 
     emit progressChanged(100, QStringLiteral("干涉图生成完成 (%1/%2对)").arg(succeeded).arg(pairs.size()));
     emit finished(succeeded > 0, qsarPath);

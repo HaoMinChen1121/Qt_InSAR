@@ -1,3 +1,5 @@
+#include "ui/Audit75.h"
+#include "ui/InSARCompare75.h"
 #include "ui/RdRgb.h"
 #include "ui/RegistrationMetadata.h"
 #include "ui/QsarLibrary.h"
@@ -1489,7 +1491,14 @@ void MainWindow::createCategoryDeformation(SARibbonCategory* page)
  diagnostics->refresh=[this](QString dir,QJsonObject q){asfPath=dir;asfStats=q;if(!asfBand.isEmpty()&&QFileInfo(asfBand).dir()==QDir(dir))showPhaseMetadata(QString(asfBand));};
  addDockWidget(Qt::BottomDockWidgetArea,diagnostics);tabifyDockWidget(mMonitorDock,diagnostics);diagnostics->hide();
     auto asfAction=createAction(tr("ASF 差异诊断"),":/icon/icon/folder-stats.svg","actAsfDiagnostics");
-    page->addPanel(tr("质量诊断"))->addLargeAction(asfAction);
+    auto quality75=page->addPanel(tr("质量诊断"));
+    quality75->addLargeAction(asfAction);
+    auto auditAction75=createAction(tr("全流程审计"),":/icon/icon/folder-stats.svg","actAudit75");
+    auto compareAction75=createAction(tr("InSAR 成果对比"),":/icon/icon/folder-stats.svg","actCompare75");
+    quality75->addLargeAction(auditAction75);
+    quality75->addLargeAction(compareAction75);
+    connect(auditAction75,&QAction::triggered,this,[this]{audit75::AuditDialog dlg(this);dlg.exec();});
+    connect(compareAction75,&QAction::triggered,this,[this]{audit75::CompareDialog dlg(this);dlg.exec();});
     connect(asfAction,&QAction::triggered,this,[this,diagnostics]{if(auto t=qobject_cast<QTabWidget*>(centralWidget()))t->setCurrentIndex(0);diagnostics->show();diagnostics->raise();});
     auto regions=new losprobe::Regions(dock,mMapCanvasWidget->mapCanvas(),this);
     addDockWidget(Qt::BottomDockWidgetArea,regions);tabifyDockWidget(mMonitorDock,regions);regions->hide();

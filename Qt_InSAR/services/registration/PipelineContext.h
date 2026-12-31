@@ -33,6 +33,7 @@ struct PipelineContext {
 
     // ── Step 2: Burst ──
     QVector<BurstMatchPair> burstPairs;
+    QString burstMatchMethod;
     bool isTopsar = false;
 
     // 主影像行 → 辅影像行: 按 burstPairs 匹配结果 + 辅 burst 起始行映射
