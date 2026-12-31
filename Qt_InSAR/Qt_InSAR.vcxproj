@@ -252,6 +252,7 @@
     <ClInclude Include="domain\spatial\CanvasTransform.h" />
     <ClInclude Include="domain\spatial\ViewPolicy.h" />
     <ClInclude Include="domain\spatial\PixelGrid.h" />
+    <ClInclude Include="domain\spatial\InheritedGrid.h" />
     <ClInclude Include="domain\spatial\UtmFootprint.h" />
     <ClInclude Include="domain\spatial\ProjectState.h" />
     <ClInclude Include="domain\terrain\VerticalReference.h" />
@@ -298,6 +299,7 @@
     <ClInclude Include="services\interferogram\S1Grid.h" />
     <ClInclude Include="services\interferogram\S1Radar.h" />
     <ClInclude Include="services\interferogram\S1Output.h" />
+    <ClInclude Include="services\interferogram\MapPreflight.h" />
     <QtMoc Include="services\interferogram\InterferogramServiceImpl.h" />
     <ClInclude Include="services\interferogram\PipelineContext.h" />
     <ClInclude Include="services\interferogram\steps\IIfgStep.h" />

@@ -20,11 +20,15 @@
 #include <QLocale>
 #include <QDomDocument>
 #include <QHBoxLayout>
+#include <QMessageBox>
+#include <QFileInfo>
+#include <cmath>
 
 InterferogramDialog::InterferogramDialog(QWidget* parent) : QDialog(parent)
 {
     setWindowTitle(tr("干涉处理参数"));
     setMinimumSize(600, 450);
+    resize(760, 510);
 
     QVBoxLayout* mainLayout = new QVBoxLayout(this);
     QTabWidget* tabs = new QTabWidget;
@@ -127,7 +131,7 @@ InterferogramDialog::InterferogramDialog(QWidget* parent) : QDialog(parent)
     mEnableDiff = new QCheckBox(tr("启用差分 (DEM 地形相位去除)"));
     mEnableDiff->setChecked(false);
     f3->addWidget(mEnableDiff);
-    f3->addRow(new QLabel(tr("S1 IW 使用带坐标系的椭球高 DEM（米）进行地理编码。\n勾选差分需同时启用去平地。无 DEM 时仅作椭球定位。")));
+    f3->addRow(new QLabel(tr("S1 IW 差分需同时启用去平地。无 DEM 时仅作椭球定位。\n先在「DEM / DSM → 自动识别」核实高程基准、单位及改正格网。\n计算使用 WGS84 椭球高（米）。请勿仅凭 ASF 文件名判断高程基准。")));
     mDiffDemPath = new QLineEdit;
     QPushButton* demBrowse = new QPushButton(tr("浏览..."));
     QHBoxLayout* demLayout = new QHBoxLayout;
@@ -140,7 +144,74 @@ InterferogramDialog::InterferogramDialog(QWidget* parent) : QDialog(parent)
     });
     tabs->addTab(tab3, tr("差分"));
 
-    // ===== Tab 4: 输出 =====
+    // Output map geometry is independent of the radar multilook lattice.
+    auto* gridTab = new QWidget;
+    auto* form = new QFormLayout(gridTab);
+    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    auto* swathLayout = new QHBoxLayout;
+    for (int i=0; i<3; ++i) {
+        mSwaths[i] = new QCheckBox(QStringLiteral("IW%1").arg(i+1));
+        mSwaths[i]->setChecked(true);
+        swathLayout->addWidget(mSwaths[i]);
+    }
+    swathLayout->addWidget(new QLabel(tr("全选时处理所有匹配条带")));
+    form->addRow(tr("S1 IW 子条带"), swathLayout);
+    mGridMode = new QComboBox;
+    mGridMode->addItem(tr("自动分带（跨带时使用局部横轴墨卡托）"), "auto");
+    mGridMode->addItem(tr("局部横轴墨卡托"), "local");
+    mGridMode->addItem(tr("手动指定投影 EPSG（米）"), "epsg");
+    mGridMode->addItem(tr("继承参考 DEM 格网"), "dem");
+    mGridMode->addItem(tr("继承 ASF 参考成果格网"), "asf");
+    form->addRow(tr("地图输出方式"), mGridMode);
+
+    mGridEpsg = new QSpinBox;
+    mGridEpsg->setRange(0,999999);
+    mGridEpsg->setSpecialValueText(tr("请输入 EPSG 代码"));
+    form->addRow(tr("EPSG"), mGridEpsg);
+    auto* demLabel = new QLabel;
+    demLabel->setWordWrap(true);
+    demLabel->setTextFormat(Qt::PlainText);
+    form->addRow(tr("差分页 DEM"), demLabel);
+    auto* refLayout = new QHBoxLayout;
+    auto* browseReference = new QPushButton(tr("浏览…"));
+    mGridReference = new QLineEdit;
+    mGridReference->setPlaceholderText(tr("选择含空间参考的 ASF 成果 GeoTIFF"));
+    refLayout->addWidget(mGridReference,1);
+    refLayout->addWidget(browseReference);
+    form->addRow(tr("ASF 参考成果"),refLayout);
+    connect(browseReference,&QPushButton::clicked,this,[this]{
+        const auto path = QFileDialog::getOpenFileName(this,tr("选择 ASF 参考成果"),{},
+            tr("GeoTIFF (*.tif *.tiff);;所有文件 (*)"));
+        if (!path.isEmpty()) mGridReference->setText(path);
+    });
+    auto* hint = new QLabel;
+    hint->setWordWrap(true);
+    form->addRow(hint);
+    auto refresh = [=]{
+        const auto mode = mGridMode->currentData().toString();
+        const auto dem = mDiffDemPath->text().trimmed();
+        mGridEpsg->setEnabled(mode=="epsg");
+        mGridReference->setEnabled(mode=="asf");
+        browseReference->setEnabled(mode=="asf");
+        demLabel->setText(dem.isEmpty()?tr("未选择，请在「差分」页指定"):QFileInfo(dem).fileName());
+        demLabel->setToolTip(dem);
+        if (mode=="asf" || mode=="dem") {
+            hint->setText((mode=="asf" ? tr("仅使用 ASF 成果的格网。地形高程仍来自「差分」页 DEM。")
+                                       : tr("使用「差分」页 DEM 的格网与高程。"))+
+                tr("地图输出保留参考影像的坐标系、仿射变换和行列数。参考范围之外的区域不会写入地图产品。"));
+        } else if (mode=="epsg") {
+            hint->setText(tr("指定以米为单位的投影坐标系。请确认其适用范围覆盖所选条带。"));
+        } else {
+            hint->setText(mode=="local" ? tr("以所选影像范围中心经线建立局部横轴墨卡托投影。")
+                                        : tr("单带场景使用标准 UTM。跨带场景自动建立局部横轴墨卡托投影。"));
+        }
+    };
+    connect(mGridMode,qOverload<int>(&QComboBox::currentIndexChanged),this,refresh);
+    connect(mDiffDemPath,&QLineEdit::textChanged,this,refresh);
+    refresh();
+    tabs->addTab(gridTab,tr("输出格网"));
+
+    // ===== 输出 =====
     QWidget* tab4 = new QWidget;
     QFormLayout* f4 = new QFormLayout(tab4);
     mOutputDir = new QLineEdit;
@@ -166,13 +237,38 @@ InterferogramDialog::InterferogramDialog(QWidget* parent) : QDialog(parent)
     mainLayout->addWidget(tabs);
     QDialogButtonBox* btnBox = new QDialogButtonBox(
         QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
-    connect(btnBox, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    connect(btnBox, &QDialogButtonBox::accepted, this, [=]{
+        auto warn = [=](QWidget* page, const QString& message){
+            tabs->setCurrentWidget(page);
+            QMessageBox::warning(this,tr("干涉处理参数"),message);
+        };
+        if (!mSwaths[0]->isChecked() && !mSwaths[1]->isChecked() && !mSwaths[2]->isChecked())
+            return warn(gridTab,tr("请至少选择一个子条带。"));
+        const auto mode = mGridMode->currentData().toString();
+        if (mode=="epsg") {
+            OGRSpatialReference crs;
+            if (!mGridEpsg->value() || crs.importFromEPSG(mGridEpsg->value())!=OGRERR_NONE ||
+                !crs.IsProjected() || std::abs(crs.GetLinearUnits()-1.)>1e-9)
+                return warn(gridTab,tr("请输入以米为单位的有效投影 EPSG 代码。"));
+        }
+        if (mode=="asf" && !QFileInfo(mGridReference->text().trimmed()).isFile())
+            return warn(gridTab,tr("请选择存在的 ASF 参考成果 GeoTIFF。"));
+        if (mode=="dem" && !QFileInfo(mDiffDemPath->text().trimmed()).isFile())
+            return warn(tab3,tr("继承参考 DEM 格网需要指定 DEM 文件。"));
+        accept();
+    });
     connect(btnBox, &QDialogButtonBox::rejected, this, &QDialog::reject);
     mainLayout->addWidget(btnBox);
 }
 
 void InterferogramDialog::setParams(const InterferogramParams& p)
 {
+    mInitial = p;
+    mGridMode->setCurrentIndex(qMax(0,mGridMode->findData(p.gridMode)));
+    mGridEpsg->setValue(p.gridEpsg);
+    mGridReference->setText(p.gridReference);
+    for (auto* swath : mSwaths)
+        swath->setChecked(p.gridSwaths.isEmpty() || p.gridSwaths.contains(swath->text()));
     mCachedIncAngle     = p.incidenceAngle;
     mCachedWavelength   = p.wavelength;
     mCachedNearRange    = p.nearRange;
@@ -202,7 +298,14 @@ void InterferogramDialog::setParams(const InterferogramParams& p)
 
 InterferogramParams InterferogramDialog::params() const
 {
-    InterferogramParams p;
+    auto p = mInitial;
+    p.gridMode = mGridMode->currentData().toString();
+    p.gridEpsg = mGridEpsg->value();
+    p.gridReference = mGridReference->text().trimmed();
+    p.gridSwaths.clear();
+    for (auto* swath : mSwaths)
+        if (swath->isChecked()) p.gridSwaths.append(swath->text());
+    if (p.gridSwaths.size()==3) p.gridSwaths.clear();
     p.masterQsarPath = mMasterQsar->text();
     p.slaveQsarPath = mSlaveQsar->text();
     p.rangeLooks = mRangeLooks->value();
@@ -211,7 +314,11 @@ InterferogramParams InterferogramDialog::params() const
     p.phaseAlign = mPhaseAlign->isChecked();
     p.enableVisualization = mVisColor->isChecked();
     p.enableFlatEarth = mEnableFlat->isChecked();
-    p.demPath = mDiffDemPath->text();
+    p.demPath = mDiffDemPath->text().trimmed();
+    if (p.demPath != mInitial.demPath) {
+        p.terrainProfile = TerrainProfile{};
+        TerrainProfile::load(p.demPath,p.terrainProfile);
+    }
     p.enableDifferential = mEnableDiff->isChecked();
     p.incidenceAngle = mCachedIncAngle;
     p.wavelength     = mCachedWavelength;

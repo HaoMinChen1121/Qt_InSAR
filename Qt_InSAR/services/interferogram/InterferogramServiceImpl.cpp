@@ -176,6 +176,7 @@ void InterferogramServiceImpl::execute()
     struct BandPair { QsarBand master, slave; };
     QVector<BandPair> pairs;
     for (const auto& mb : masterQsar.bands) {
+        if(mb.subSwath.startsWith("IW")&&!mParams.gridSwaths.isEmpty()&&!mParams.gridSwaths.contains(mb.subSwath))continue;
         for (const auto& sb : slaveQsar.bands) {
             if (mb.subSwath == sb.subSwath && mb.polarization == sb.polarization) {
                 pairs.append({mb, sb}); break;
@@ -300,6 +301,18 @@ void InterferogramServiceImpl::execute()
                 s1ifg::check(annotations.contains(key),"Missing IW master annotation");
                 groups[pol].push_back({annotations.value(key),p.master.file,p.slave.file,sw});
             }
+            std::vector<s1ifg::Scene> gridScenes;
+            QStringList selected;
+            for(auto it=groups.cbegin();it!=groups.cend();++it){
+                for(const auto& scene:it.value()){
+                    gridScenes.push_back(scene);
+                    if(!selected.contains(scene.sw))selected<<scene.sw;
+                }
+            }
+            for(const auto& sw:mParams.gridSwaths)if(!selected.contains(sw))
+                throw std::runtime_error((QStringLiteral("主辅没有共同子条带 ")+sw).toStdString());
+            selected.sort();
+            emit progressChanged(0,QStringLiteral("选中子条带 ")+selected.join(", "));
             auto order=groups.keys();
             if(order.removeAll("VV"))order.prepend("VV");
             s1ifg::check(QDir().mkpath(outputDir),"Cannot create output directory");
@@ -309,18 +322,23 @@ void InterferogramServiceImpl::execute()
             QJsonArray results;
             for(int k=0;k<order.size();++k){
                 const auto pol=order[k];
-                results.append(s1ifg::process(groups[pol],pol,run.path(),qsar,mParams,
+                results.append(s1ifg::process(groups[pol],gridScenes,pol,run.path(),qsar,mParams,
                     [&](int pct,const QString& detail){
                         s1ifg::check(!mCancelled,"Cancelled");
                         emit progressChanged((k*100+pct)/order.size(),pol+" "+detail);
                     }));
             }
             s1ifg::check(!mCancelled,"Cancelled");
+            const auto outputGrid=results.at(0).toObject()["outputGrid"].toObject();
+            for(auto entry:results)s1ifg::check(entry.toObject()["outputGrid"].toObject()==outputGrid,
+                "各极化输出格网不一致，请确认参考栅格在处理期间未变更");
             qsar.stages<<"deburst"<<"merge"<<"geocode";
             auto& rec=qsar.history.last();
             rec.softwareVersion=INSAR_VERSION;
             rec.params.remove("phaseAlign");rec.params.remove("dcMode");rec.params.remove("seamDebug");
             rec.params.insert("demPath",mParams.demPath);
+            rec.params.insert("gridMode",mParams.gridMode);
+            rec.params.insert("selectedSwaths",QJsonArray::fromStringList(selected));
             rec.params.insert("prefilter",mParams.prefilter);
             if(mParams.prefilter)rec.params.insert("goldsteinAlpha",0.6);
             rec.params.insert("coherenceWindow",5);
@@ -335,6 +353,8 @@ void InterferogramServiceImpl::execute()
             s1ifg::check(!manifest.isEmpty()&&!report.isEmpty(),"Cannot read product metadata");
             for(auto obj:{&manifest,&report}){
                 provenance::stamp(QDir(run.path()),*obj,"Interferogram",mParams.slaveQsarPath,false);
+                obj->insert("outputGrid",outputGrid);
+                obj->insert("selectedSwaths",QJsonArray::fromStringList(selected));
                 const double hz=groups[order.first()].front().xml.radarFrequency;
                 obj->insert("observation",QJsonObject{
                     {"sensor",masterProduct->sensorInfo().missionId},{"masterTime",meta.pair.masterTime},

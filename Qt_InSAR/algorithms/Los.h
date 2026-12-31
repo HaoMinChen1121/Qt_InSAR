@@ -1,5 +1,5 @@
 #pragma once
-#include "domain/Stage.h"
+#include "domain/spatial/InheritedGrid.h"
 #include <gdal_priv.h>
 #include <QRect>
 #include <algorithm>
@@ -68,7 +68,10 @@ struct Raster {
         nd=ds->GetRasterBand(1)->GetNoDataValue(&has);
         if(like){
             ensure(w==like->w&&h==like->h&&ds->GetSpatialRef()->IsSame(like->ds->GetSpatialRef()),"Grid mismatch: "+path);
-            for(int i=0;i<6;++i)ensure(std::abs(gt[i]-like->gt[i])<1e-7,"Pixel origin/spacing mismatch: "+path);
+            spatial::PixelGrid other;
+            ensure(other.init(like->gt,w,h)&&other.aligned(gt),"Pixel origin/spacing mismatch: "+path);
+            auto point=[](GDALDataset* p){return QString::fromUtf8(p->GetMetadataItem("AREA_OR_POINT"))=="Point";};
+            ensure(point(ds.get())==point(like->ds.get()),"Pixel registration mismatch: "+path);
         }
     }
     void read(int y){
@@ -127,6 +130,7 @@ inline QString run(const Options& o,std::function<bool(int)> progress=[](int){re
     auto pol=QFileInfo(file).fileName().section('_',1,1);
     ensure(pol=="VV"||pol=="VH"||pol=="HH"||pol=="HV","Missing S1 map phase");
     Raster phase(file),mask(band(o.input,"mask"),&phase),grade(band(o.input,"reliability"),&phase);
+    auto target=spatial::inheritedGrid(phase.ds.get(),root["outputGrid"].toObject());
     auto ccPath=band(o.input,"conncomp");
     Raster cc(ccPath.isEmpty()?band(o.input,"components"):ccPath,&phase);
     auto unit=QString::fromUtf8(phase.ds->GetRasterBand(1)->GetUnitType());
@@ -167,6 +171,8 @@ inline QString run(const Options& o,std::function<bool(int)> progress=[](int){re
         auto name="S1_"+pol+"_los_"+tag+".tif";
         DS ds(GetGDALDriverManager()->GetDriverByName("GTiff")->Create(dir.filePath(name).toUtf8(),w,h,1,real?GDT_Float32:GDT_Byte,nullptr),GDALClose);
         ensure(ds&&ds->SetGeoTransform(phase.gt)==CE_None&&ds->SetSpatialRef(phase.ds->GetSpatialRef())==CE_None,"Cannot create "+name);
+        if(target["pixelRegistration"]=="Point")
+            ensure(ds->SetMetadataItem("AREA_OR_POINT","Point")==CE_None,"无法写入位移像元约定");
         auto b=ds->GetRasterBand(1);
         if(type=="displacement")ds->SetMetadataItem("LOS_POSITIVE","toward_satellite");
         if(real){b->SetNoDataValue(NAN);b->SetUnitType("mm");}
@@ -220,8 +226,12 @@ inline QString run(const Options& o,std::function<bool(int)> progress=[](int){re
     referenceBand->SetMetadataItem("STATISTICS_VALID_PERCENT",
         QByteArray::number(100.0*refs.size()/(double(w)*h),'g',14).constData());
     out.clear();
+    for(auto v:bands){
+        Raster saved(dir.filePath(v.toObject()["file"].toString()),&phase);
+        spatial::inheritedGrid(saved.ds.get(),target);
+    }
     double limit=o.limit>0?o.limit:std::max({0.01,std::abs(quantile(sample,.02)),std::abs(quantile(sample,.98))});
-    QJsonObject qa{{"observation",o.obs},{"polarization",pol},{"width",w},{"height",h},{"unit","mm"},
+    QJsonObject qa{{"outputGrid",target},{"verifiedGridCount",bands.size()},{"observation",o.obs},{"polarization",pol},{"width",w},{"height",h},{"unit","mm"},
         {"positive","toward_satellite"},{"timeOrder","earlier_to_later"},{"mmPerRad",k},{"referenceRad",ref},
         {"referencePixels",double(refs.size())},{"component",id},{"minimumGrade",o.grade},
         {"referenceXYWH0",QJsonArray{o.roi.x(),o.roi.y(),o.roi.width(),o.roi.height()}},

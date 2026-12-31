@@ -44,7 +44,13 @@ private:
     QLineEdit* mDiffDemPath;
     QCheckBox* mEnableDiff;         // 启用差分 (DEM 地形相位去除)
 
-    // Tab 4: 输出
+    InterferogramParams mInitial;
+    QComboBox* mGridMode;
+    QSpinBox* mGridEpsg;
+    QLineEdit* mGridReference;
+    QCheckBox* mSwaths[3];
+
+    // 输出
     QLineEdit* mOutputDir;
     QLineEdit* mOutputPrefix;
     QCheckBox* mLegacyPerIw;        // 保留逐子条带中间输出 (兼容旧流程)

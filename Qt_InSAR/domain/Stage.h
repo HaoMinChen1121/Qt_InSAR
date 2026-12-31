@@ -55,6 +55,23 @@ inline void publish(QDir dir,QString name,QString kind,QString source,bool radar
             (*dst)["processingHistory"]=history;
         }
     }
+    if((kind=="GeocodedPhase"||kind=="LOSDisplacement")&&report["outputGrid"].isObject()){
+        auto grid=report["outputGrid"].toObject();
+        auto context=report["spatialReference"].toObject();
+        context["version"]=1;context["role"]="calculation/output";
+        context["gridSource"]=kind=="GeocodedPhase"?"parentRadarLookup":"geocodedPhase";
+        context["crs"]=grid["wkt"];
+        context["targetEPSG"]=grid["epsg"].toInt()>0?grid.value("epsg"):QJsonValue(QJsonValue::Null);
+        for(auto k:{"width","height","geoTransform","pixelRegistration","mode"})context[k]=grid.value(k);
+        for(auto dst:{&root,&report}){
+            (*dst)["outputGrid"]=grid;(*dst)["outputGridRole"]="map";
+            (*dst)["spatialReference"]=context;
+            for(auto k:{"width","height","geoTransform","pixelRegistration","crs","targetEPSG"}) (*dst)[k]=context.value(k);
+            auto history=dst->value("processingHistory").toArray();
+            auto last=history.last().toObject();last["spatialReference"]=context;
+            history.replace(history.size()-1,last);(*dst)["processingHistory"]=history;
+        }
+    }
     save(dir.filePath(quality),report);
     save(dir.filePath(name+".qsar"),root);
 }

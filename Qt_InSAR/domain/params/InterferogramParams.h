@@ -2,10 +2,14 @@
 #define INTERFEROGRAMPARAMS_H
 
 #include <QString>
+#include <QStringList>
 #include "domain/terrain/TerrainProfile.h"
 
 struct InterferogramParams
 {
+    QString gridMode="auto",gridReference;
+    int gridEpsg=0;
+    QStringList gridSwaths;
     // 输入 — QSAR产品路径
     QString   masterQsarPath;             // 主影像QSAR路径 (.qsar)
     QString   slaveQsarPath;              // 辅影像QSAR路径 (registered.qsar)

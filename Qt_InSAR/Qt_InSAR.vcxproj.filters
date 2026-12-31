@@ -234,6 +234,7 @@
     <ClInclude Include="domain\spatial\CanvasTransform.h"><Filter>domain\spatial</Filter></ClInclude>
     <ClInclude Include="domain\spatial\ViewPolicy.h"><Filter>domain\spatial</Filter></ClInclude>
     <ClInclude Include="domain\spatial\PixelGrid.h"><Filter>domain\spatial</Filter></ClInclude>
+    <ClInclude Include="domain\spatial\InheritedGrid.h"><Filter>domain\spatial</Filter></ClInclude>
     <ClInclude Include="domain\spatial\UtmFootprint.h"><Filter>domain\spatial</Filter></ClInclude>
     <ClInclude Include="domain\spatial\ProjectState.h"><Filter>domain\spatial</Filter></ClInclude>
   </ItemGroup>
@@ -309,6 +310,7 @@
     <ClInclude Include="services\interferogram\S1Grid.h"><Filter>services\interferogram</Filter></ClInclude>
     <ClInclude Include="services\interferogram\S1Radar.h"><Filter>services\interferogram</Filter></ClInclude>
     <ClInclude Include="services\interferogram\S1Output.h"><Filter>services\interferogram</Filter></ClInclude>
+    <ClInclude Include="services\interferogram\MapPreflight.h"><Filter>services\interferogram</Filter></ClInclude>
     <QtMoc Include="services\interferogram\InterferogramServiceImpl.h"><Filter>services\interferogram</Filter></QtMoc>
     <ClInclude Include="services\interferogram\PipelineContext.h"><Filter>services\interferogram</Filter></ClInclude>
   </ItemGroup>

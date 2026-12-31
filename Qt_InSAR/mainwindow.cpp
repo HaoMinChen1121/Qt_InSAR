@@ -686,6 +686,21 @@ bool MainWindow::showPhaseMetadata(const QString& path,const QString& manifest){
     };
     add("产品",displacement?"LOS 相对位移":filtered?"雷达滤波":geo?"地理编码":unwrap?"解缠相位":"干涉图");add("极化",pol);add("产品生成版本",doc["version"]);add("软件版本",INSAR_VERSION);
     add("文件",file.fileName());
+    const auto gridInfo=doc["outputGrid"].toObject();
+    if(!gridInfo.isEmpty()){
+        section(tr("地图目标格网"));
+        add("格网来源",gridInfo["policy"]);add("参考文件",gridInfo["reference"]);
+        add("跨 UTM 分带",gridInfo["crossesZones"].toBool()?tr("是"):tr("否"));
+        add("列数",gridInfo["width"]);add("行数",gridInfo["height"]);
+        add("像元约定",gridInfo["pixelRegistration"]);
+        add("中央经线 (°)",gridInfo["centralMeridianDeg"]);
+        add("最大抽样尺度偏差",gridInfo["maxSampledScaleError"]);
+        add("已复核地图文件",doc["verifiedGridCount"]);
+        add("水平坐标系",gridInfo["wkt"]);
+        const auto heightInfo=doc["demPreflight"].toObject();
+        add("DEM 抽检",heightInfo["status"]);add("抽检有效数",heightInfo["usable"]);
+        add("抽检总数",heightInfo["samples"]);add("高程换算",heightInfo["conversion"]);
+    }
     auto keyLegend=radarPreview::legend(file.fileName());
     if(!keyLegend.isEmpty()){
         section(tr("类别图例"));
@@ -800,7 +815,8 @@ bool MainWindow::showPhaseMetadata(const QString& path,const QString& manifest){
         if(doc.contains("localOutput"))add("局部相位说明","每域独立零点，禁止直接跨域比较");
     }else{
         add("滤波",doc["filter"]);add("α",doc["filterAlpha"]);add("FFT",doc["filterWindow"]);
-        add("EPSG",doc["epsg"]);add("距离向多视",doc["rangeLooks"]);add("方位向多视",doc["azimuthLooks"]);
+        if(doc["epsg"].toInt()>0)add("EPSG",doc["epsg"]);
+        add("距离向多视",doc["rangeLooks"]);add("方位向多视",doc["azimuthLooks"]);
         add("垂直基线 (m)",doc["perpendicularM"]);add("相位参考",doc["phaseReference"]);
         add("地图相干性均值",doc["meanMapCoherence"]);add("相位集中度均值",doc["meanMapCorr"]);
         auto audit=doc["referenceChecks"].toObject();
@@ -1149,7 +1165,11 @@ void MainWindow::createCategoryInterferogram(SARibbonCategory* page)
         QString f = QFileDialog::getOpenFileName(this,
             QStringLiteral("选择DEM文件"), QString(),
             QStringLiteral("DEM文件 (*.tif *.tiff *.dem);;所有文件 (*.*)"));
-        if (!f.isEmpty()) mIfgParams.demPath = f;
+        if (!f.isEmpty()){
+            mIfgParams.demPath=f;
+            mIfgParams.terrainProfile=TerrainProfile{};
+            TerrainProfile::load(f,mIfgParams.terrainProfile);
+        }
     });
 
     SARibbonPanel* pnlExec = page->addPanel(QStringLiteral("执行"));
@@ -1432,7 +1452,7 @@ void MainWindow::createCategoryGeocoding(SARibbonCategory* page)
     auto panel=page->addPanel(QStringLiteral("距离多普勒定位"));
     auto run=createAction(QStringLiteral("雷达解缠相位\n地理编码"),":/icon/icon/folder-cog.svg","actExecGeo");
     panel->addLargeAction(run);
-    panel->addSmallWidget(new QLabel(QStringLiteral("沿用父干涉产品的轨道、地形与 UTM 网格"),this));
+    panel->addSmallWidget(new QLabel(QStringLiteral("沿用父干涉产品的轨道、地形与输出格网"),this));
     panel->addSmallWidget(new QLabel(QStringLiteral("分类波段最近邻 · 输出多波段 QSAR"),this));
     auto smooth=new QComboBox(this);
     smooth->addItem(tr("相位 · 最近邻"),false);

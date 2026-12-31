@@ -1,5 +1,5 @@
 #pragma once
-#include "domain/spatial/PixelGrid.h"
+#include "domain/spatial/InheritedGrid.h"
 #include "domain/params/GeocodingParams.h"
 #include <algorithm>
 #include "../domain/Stage.h"
@@ -44,6 +44,10 @@ inline QString run(const QString& path,const std::function<void(int)>& tick,bool
     spatial::PixelGrid grid;
     const auto* crs=lut->GetSpatialRef();
     check(grid.init(gt,w,h)&&(crs->IsProjected()||crs->IsGeographic()),"父产品仿射格网或坐标参考无效");
+    const auto manifest=stage::read(fi.dir().filePath("unwrapped.qsar"));
+    const auto declared=manifest["outputGrid"].toObject();
+    auto target=spatial::inheritedGrid(lut.get(),q["outputGrid"].toObject());
+    if(!declared.isEmpty())target=spatial::inheritedGrid(lut.get(),declared);
     if(expectedEPSG){
         OGRSpatialReference requested;
         requested.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
@@ -54,7 +58,7 @@ inline QString run(const QString& path,const std::function<void(int)>& tick,bool
     auto aligned=[&](GDALDataset* ds){
         double t[6];
         return ds&&ds->GetRasterXSize()==w&&ds->GetRasterYSize()==h&&
-            ds->GetGeoTransform(t)==CE_None&&std::equal(gt,gt+6,t)&&point(ds)==point(lut.get())&&
+            ds->GetGeoTransform(t)==CE_None&&grid.aligned(t)&&point(ds)==point(lut.get())&&
             ds->GetSpatialRef()&&crs->IsSame(ds->GetSpatialRef());
     };
     std::vector<float> phase(rw*rh);
@@ -225,7 +229,7 @@ inline QString run(const QString& path,const std::function<void(int)>& tick,bool
     QJsonArray affine;
     for(double value:gt)affine.append(value);
     stage::publish(QDir(dir.path()),"geocoded","GeocodedPhase",fi.absoluteFilePath(),false,bands,
-        {{"verifiedGridCount",int(outputs.size())},{"geoTransform",affine},{"pixelRegistration",point(lut.get())?"Point":"Area"},{"comparison",comparison},{"width",w},{"height",h},{"validPixels",valid},{"interpolatedPixels",blended},{"polarization",pol},
+        {{"outputGrid",target},{"verifiedGridCount",int(outputs.size())},{"geoTransform",affine},{"pixelRegistration",point(lut.get())?"Point":"Area"},{"comparison",comparison},{"width",w},{"height",h},{"validPixels",valid},{"interpolatedPixels",blended},{"polarization",pol},
          {"geocodingModel",GeocodingParams::geometryModel},{"geolocationMode","parentRadarLookup"},
          {"phaseResampling",interpolate?"componentBilinear":"nearest"},{"qualityResampling","nearest"},
          {"fallbackResampling",interpolate?"nearest":"none"},{"fallbackPixels",interpolate?valid-blended:0},

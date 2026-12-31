@@ -1,4 +1,5 @@
 #pragma once
+#include "domain/params/InterferogramParams.h"
 #include "domain/spatial/UtmFootprint.h"
 #include "algorithms/TerrainGrid.h"
 #include "services/registration/steps/TopsGeometry.h"
@@ -136,62 +137,140 @@ struct Map {
     Transform toEarth,toMap,toGeographic;
     spatial::UtmFootprint footprint;
     spatial::ReferenceModel area;
+    QJsonObject gridReport;
+    bool restrictArea=false;
+    void center(int col,int row,double& x,double& y)const{
+        x=gt[0]+(col+.5)*gt[1]+(row+.5)*gt[2];
+        y=gt[3]+(col+.5)*gt[4]+(row+.5)*gt[5];
+    }
     void checkRow(int row,std::vector<double>& lon,std::vector<double>& lat,std::vector<int>& valid)const{
         lon.resize(w);lat.resize(w);valid.assign(w,0);
+        for(int i=0;i<w;++i)center(i,row,lon[i],lat[i]);
+        check(toGeographic.ptr->Transform(w,lon.data(),lat.data(),nullptr,valid.data()),"地图格网反算失败");
         for(int i=0;i<w;++i){
-            lon[i]=gt[0]+(i+.5)*gt[1];lat[i]=gt[3]+(row+.5)*gt[5];
-        }
-        check(toGeographic.ptr->Transform(w,lon.data(),lat.data(),nullptr,valid.data()),"UTM 格网反算失败");
-        for(int i=0;i<w;++i){
-            check(valid[i]&&std::isfinite(lon[i])&&std::isfinite(lat[i]),"UTM 格网反算存在无效点");
-            valid[i]=spatial::inArea(area,{lon[i],lat[i]});
+            check(valid[i]&&spatial::validDegrees({lon[i],lat[i]}),"地图格网反算存在无效点");
+            valid[i]=!restrictArea||spatial::inArea(area,{lon[i],lat[i]});
         }
     }
     std::unique_ptr<TerrainGrid> terrain;
-    void init(const std::vector<Scene>& scenes,double step,const QString& dem,const TerrainProfile& profile={}) {
-        terrain.reset();
+    void init(const std::vector<Scene>& scenes,double step,const QString& dem,const TerrainProfile& profile={},
+              const InterferogramParams& params={}) {
+        terrain.reset();gridReport={};crs.Clear();std::fill(gt,gt+6,0.);
         OGRSpatialReference ll,ecef;
         check(ll.importFromEPSG(4326)==OGRERR_NONE && ecef.importFromEPSG(4978)==OGRERR_NONE,"Missing EPSG definitions");
         epsg=w=h=0;footprint={};
-        check(std::isfinite(step)&&step>0,"无效的 UTM 格网间距");
+        check(!scenes.empty()&&std::isfinite(step)&&step>0,"子条带或输出格网间距无效");
         for(const auto& scene:scenes){
             check(!scene.xml.geolocationGrid.isEmpty(),"子条带缺少定位网格");
             for(const auto& point:scene.xml.geolocationGrid)footprint.add(point.longitude,point.latitude);
         }
-        epsg=footprint.select();
-        check(crs.importFromEPSG(epsg)==OGRERR_NONE,"Missing UTM projection");
-        area=spatial::ReferenceModel::describe(&crs,spatial::Role::Calculation,spatial::Origin::Task);
-        check(area.horizontal()&&area.hasArea,"无法核验 UTM 适用范围");
+        const double meridian=(footprint.west+footprint.east)*.5;
+        const int zone=std::clamp(int(std::floor((meridian+180)/6))+1,1,60);
+        const bool crosses=footprint.west<zone*6-186||footprint.east>zone*6-180;
+        QString policy=params.gridMode;
+        if(policy=="auto")policy=crosses?"local":"utm";
+        else check(QStringList{"epsg","local","dem","asf"}.contains(policy),"未知输出格网模式");
+        const bool inherit=policy=="dem"||policy=="asf";
+        QString reference,pixelRegistration="Area";
+        double inverse[6]={};
+        if(inherit){
+            reference=policy=="dem"?dem:params.gridReference;
+            check(!reference.isEmpty(),"请指定参考栅格文件");
+            auto d=openRaster(reference);
+            if(const auto* meta=d->GetMetadataItem("AREA_OR_POINT"))pixelRegistration=QString::fromUtf8(meta);
+            check(d->GetSpatialRef()&&d->GetGeoTransform(gt)==CE_None,"参考影像缺少坐标系或仿射参数");
+            crs=*d->GetSpatialRef();
+            // Pixel geometry inherits only the horizontal CRS, never a DEM height datum.
+            if(crs.IsCompound())check(crs.StripVertical()==OGRERR_NONE,"无法分离参考格网水平参考");
+            if(crs.GetAxesCount()==3)check(crs.DemoteTo2D(nullptr)==OGRERR_NONE,"无法提取二维参考");
+            if(QString::fromLatin1(crs.GetAuthorityName(nullptr))=="EPSG")
+                epsg=QString::fromLatin1(crs.GetAuthorityCode(nullptr)).toInt();
+            w=d->GetRasterXSize();h=d->GetRasterYSize();
+            check(w>0&&h>0&&qint64(w)*h<=85000000,"参考格网超过 8500 万像元，请使用更小的参考范围");
+            for(double v:gt)check(std::isfinite(v),"参考格网仿射参数非有限值");
+            check(GDALInvGeoTransform(gt,inverse),"参考格网仿射变换不可逆");
+        }else if(policy=="local"){
+            check(crs.SetProjCS("Sentinel-1 local Transverse Mercator")==OGRERR_NONE&&
+                crs.SetWellKnownGeogCS("WGS84")==OGRERR_NONE&&
+                crs.SetTM(0,meridian,1.,500000.,footprint.south<0?10000000.:0.)==OGRERR_NONE&&
+                crs.SetLinearUnits("metre",1.)==OGRERR_NONE,"无法创建场景中心横轴墨卡托投影");
+        }else{
+            epsg=policy=="utm"?footprint.select():params.gridEpsg;
+            check(epsg>0&&crs.importFromEPSG(epsg)==OGRERR_NONE&&crs.IsProjected()&&
+                std::abs(crs.GetLinearUnits()-1)<1e-10,"请指定以米为单位的二维投影 EPSG");
+        }
         toGeographic.init(crs,ll);
+        area=spatial::ReferenceModel::describe(&crs,spatial::Role::Calculation,spatial::Origin::Task);
+        check(area.horizontal()&&area.dimensions==2&&!area.compound,"不支持的格网水平坐标系");
+        restrictArea=!inherit&&policy!="local";
+        check(!restrictArea||area.hasArea,"无法核验投影适用范围");
         Transform fromLL;fromLL.init(ll,crs);OGRSpatialReference spatial3d(crs);
         check(spatial3d.PromoteTo3D(nullptr)==OGRERR_NONE,"Cannot attach ellipsoidal height");
         toEarth.init(spatial3d,ecef);toMap.init(ecef,spatial3d);
-        double xmin=1e20,xmax=-xmin,ymin=xmin,ymax=-xmin;
-        for(auto& s:scenes) for(auto& p:s.xml.geolocationGrid) {
-            double x=p.longitude,y=p.latitude;
-            check(spatial::inArea(area,{x,y}),"定位点超出目标 EPSG 适用范围");
-            int ok=0;
-            check(fromLL.ptr->Transform(1,&x,&y,nullptr,&ok)&&ok&&std::isfinite(x)&&std::isfinite(y),"Invalid geolocation point");
-            xmin=std::min(xmin,x);xmax=std::max(xmax,x);ymin=std::min(ymin,y);ymax=std::max(ymax,y);
+        double xmin=1e20,xmax=-xmin,ymin=xmin,ymax=-xmin,maxDistortion=0;
+        bool overlap=false;
+        int outside=0;
+        for(const auto& s:scenes){
+            double umin=1e20,umax=-umin,vmin=umin,vmax=-umin;
+            for(const auto& p:s.xml.geolocationGrid){
+                double x=p.longitude,y=p.latitude;
+                if(area.hasArea&&!spatial::inArea(area,{x,y}))++outside;
+                check(!restrictArea||outside==0,"定位点超出目标 EPSG 适用范围，请改用自动或局部横轴墨卡托");
+                int ok=0;
+                check(fromLL.ptr->Transform(1,&x,&y,nullptr,&ok)&&ok&&std::isfinite(x)&&std::isfinite(y),"定位点投影失败");
+                if(inherit){
+                    double u,v;GDALApplyGeoTransform(inverse,x,y,&u,&v);
+                    umin=std::min(umin,u);umax=std::max(umax,u);vmin=std::min(vmin,v);vmax=std::max(vmax,v);
+                }
+                if(policy=="local"){
+                    // Scale over a short parallel arc on the WGS84 ellipsoid.
+                    constexpr double delta=1e-5;
+                    double x1=p.longitude+delta,y1=p.latitude;
+                    check(fromLL.ptr->Transform(1,&x1,&y1,nullptr,&ok)&&ok,"局部投影变形检查失败");
+                    double phi=p.latitude*tau/360.,sn=std::sin(phi);
+                    double arc=6378137.*std::cos(phi)*delta*tau/360./std::sqrt(1-.0066943799901413165*sn*sn);
+                    double error=std::abs(std::hypot(x1-x,y1-y)/arc-1.);
+                    check(error<=.0025,"局部横轴墨卡托采样尺度偏差超过 0.25%，请分区处理");
+                    maxDistortion=std::max(maxDistortion,error);
+                }
+                xmin=std::min(xmin,x);xmax=std::max(xmax,x);ymin=std::min(ymin,y);ymax=std::max(ymax,y);
+            }
+            if(inherit&&umin<w&&umax>0&&vmin<h&&vmax>0)overlap=true;
         }
-        const double pad=8000;
-        gt[0]=std::floor((xmin-pad)/step)*step; gt[1]=step;
-        gt[3]=std::ceil((ymax+pad)/step)*step; gt[5]=-step;
-        const double cols=std::ceil((xmax+pad-gt[0])/step),rows=std::ceil((gt[3]-ymin+pad)/step);
-        check(cols>0&&rows>0&&cols*rows<=85000000,"UTM 格网超出 8500 万像元预算，请增大方位向多视数");
-        w=int(cols);h=int(rows);
-        if(dem.isEmpty()){limit();return;}
-        auto src=openRaster(dem);
-        check(src->GetSpatialRef(),"DEM has no CRS");
-        double a[6];
-        // Reuse an existing scene-sized DEM grid if its resolution and coverage match.
-        if(src->GetGeoTransform(a)==CE_None && src->GetSpatialRef()->IsSame(&crs) &&
-           std::abs(a[1]-step)<1e-6 && std::abs(a[5]+step)<1e-6 && a[2]==0 && a[4]==0 &&
-           a[0]<=xmin && a[3]>=ymax && a[0]+step*src->GetRasterXSize()>=xmax &&
-           a[3]-step*src->GetRasterYSize()<=ymin && src->GetRasterXSize()<2*w && src->GetRasterYSize()<2*h) {
-            std::copy(a,a+6,gt);w=src->GetRasterXSize();h=src->GetRasterYSize();
+        bool snapped=false;
+        if(inherit){
+            check(overlap,"参考格网与所选子条带定位点包围盒不相交");
+        }else{
+            const double pad=8000;
+            gt[0]=std::floor((xmin-pad)/step)*step; gt[1]=step;
+            gt[3]=std::ceil((ymax+pad)/step)*step; gt[5]=-step;
+            const double cols=std::ceil((xmax+pad-gt[0])/step),rows=std::ceil((gt[3]-ymin+pad)/step);
+            check(cols>0&&rows>0&&cols*rows<=85000000,"输出格网超出 8500 万像元预算，请增大方位向多视数");
+            w=int(cols);h=int(rows);
+            if(policy=="utm"&&!dem.isEmpty()){
+                auto src=openRaster(dem);
+                double a[6];
+                if(src->GetSpatialRef()&&src->GetGeoTransform(a)==CE_None&&src->GetSpatialRef()->IsSame(&crs)&&
+                   std::abs(a[1]-step)<1e-6&&std::abs(a[5]+step)<1e-6&&a[2]==0&&a[4]==0&&
+                   a[0]<=xmin&&a[3]>=ymax&&a[0]+step*src->GetRasterXSize()>=xmax&&
+                   a[3]-step*src->GetRasterYSize()<=ymin&&src->GetRasterXSize()<2*w&&src->GetRasterYSize()<2*h){
+                    std::copy(a,a+6,gt);w=src->GetRasterXSize();h=src->GetRasterYSize();snapped=true;
+                }
+            }
         }
         limit();
+        QJsonArray affine;for(double value:gt)affine.append(value);
+        gridReport={{"policy",policy},{"requestedMode",params.gridMode},{"epsg",epsg},{"points",footprint.count},
+            {"west",footprint.west},{"east",footprint.east},{"south",footprint.south},{"north",footprint.north},
+            {"crossesZones",crosses},{"reference",reference},{"pixelRegistration",pixelRegistration},{"width",w},{"height",h},{"wkt",area.declaration.nativeWkt},
+            {"geoTransform",affine},{"geotransform",affine},{"autoSnappedToDEM",snapped},
+            {"outsideAreaPoints",outside},{"restrictArea",restrictArea}};
+        if(policy=="utm")gridReport["centralMeridianDeg"]=zone*6-183;
+        if(policy=="local"){
+            gridReport["centralMeridianDeg"]=meridian;
+            gridReport["maxSampledScaleError"]=maxDistortion;
+        }
+        if(dem.isEmpty())return;
         terrain=std::make_unique<TerrainGrid>();
         if(!terrain->open(dem,profile,&crs)){
             if(terrain->coverage()["status"]=="disjoint")throw std::runtime_error("改正格网与 DEM 采样范围不相交，请更换格网");

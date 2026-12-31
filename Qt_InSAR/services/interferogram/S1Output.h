@@ -1,6 +1,8 @@
 #include "domain/Version.h"
 #pragma once
 #include "S1Radar.h"
+#include "MapPreflight.h"
+#include "domain/spatial/InheritedGrid.h"
 #include "algorithms/GoldsteinFilter.h"
 #include "domain/params/InterferogramParams.h"
 #include <QDir>
@@ -15,6 +17,8 @@ inline DS create(const QString& file,int w,int h,GDALDataType type,Map* map,int 
     check(drv,"Missing GeoTIFF driver");
     DS dst(drv->Create(file.toUtf8().constData(),w,h,bands,type,nullptr),GDALClose);
     check(bool(dst),"Cannot create interferogram output");
+    if(map && map->gridReport["pixelRegistration"]=="Point")
+        check(dst->SetMetadataItem("AREA_OR_POINT","Point")==CE_None,"Cannot write pixel registration");
     if(map)check(dst->SetSpatialRef(&map->crs)==CE_None && dst->SetGeoTransform(map->gt)==CE_None,"Cannot write map grid");
     if(bands==1)check(dst->GetRasterBand(1)->SetNoDataValue(type==GDT_Float32?-9999:0)==CE_None,"Cannot set NoData");
     return dst;
@@ -85,13 +89,13 @@ inline int geocode(const Grid& g,Map& map,const Products& data,const std::vector
         std::fill(index.begin(),index.end(),0);
         if(j%32==0)progress(100*j/h,"Range-Doppler");
         for(int i=0;i<w;++i){
-            x[i]=map.gt[0]+(i+0.5)*map.gt[1];y[i]=map.gt[3]+(j+0.5)*map.gt[5];
+            map.center(i,j,x[i],y[i]);
             z[i]=0;
             have[i]=within[i]&&(!map.terrain || map.terrain->mapHeight(x[i],y[i],z[i]));
             if(!have[i])z[i]=0;
         }
         check(!map.terrain || !map.terrain->failed(),"DEM tile read failed");
-        check(map.toEarth.ptr->Transform(w,x.data(),y.data(),z.data(),earthOk.data()),"UTM to ECEF failed");
+        check(map.toEarth.ptr->Transform(w,x.data(),y.data(),z.data(),earthOk.data()),"Map to ECEF failed");
         for(int i=0;i<w;++i) {
             double t=g.seconds(g.h*g.ay*0.5),r=0;
             ox[i]=oy[i]=0;
@@ -153,7 +157,7 @@ inline void saveReport(const QString& file,const QJsonObject& root) {
     auto bytes=QJsonDocument(root).toJson();
     check(out.open(QIODevice::WriteOnly) && out.write(bytes)==bytes.size() && out.commit(),"Cannot write geometry report");
 }
-inline QJsonObject process(std::vector<Scene> scenes,const QString& pol,const QString& dir,
+inline QJsonObject process(std::vector<Scene> scenes,const std::vector<Scene>& gridScenes,const QString& pol,const QString& dir,
                             QsarProduct& out,const InterferogramParams& params,const Progress& progress){
     std::sort(scenes.begin(),scenes.end(),[](const Scene& a,const Scene& b){return a.sw<b.sw;});
 #if !__has_include(<fftw3.h>)
@@ -166,8 +170,16 @@ inline QJsonObject process(std::vector<Scene> scenes,const QString& pol,const QS
     check(!params.enableDifferential || (params.enableFlatEarth && !params.demPath.isEmpty()),
           "Differential mode requires flat-earth removal and an ellipsoidal DEM");
     check(!params.enableFlatEarth || g.slave.times.size()>=2,"Missing secondary orbit in registered QSAR");
-    Map map;map.init(scenes,20.*g.ay,params.demPath,params.terrainProfile);
-    progress(0,QStringLiteral("UTM 自动分带 EPSG:%1 · %2 个定位点通过范围检查").arg(map.epsg).arg(map.footprint.count));
+    check(params.demPath.isEmpty()||params.terrainProfile.ready(),"请先在 DEM / DSM 中确认高程单位、垂直基准及改正格网");
+    Map map;map.init(gridScenes,20.*g.ay,params.demPath,params.terrainProfile,params);
+    map.gridReport["mode"]=params.gridMode;
+    progress(0,QStringLiteral("输出格网 %1 · %2 · %3 × %4 · %5 个定位点")
+        .arg(map.gridReport["policy"].toString()).arg(map.epsg?QString("EPSG:%1").arg(map.epsg):QStringLiteral("自定义 CRS"))
+        .arg(map.w).arg(map.h).arg(map.footprint.count));
+    auto preflight=heightPreflight(map,params.demPath);
+    if(map.terrain)progress(0,QStringLiteral("DEM 抽检 %1/%2 · %3 · %4")
+        .arg(preflight["usable"].toInt()).arg(preflight["samples"].toInt()).arg(preflight["conversion"].toString())
+        .arg(preflight["status"]=="sampled"?QStringLiteral("抽检通过"):QStringLiteral("覆盖待核验，缺失高程不参与计算")));
     const QString diag="diagnostics/S1_"+pol;
     check(QDir(dir).mkpath("diagnostics"),"Cannot create diagnostics");
     Reference ref{g,map,params.enableFlatEarth,params.enableDifferential};
@@ -254,6 +266,13 @@ inline QJsonObject process(std::vector<Scene> scenes,const QString& pol,const QS
     MapStats stats;
     const int valid=geocode(g,map,products,filtered,dir+"/"+geo,params.enableVisualization,stats,
         [&](int pct,QString what){progress(80+pct/5,what);},ref);
+    QStringList written{"_validity","_radar_index","_radar_offset","_coherence","_wrapped_phase","_corr"};
+    if(ref.terrain)written<<"_topo_before_rad"<<"_topo_after_rad";
+    if(params.enableVisualization)written<<"_color";
+    for(const auto& suffix:written){
+        auto ds=openRaster(dir+"/"+geo+suffix+".tif");
+        spatial::inheritedGrid(ds.get(),map.gridReport);
+    }
     auto band=[&](QString name,QString type,bool visible,bool projected=true){
         QsarBand b;b.subSwath="IW";b.polarization=pol;b.layerType=type;b.file=name;b.defaultVisible=visible;
         b.width=projected?map.w:g.w;b.height=projected?map.h:g.h;
@@ -279,12 +298,15 @@ inline QJsonObject process(std::vector<Scene> scenes,const QString& pol,const QS
         {"firstRangeM",g.r0},{"fullResRangeSpacingM",g.dr},{"fullResLineSec",g.dt},
         {"phaseReference",params.enableDifferential?"DEM":params.enableFlatEarth?"ellipsoid":"none"},
         {"terrainGeocoding",bool(map.terrain)},{"epsg",map.epsg},{"mapWidth",map.w},{"mapHeight",map.h},
-        {"geotransform",QJsonArray{map.gt[0],map.gt[1],0,map.gt[3],0,map.gt[5]}},
+        {"geotransform",QJsonArray{map.gt[0],map.gt[1],map.gt[2],map.gt[3],map.gt[4],map.gt[5]}},
         {"validMapPixels",valid},{"meanRadarCoherence",products.mean},{"validRadarCells",products.valid}};
     record["coordinateChain"]=QJsonObject{{"ecef","EPSG:4978 m"},{"geographic","WGS84 longitude,latitude degrees"},
-        {"height","ellipsoidal m"},{"angles","radians in trigonometry"},{"gridSource","SAR geolocation grid"},
+        {"height","ellipsoidal m"},{"angles","radians in trigonometry"},{"gridSource",map.gridReport["policy"]},
         {"lookup","1-based row-major, 0 invalid"}};
-    record["utmSelection"]=map.footprint.report(map.epsg);
+    record["outputGrid"]=map.gridReport;
+    record["verifiedGridCount"]=written.size();
+    record["demPreflight"]=preflight;
+    if(map.gridReport["policy"]=="utm")record["utmSelection"]=map.footprint.report(map.epsg);
     record["radarLookup"]=geo+"_radar_index.tif";
     if(!params.prefilter){record["filter"]="none";record.remove("filterAlpha");record.remove("filterWindow");}
     record["offsetScale"]=32768;record["radarOffset"]=geo+"_radar_offset.tif";
