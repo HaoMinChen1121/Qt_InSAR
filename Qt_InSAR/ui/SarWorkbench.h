@@ -114,7 +114,13 @@ class Workbench:public QDialog {
         hint->setText("正在读取可见范围…");
         loader.setFuture(QtConcurrent::run([s=sources,r=region,sz]{return loadFrame(s,r,sz);}));
     }
+    QRect roi;
+    QLine section;
+    QString reference;
+    void clearMarks(){roi={};section={};view->update();}
     void select(){
+        auto path=box[0]->currentData().toString();
+        if(path!=reference){clearMarks();reference=path;}
         drag=-1;hover={-1,-1};status->clear();images.clear();frame={};sources.clear();++revision;view->update();
         int count=layoutMode()==0?1:layoutMode()==2?4:2;
         swipe->setEnabled(layoutMode()==3||layoutMode()==4);
@@ -179,9 +185,40 @@ class Workbench:public QDialog {
             auto label=panel(i).adjusted(5,5,-5,0);label.setHeight(23);
             p.fillRect(label,QColor(0,0,0,160));p.setPen(Qt::white);
             p.drawText(label,Qt::AlignVCenter,layoutMode()>=3?mode->currentText():QString(QChar('A'+i))+"  "+sources[i].name);
-            if(drag==i&&tool->currentIndex()){
-                p.setPen(QPen(Qt::yellow,2));
-                if(tool->currentIndex()==1)p.drawRect(QRect(from,to).normalized());else p.drawLine(from,to);
+            // Store locations on the A grid. ROI corners are pixel edges, profile endpoints are pixel centres.
+            p.setClipRect(t,Qt::IntersectClip);
+            p.setRenderHint(QPainter::Antialiasing);
+            auto mapPoint=[&](double x,double y){
+                return QPointF(t.x()+(x-region.x())*t.width()/region.width(),
+                               t.y()+(y-region.y())*t.height()/region.height());
+            };
+            QRect boxRect=roi;
+            QLine line=section;
+            if(drag>=0&&tool->currentIndex()){
+                auto a=pixel(from,drag),b=pixel(to,drag);
+                if(tool->currentIndex()==1)
+                    boxRect=QRect(std::min(a.x(),b.x()),std::min(a.y(),b.y()),std::abs(a.x()-b.x())+1,std::abs(a.y()-b.y())+1);
+                else line=QLine(a,b);
+            }
+            if(boxRect.isValid()){
+                QRectF rect(mapPoint(boxRect.left(),boxRect.top()),mapPoint(boxRect.right()+1.,boxRect.bottom()+1.));
+                p.fillRect(rect,QColor(255,210,0,32));
+                p.setPen(QPen(Qt::black,4));p.drawRect(rect);
+                p.setPen(QPen(QColor("#ffd400"),2));p.drawRect(rect);
+                if(rect.width()<6||rect.height()<6)p.drawEllipse(rect.center(),5,5);
+            }
+            if(!line.isNull()){
+                auto a=mapPoint(line.x1()+.5,line.y1()+.5),b=mapPoint(line.x2()+.5,line.y2()+.5);
+                QColor ink("#00ffb3");
+                p.setPen(QPen(Qt::black,5));p.drawLine(a,b);
+                p.setPen(QPen(ink,2));p.drawLine(a,b);
+                p.setPen(QPen(Qt::black,1));p.setBrush(ink);
+                p.drawEllipse(a,4,4);p.drawEllipse(b,4,4);
+                p.setPen(Qt::white);
+                for(int j=0;j<2;++j){
+                    QRectF tag((j?b:a)+QPointF(j?6:-30,-23),QSizeF(24,19));
+                    p.fillRect(tag,QColor(0,0,0,190));p.drawText(tag,Qt::AlignCenter,j?"P2":"P1");
+                }
             }
             p.restore();
         }
@@ -228,6 +265,8 @@ private:
         if((!line&&qint64(r.width())*r.height()>4000000)||(line&&std::max(r.width(),r.height())>200000)){
             hint->setText("请缩小选区，ROI 上限 400 万像元，剖面上限 20 万点");return;
         }
+        if(line)section=QLine(a,b);else roi=r;
+        view->update();
         double length=std::hypot((a.x()-b.x())*dx,(a.y()-b.y())*dy);
         auto w=new QFutureWatcher<Frame>(this);
         hint->setText("正在读取原始像元…");
@@ -277,7 +316,7 @@ private:
     }
 public:
     Workbench(QWidget* parent,QStringList paths):QDialog(parent){
-        setWindowTitle("SAR 成果对比 · RD / RTC");resize(1180,780);
+        setWindowTitle("SAR 成果对比 · RD / RTC");sizeDialog(*this,.92,.88);
         auto root=new QVBoxLayout(this);
         auto row=[&]{auto r=new QHBoxLayout;root->addLayout(r);return r;};
         auto top=row(),files=row(),bar=row();
@@ -288,6 +327,7 @@ public:
         mode->addItems({"单图","双窗","四窗","垂直卷帘","水平卷帘","B−A 线性差","B/A 比值 dB"});
         tool->addItems({"平移","ROI 统计","剖面"});
         top->addWidget(mode);top->addWidget(tool);
+        button(files,"清除标记",[this]{clearMarks();});
         button(top,"全景",[this]{if(!sources.isEmpty()){region=QRect(QPoint(),full);schedule();}});
         button(top,"视野直方图（抽样）",[this]{if(!frame.data.isEmpty()&&running==revision&&!busy)display(frame,db(),false,0,labels());});
         button(top,"背景",[this]{auto c=QColorDialog::getColor(background,this);if(c.isValid()){background=c;view->update();}});

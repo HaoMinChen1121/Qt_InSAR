@@ -1,4 +1,6 @@
 #pragma once
+#include <QScreen>
+#include <QGuiApplication>
 #include <QDialog>
 #include <QFileDialog>
 #include <QHeaderView>
@@ -16,6 +18,16 @@
 #include <limits>
 
 namespace sar74 {
+inline void sizeDialog(QDialog& d,double width,double height){
+    d.setWindowFlag(Qt::WindowMaximizeButtonHint,true);
+    auto parent=d.parentWidget();
+    auto screen=parent?QGuiApplication::screenAt(parent->mapToGlobal(parent->rect().center())):nullptr;
+    if(!screen)screen=QGuiApplication::primaryScreen();
+    if(!screen)return;
+    auto area=screen->availableGeometry();
+    d.resize(qRound(area.width()*width),qRound(area.height()*height));
+    d.move(area.center()-d.rect().center());
+}
 using Series = QVector<QVector<double>>;
 inline QString numeric(double v){return std::isfinite(v)?QString::number(v,'g',16):QString();}
 inline QString quoted(QString s){return '"'+s.replace("\"","\"\"")+'"';}
@@ -91,7 +103,7 @@ inline void present(QDialog& dialog,QVBoxLayout* layout,const QStringList& names
         }
         if(!ok||!f.commit())QMessageBox::warning(&dialog,"导出失败",f.errorString());
     });
-    dialog.resize(920,570);dialog.exec();
+    sizeDialog(dialog,.65,.63);dialog.exec();
 }
 inline void showProfile(QWidget* parent,const QStringList& names,const Series& lines,double lengthMetres,bool db){
     if(!aligned(names,lines)||!std::isfinite(lengthMetres)||lengthMetres<0){
