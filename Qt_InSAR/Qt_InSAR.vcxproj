@@ -207,6 +207,7 @@
     <QtMoc Include="services\IGeocodingService.h" />
     <QtMoc Include="services\registration\RegistrationServiceImpl.h" />
     <ClInclude Include="algorithms\Los.h" />
+    <ClInclude Include="algorithms\Los76.h" />
     <ClInclude Include="algorithms\LosProbe.h" />
     <ClInclude Include="algorithms\LosProfile.h" />
     <ClInclude Include="algorithms\ProfileStats.h" />

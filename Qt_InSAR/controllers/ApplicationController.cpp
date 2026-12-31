@@ -701,6 +701,8 @@ void ApplicationController::wireConnections()
                 if(stem.endsWith("_los_disp_mm"))layerType=tr("LOS 位移 (mm)");
                 if(stem.endsWith("_los_minus_asf_mm"))layerType=tr("本地 − ASF (mm)");
                 if(stem.endsWith("_los_reference"))layerType=tr("参考像元");
+                if(stem.endsWith("_los_cycle_candidates"))layerType=tr("疑似整周跳变");
+                if(stem.endsWith("_los_atmosphere_corrected_mm"))layerType=tr("大气改正 LOS (mm)");
                 auto classes=radarPreview::legend(name);
                 if((refMask||(!groupName.isEmpty()&&name.startsWith("S1_")))&&!classes.isEmpty()&&
                    !name.contains("_conncomp")&&!name.contains("_components")&&!isTerrain){

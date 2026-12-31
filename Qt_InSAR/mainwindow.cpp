@@ -733,6 +733,17 @@ bool MainWindow::showPhaseMetadata(const QString& path,const QString& manifest){
         auto obs=doc["observation"].toObject();
         add("主影像",obs["masterTime"]);add("辅影像",obs["slaveTime"]);
         add("波长 (m)",obs["wavelengthM"]);add("mm/rad",doc["mmPerRad"]);
+        add("参考方法",doc["referenceMethod"]);
+        const auto cycles76=doc["cycleCandidates"].toObject();
+        if(!cycles76.isEmpty()){
+            add("整周长度 (mm)",cycles76["periodMm"]);add("相邻跳变候选",cycles76["edgePixels"]);
+            if(cycles76["asfAvailable"].toBool())add("ASF 近整周候选",cycles76["asfPixels"]);
+        }
+        const auto height76=doc["heightDiagnostic"].toObject();
+        if(!height76.isEmpty()){
+            add("高程诊断",height76["status"]);add("去平面偏相关",height76["partialCorrelation"]);
+            add("高程项 (mm/km)",height76["mmPerKmHeight"]);
+        }
         add("参考相位 (rad)",doc["referenceRad"]);add("参考像元",doc["referencePixels"]);
         add("最低等级",doc["minimumGrade"]);add("连通域",doc["component"]);add("有效像元",doc["validPixels"]);
         add("覆盖率 (%)",doc["gridCoveragePercent"]);
@@ -748,7 +759,14 @@ bool MainWindow::showPhaseMetadata(const QString& path,const QString& manifest){
                 double x=roi[0].toDouble(),y=roi[1].toDouble(),u=x+roi[2].toDouble(),v=y+roi[3].toDouble();
                 if(!losFrame)losFrame=new QgsRubberBand(mMapCanvasWidget->mapCanvas(),Qgis::GeometryType::Line);
                 losFrame->setColor(QColor("#ffad00"));losFrame->setWidth(2);
-                losFrame->setToGeometry(QgsGeometry::fromPolylineXY({pt(x,y),pt(u,y),pt(u,v),pt(x,v),pt(x,y)}),crs);
+                QgsMultiPolylineXY lines76;
+                for(auto region:doc["referenceRegionsXYWH0"].toArray()){
+                    auto a=region.toArray();if(a.size()!=4)continue;
+                    double l=a[0].toDouble(),t=a[1].toDouble(),r=l+a[2].toDouble(),b=t+a[3].toDouble();
+                    lines76.append(QgsPolylineXY{pt(l,t),pt(r,t),pt(r,b),pt(l,b),pt(l,t)});
+                }
+                if(lines76.isEmpty())lines76.append(QgsPolylineXY{pt(x,y),pt(u,y),pt(u,v),pt(x,v),pt(x,y)});
+                losFrame->setToGeometry(QgsGeometry::fromMultiPolylineXY(lines76),crs);
                 losFrame->show();
             }
         }

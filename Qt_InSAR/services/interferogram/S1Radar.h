@@ -58,7 +58,8 @@ struct Reference {
     std::vector<unsigned char> spacing;
     PhaseCheck controlBefore,controlAfter;
     int retries=0,overTolerance=0,missingTests=0;
-    int refined=0,dense=0,failed=0;
+    int refined=0,dense=0,failed=0,partial76=0;
+    qint64 missingNodes76=0;
     static int stepFor(double e){return e>.30?1:e>.10?4:e>.03?8:32;}
     int segment(int x,int y)const{
         if(tiles.empty())return dx;
@@ -83,12 +84,12 @@ struct Reference {
                 const size_t k=size_t(j)*w+i;
                 const int x=i*dx,y=j*dy;
                 // Keep (11,3) out of all selection decisions.
-                constexpr int px[]={16,7,25},py[]={4,2,6};
-                double exact[3];
-                for(int z=0;z<3;++z)exact[z]=solve(x+px[z],y+py[z]);
+                constexpr int px[]={16,7,25,10,22},py[]={4,2,6,5,2};
+                double exact[5];
+                for(int z=0;z<5;++z)exact[z]=solve(x+px[z],y+py[z]);
                 auto error=[&](){
                     double maxError=0;
-                    for(int z=0;z<3;++z){
+                    for(int z=0;z<5;++z){
                         double diff=sample(topo,x+px[z],y+py[z])-exact[z];
                         if(!std::isfinite(diff))return double(NAN);
                         maxError=std::max(maxError,std::abs(diff));
@@ -98,27 +99,41 @@ struct Reference {
                 double e=error();
                 double truth=solve(x+11,y+3),original=sample(topo,x+11,y+3);
                 spacing[k]=dx;
-                if(!std::isfinite(e)){++failed;}
-                else if(e>.03){
+                if(!std::isfinite(e)&&!std::isfinite(original)&&!std::isfinite(truth)
+                    &&std::none_of(exact,exact+5,[](double v){return std::isfinite(v);})
+                    &&!std::isfinite(topo[k])&&!std::isfinite(topo[k+1])&&!std::isfinite(topo[k+w])&&!std::isfinite(topo[k+w+1])){
+                    ++failed;++missingTests;continue;
+                }
+                if(!std::isfinite(e)||e>.03){
                     const size_t start=nodes.size();
                     // Bounded refinement. Discard rejected nodes before retrying.
-                    for(int step=stepFor(e);;step=step==8?4:1){
-                        bool ok=true;
+                    bool ok=true;
+                    for(int step=std::isfinite(e)?stepFor(e):1;;step=!ok?1:(step==8?4:1)){
+                        ok=true;int missing=0;
                         int sy=std::max(1,step/4);
                         for(int v=0;v<=dy && ok;v+=sy)for(int u=0;u<=dx;u+=step){
                             double z=(u==16 && v==4)?exact[0]:solve(x+u,y+v);
-                            if(!std::isfinite(z)){ok=false;break;}
+                            if(!std::isfinite(z)){
+                                if(step!=1){ok=false;break;}
+                                ++missing; // Preserve true DEM gaps, never interpolate across them.
+                            }
                             nodes.push_back(z);
                         }
                         tiles[k]={step,start};
                         double residual=ok?error():double(NAN);
+                        if(step==1&&missing){
+                            missingNodes76+=missing;++failed;
+                            if(missing<(dx+1)*(dy+1))++partial76;
+                            spacing[k]=1;++dense;
+                            break;
+                        }
                         if(residual<=.03){
                             spacing[k]=step;++refined;
                             if(step==1)++dense;
                             break;
                         }
                         tiles[k]={};nodes.resize(start);
-                        if(!ok||step==1){++failed;break;}
+                        if(step==1){++failed;break;}
                         ++retries;
                     }
                 }
@@ -177,7 +192,7 @@ struct Reference {
         }
         return {{"adaptiveBefore",controlBefore.json()},{"adaptiveAfter",controlAfter.json()},
                 {"retryCount",retries},{"validationOver003",overTolerance},{"missingTests",missingTests},
-                {"refinedCells",refined},{"directCells",dense},{"failedRefinements",failed},
+                {"partialDenseCells",partial76},{"unresolvedDenseNodes",double(missingNodes76)},{"refinedCells",refined},{"directCells",dense},{"failedRefinements",failed},
                 {"attempted",attempted},{"flatBisection",planeCheck.json()},{"topoBisection",heightCheck.json()},{"flatInterpolation",f.json()},{"topoInterpolation",h.json()},
                 {"flatRotation",planeRotation.json()},{"topoRotation",reliefRotation.json()}};
     }

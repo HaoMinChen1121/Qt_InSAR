@@ -33,6 +33,7 @@ inline DS read(const QString& f){return DS(static_cast<GDALDataset*>(GDALOpen(f.
 inline QString legend(QString n){
     if(n.contains("_interp_reason"))return "1 双线性  2 中心无编号  3 越界  4 邻点无效  5 邻点无编号  6 跨域";
     if(n.contains("_los_reason"))return "1 无效  2 低等级  3 无域  4 其他域  5 保留";
+    if(n.contains("_los_cycle_candidates"))return "1 左邻  2 上邻  3 双向  4 ASF  5 ASF及左邻  6 ASF及上邻  7 ASF及双向";
     if(n.contains("_los_reference"))return "1 参考像元";
     if(n.contains("_reason"))return "1 无效  2 水体  3 未知  4 未过阈值  5 排除  6 保留";
     if(n.contains("_reliability"))return "1 排除  2 相干性 <0.4  3 [0.4,0.6)  4 [0.6,0.8)  5 ≥0.8";

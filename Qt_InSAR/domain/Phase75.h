@@ -86,6 +86,11 @@ inline QJsonObject inspect(QString path,QJsonObject root,int stageId){
             ensure(q["mmPerRad"].isDouble()&&std::abs(k-q["mmPerRad"].toDouble())<1e-7,"波长、时序与位移比例不符");
             ensure(q["referencePixels"].toDouble()>0&&q["referenceRad"].isDouble()&&q["component"].toInt()>0,"缺少有效参考域");
             metrics["mmPerRad"]=k;
+            for(QString key:{"referencePixels","referenceMethod","plane","alignment76","heightDiagnostic","cycleCandidates","correctedProduct","localMinusASF"})
+                if(q.contains(key))metrics[key]=q[key];
+            if(q["referenceMethod"]=="point")warnings<<"单像元参考，建议用稳定区复核";
+            if(q["cycleCandidates"].toObject()["asfPixels"].toDouble()>0)warnings<<"存在近整周 ASF 差异，请查看候选图";
+            if(q["heightDiagnostic"].toObject()["status"]=="insufficient")warnings<<"高程偏相关样本或独立变化不足";
         }
     }
     if(stageId==1){

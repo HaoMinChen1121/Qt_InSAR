@@ -165,6 +165,40 @@ inline QJsonArray pairChecks(const QStringList& files){
                 {{"verifiedBursts",verified},{"reportedBursts",n}});
             auto geom=p["azimuthGeometry"].toObject();
             auto matches=geom["burstMatches"].toArray();
+            // Audit the signed ANX residual separately from post-resampling pixel offsets.
+            if(!matches.isEmpty()){
+                double sum=0,sq=0,peak=0,jump=0,last=0;int seen76=0,worst=0;
+                for(auto item:matches){
+                    auto m=item.toObject();if(!m["valid"].toBool()||!m["residualSec"].isDouble())continue;
+                    double ms=1000*m["residualSec"].toDouble();
+                    if(seen76)jump=std::max(jump,std::abs(ms-last));
+                    if(std::abs(ms)>peak){peak=std::abs(ms);worst=m["master"].toInt()+1;}
+                    last=ms;sum+=ms;sq+=ms*ms;++seen76;
+                }
+                auto loop=p["esdLoop"].toObject();
+                auto trends=p["offsetTrends"].toObject();
+                QJsonArray gaps,weak,boundary,seamFlags;
+                QSet<int> ids,checked;
+                for(auto v:p["postBurstOffsets"].toArray()){
+                    auto r=v.toObject();int id=r["burst"].toInt();ids.insert(id);
+                    if(!r["azimuthAbsP95Px"].isDouble()||!r["rangeAbsP95Px"].isDouble())weak.append(id);
+                }
+                int expected=geom["masterBurstCount"].toInt();
+                for(int i=1;i<=expected;i++)if(!ids.contains(i))gaps.append(i);
+                for(auto v:p["postEsdSeams"].toArray()){
+                    auto r=v.toObject();int id=r["seam"].toInt();checked.insert(id);
+                    if(r["validBins"].toInt()<1||!r["absP95Rad"].isDouble()||r["absP95Rad"].toDouble()>=.6||r["circularStdRad"].toDouble()>=.5)seamFlags.append(id);
+                }
+                for(int i=1;i<expected;i++)if(!checked.contains(i))boundary.append(i);
+                bool timing=loop["timingWarning"].toBool()||seen76!=expected;
+                add("时序复核",timing?"warn":"pass",channel+" ANX 匹配与 ESD 时序",
+                    {{"meanMs",sum/std::max(1,seen76)},{"rmsMs",std::sqrt(sq/std::max(1,seen76))},{"maxAbsMs",peak},
+                     {"maxAdjacentMs",jump},{"peakBurst1",worst},{"timingWarning",loop["timingWarning"]},{"decision",loop["decision"]}});
+                bool local=p["trendWarning"].toBool()||!seamFlags.isEmpty()||!boundary.isEmpty()||!weak.isEmpty()||!gaps.isEmpty();
+                add("局部几何与边界",local?"warn":"pass",channel+" 缺报告 "+QString::number(gaps.size())+"，抽检不足 "+QString::number(weak.size()),
+                    {{"missingBurstRows",gaps},{"weakBurstIds",weak},{"missingSeams",boundary},{"suspectSeams",seamFlags},
+                    {"trends",trends},{"firstLastVerified",expected>0&&ids.contains(1)&&ids.contains(expected)&&!weak.contains(1)&&!weak.contains(expected)}});
+            }
             auto method=geom["burstMatchMethod"].toString();
             bool consistent=matches.size()==geom["masterBurstCount"].toInt();
             int previous=-1;

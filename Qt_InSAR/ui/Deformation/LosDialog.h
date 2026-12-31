@@ -1,5 +1,6 @@
 #pragma once
 #include <QDoubleSpinBox>
+#include <QComboBox>
 #include <QHBoxLayout>
 #include "algorithms/Los.h"
 #include <QDialog>
@@ -29,6 +30,7 @@ class ReferenceView:public QWidget {
 public:
     int nx,ny;
     QRect roi;
+    QVector<QRect> saved76;
     std::function<void(QRect)> select;
     explicit ReferenceView(Raster& r):nx(r.w),ny(r.h){
         setFixedSize(QSize(nx,ny).scaled(540,470,Qt::KeepAspectRatio));
@@ -46,6 +48,8 @@ public:
     }
     void paintEvent(QPaintEvent*) override{
         QPainter p(this);p.drawImage(0,0,image);
+        p.setPen(QPen(QColor("#16e4bc"),2));
+        for(auto r:saved76)p.drawRect(QRectF(r.x()*double(width())/nx,r.y()*double(height())/ny,r.width()*double(width())/nx,r.height()*double(height())/ny));
         if(roi.isEmpty())return;
         p.setPen(QPen(QColor("#ffb020"),2));
         QRectF a(roi.x()*double(width())/nx,roi.y()*double(height())/ny,roi.width()*double(width())/nx,roi.height()*double(height())/ny);
@@ -90,6 +94,19 @@ inline QString dialog(QWidget* parent){
     };
     view->select=[&](QRect a){x.setValue(a.x()+1);y.setValue(a.y()+1);w.setValue(a.width());h.setValue(a.height());sync();};
     for(auto s:{&x,&y,&w,&h})QObject::connect(s,qOverload<int>(&QSpinBox::valueChanged),&d,sync);
+    QComboBox modes;
+    modes.addItems({"手动点或矩形","全场最大有效连通域","多矩形并集（逐个加入）","自动选取高相干低离散区"});
+    form->addRow("参考基准",&modes);
+    QPushButton append("加入当前框"),clear("清空");QLabel total("0 区");
+    auto edits=new QHBoxLayout;edits->addWidget(&append);edits->addWidget(&clear);edits->addWidget(&total);
+    form->addRow(edits);
+    QObject::connect(&modes,qOverload<int>(&QComboBox::currentIndexChanged),&d,[&](int mode){
+        view->saved76=mode==2?o.areas76:QVector<QRect>{};view->update();
+    });
+    QObject::connect(&append,&QPushButton::clicked,&d,[&]{
+        if(view->roi.isValid()){o.areas76.append(view->roi);modes.setCurrentIndex(2);view->saved76=o.areas76;view->update();total.setText(QString::number(o.areas76.size())+" 区");}
+    });
+    QObject::connect(&clear,&QPushButton::clicked,&d,[&]{o.areas76.clear();view->saved76.clear();view->update();total.setText("0 区");});
     QSpinBox grade;grade.setRange(2,5);form->addRow("最低可靠等级", &grade);
     QDoubleSpinBox limit;limit.setRange(0,100000);limit.setSpecialValueText("自动 · P2 / P98");form->addRow("对称色限 ± mm",&limit);
     o.obs=observation(o.input);
@@ -113,8 +130,13 @@ inline QString dialog(QWidget* parent){
         });
         form->addRow(name,box);
     };
-    form->addRow(new QLabel("可选对照 · 同一影像对、极化和网格，ASF 两项同时提供"));
-    path(&ap,"ASF 解缠 (rad)",false);path(&ad,"ASF LOS (m)",false);path(&out,"输出目录",true);
+    form->addRow(new QLabel("可选对照 · 同影像对及极化，ASF 两项同时提供，自动最近邻对齐"));
+    path(&ap,"ASF 解缠 (rad)",false);path(&ad,"ASF LOS (m)",false);QLineEdit dem76,delay76,coh76;
+    path(&coh76,"自动参考相干性",false);coh76.setPlaceholderText("地图 *_coherence.tif");
+    path(&dem76,"诊断 DEM (m)",false);
+    path(&delay76,"差分大气偏差 (mm)",false);
+    delay76.setPlaceholderText("可选，朝向卫星为正，扣除后另存");
+    path(&out,"输出目录",true);
     form->addRow(new QLabel("未校正大气与残余斜坡。单点参考请谨慎使用。"));
     QDialogButtonBox buttons(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
     buttons.button(QDialogButtonBox::Ok)->setText("计算 LOS");
@@ -124,9 +146,9 @@ inline QString dialog(QWidget* parent){
     while(d.exec()){
         try{
             ensure(confirm.isChecked(),"请确认相位物理约定");
-            o.roi=view->roi;o.grade=grade.value();o.limit=limit.value();o.output=out.text().trimmed();
-            o.asfPhase=ap.text();o.asfLos=ad.text();
-            ensure(!o.output.isEmpty()&&o.roi.isValid(),"请选择参考点或矩形，并指定输出目录");
+            o.mode76=modes.currentIndex();o.coherence76=coh76.text().trimmed();o.roi=view->roi;o.grade=grade.value();o.limit=limit.value();o.output=out.text().trimmed();
+            o.dem76=dem76.text().trimmed();o.delay76=delay76.text().trimmed();o.asfPhase=ap.text();o.asfLos=ad.text();
+            ensure(!o.output.isEmpty()&&(o.mode76||o.roi.isValid()),"请选择参考点或矩形，并指定输出目录");
             o.obs["masterTime"]=m.text().trimmed();o.obs["slaveTime"]=s.text().trimmed();
             o.obs["wavelengthM"]=wave.text().toDouble();
             if(!known||!wave.isReadOnly()||!m.isReadOnly()||!s.isReadOnly())o.obs["origin"]="manual confirmation";
