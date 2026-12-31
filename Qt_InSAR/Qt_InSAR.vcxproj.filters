@@ -412,6 +412,9 @@
     <ClInclude Include="ui\RdRgb.h"><Filter>ui</Filter></ClInclude>
     <ClInclude Include="ui\SarPlots.h"><Filter>ui</Filter></ClInclude>
     <ClInclude Include="ui\SarWorkbench.h"><Filter>ui</Filter></ClInclude>
+    <ClInclude Include="ui\SarObjects.h"><Filter>ui</Filter></ClInclude>
+    <ClInclude Include="ui\SarMapMarks.h"><Filter>ui</Filter></ClInclude>
+    <ClInclude Include="ui\SarAnalysis.inc"><Filter>ui</Filter></ClInclude>
   </ItemGroup>
   <!-- ui\BurstExtract -->
   <ItemGroup>

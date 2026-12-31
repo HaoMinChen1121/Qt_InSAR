@@ -1,5 +1,5 @@
 #include "ui/RdMetadata.h"
-#include "ui/SarWorkbench.h"
+#include "ui/SarMapMarks.h"
 #include <QTreeWidgetItemIterator>
 #include <cmath>
 #include "domain/spatial/ProjectState.h"
@@ -439,6 +439,7 @@ void ApplicationController::wireConnections()
     connect(layerPanel,&LayerPanel::layerVisibilityChanged,this,[tabs](QString,bool on){if(tabs&&on)tabs->setCurrentIndex(0);});
     if(auto action=mMainWindow->findChild<QAction*>("actSarCompare"))
         connect(action,&QAction::triggered,this,[this](){
+            if(mSarWindow){mSarWindow->show();mSarWindow->raise();mSarWindow->activateWindow();return;}
             QStringList paths;
             for(auto layer:QgsProject::instance()->mapLayers()){
                 if(!qobject_cast<QgsRasterLayer*>(layer)||layer->customProperty("rdPol").toString().isEmpty())continue;
@@ -451,6 +452,11 @@ void ApplicationController::wireConnections()
             paths.sort(Qt::CaseInsensitive);
             auto workbench=new sar74::Workbench(mMainWindow,paths);
             workbench->setAttribute(Qt::WA_DeleteOnClose);
+            mSarWindow=workbench;
+            workbench->restore(mSarState);
+            auto overlay=new sar74::MapMarks(mMainWindow->mapCanvasWidget()->mapCanvas(),workbench);
+            workbench->onChange([workbench,overlay]{overlay->refresh();});
+            connect(workbench,&QDialog::finished,this,[this,workbench](int){mSarState=workbench->state();mSarWindow=nullptr;});
             workbench->show();
         });
     if(auto action=mMainWindow->findChild<QAction*>("actRdLinear"))
@@ -1611,6 +1617,7 @@ void ApplicationController::saveSpatialProject(){
             if(QFileInfo(f).isFile()&&!s.files.contains(f))s.files.prepend(QFileInfo(f).absoluteFilePath());
         }
         if(!s.backscatterRefs.isEmpty()&&s.files.isEmpty()&&!mViewPolicy.initialized){s.project.clear();s.canvas.clear();}
+        s.sarAnalysis=mSarWindow?mSarWindow->state():mSarState;
         s.save(path);
         mMainWindow->statusBar()->showMessage(tr("空间工程已保存，引用 %1 个文件").arg(s.files.size()+s.backscatterRefs.size()),5000);
     }catch(const std::exception& e){QMessageBox::warning(mMainWindow,tr("保存失败"),QString::fromUtf8(e.what()));}
@@ -1637,6 +1644,10 @@ void ApplicationController::openSpatialProject(){
         }
         if(!applyView(spatial::ViewCommand::Canvas,v)||!applyView(spatial::ViewCommand::Project,p))return;
         if(s.following&&!applyView(spatial::ViewCommand::Follow,p))return;
+        if(!s.sarAnalysis.isEmpty()){
+            mSarState=s.sarAnalysis;
+            if(mSarWindow)mSarWindow->restore(mSarState);
+        }
         QSet<QString> loaded;
         for(auto l:QgsProject::instance()->mapLayers())
             loaded.insert(QFileInfo(l->customProperty("projectSource",l->source()).toString()).canonicalFilePath());

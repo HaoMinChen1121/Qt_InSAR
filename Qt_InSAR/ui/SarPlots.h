@@ -37,12 +37,13 @@ inline bool aligned(const QStringList& names,const Series& data){
     return true;
 }
 inline QColor lineColor(int i){return QColor::fromHsv((210+137*i)%360,210,178);}
-class Plot final : public QWidget {
+class Plot : public QWidget {
 public:
     Series values;
     double x0=0,x1=1,y0=0,y1=1;
     QString xLabel,yLabel;
     bool histogram=false;
+    Series distances;double cursor=-1;
     explicit Plot(QWidget* parent):QWidget(parent){setMinimumSize(520,260);}
     void paintEvent(QPaintEvent*)override{
         QPainter p(this);p.fillRect(rect(),Qt::white);
@@ -66,7 +67,7 @@ public:
             p.setPen(QPen(lineColor(i),1.6));
             for(int j=0;j<s.size();++j){
                 if(!std::isfinite(s[j])){connected=false;continue;}
-                double x=r.left()+r.width()*(histogram?(j+.5)/s.size():double(j)/std::max(1,int(s.size())-1));
+                double x=r.left()+r.width()*(distances.size()>i?distances[i][j]/x1:histogram?(j+.5)/s.size():double(j)/std::max(1,int(s.size())-1));
                 double y=r.bottom()-r.height()*(s[j]-y0)/(y1-y0);
                 if(connected)path.lineTo(x,y);
                 else{path.moveTo(x,y);p.drawPoint(QPointF(x,y));}
@@ -74,6 +75,7 @@ public:
             }
             p.drawPath(path);
         }
+        if(cursor>=0&&x1>0){double x=r.left()+cursor*r.width()/x1;p.setPen(Qt::darkGreen);p.drawLine(QPointF(x,r.top()),QPointF(x,r.bottom()));p.drawText(QPointF(x-25,20),QString::number(cursor,'f',1)+" m");}
     }
 };
 template<class Writer>

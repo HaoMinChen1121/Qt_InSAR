@@ -1,4 +1,7 @@
 #pragma once
+#include <QInputDialog>
+#include <QSplitter>
+#include "SarObjects.h"
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QSlider>
@@ -114,13 +117,10 @@ class Workbench:public QDialog {
         hint->setText("正在读取可见范围…");
         loader.setFuture(QtConcurrent::run([s=sources,r=region,sz]{return loadFrame(s,r,sz);}));
     }
-    QRect roi;
-    QLine section;
-    QString reference;
-    void clearMarks(){roi={};section={};view->update();}
+#include "SarAnalysis.inc"
     void select(){
         auto path=box[0]->currentData().toString();
-        if(path!=reference){clearMarks();reference=path;}
+        invalidate();
         drag=-1;hover={-1,-1};status->clear();images.clear();frame={};sources.clear();++revision;view->update();
         int count=layoutMode()==0?1:layoutMode()==2?4:2;
         swipe->setEnabled(layoutMode()==3||layoutMode()==4);
@@ -132,8 +132,16 @@ class Workbench:public QDialog {
                 Source src;src.path=box[i]->currentData().toString();src.name=box[i]->currentText();sources.append(src);
             }
             full=validate(sources,dx,dy);
-            region=QRect(QPoint(),full);schedule();
-        }catch(const std::exception& e){sources.clear();hint->setText(QString::fromUtf8(e.what()));}
+            region=QRect(QPoint(),full);
+            if(path!=reference){
+                reference=path;marks.clear();
+                for(auto v:archive.value(path).toArray()){
+                    auto m=Mark::parse(v.toObject(),full);if(!m.points.isEmpty())marks<<m;
+                }
+                sync(0);
+            }else if(notify)notify();
+            schedule();
+        }catch(const std::exception& e){sources.clear();if(notify)notify();hint->setText(QString::fromUtf8(e.what()));}
     }
     void render(bool automatic){
         if(frame.data.isEmpty()||sources.size()!=frame.data.size())return;
@@ -192,34 +200,35 @@ class Workbench:public QDialog {
                 return QPointF(t.x()+(x-region.x())*t.width()/region.width(),
                                t.y()+(y-region.y())*t.height()/region.height());
             };
-            QRect boxRect=roi;
-            QLine line=section;
-            if(drag>=0&&tool->currentIndex()){
-                auto a=pixel(from,drag),b=pixel(to,drag);
-                if(tool->currentIndex()==1)
-                    boxRect=QRect(std::min(a.x(),b.x()),std::min(a.y(),b.y()),std::abs(a.x()-b.x())+1,std::abs(a.y()-b.y())+1);
-                else line=QLine(a,b);
-            }
-            if(boxRect.isValid()){
-                QRectF rect(mapPoint(boxRect.left(),boxRect.top()),mapPoint(boxRect.right()+1.,boxRect.bottom()+1.));
-                p.fillRect(rect,QColor(255,210,0,32));
-                p.setPen(QPen(Qt::black,4));p.drawRect(rect);
-                p.setPen(QPen(QColor("#ffd400"),2));p.drawRect(rect);
-                if(rect.width()<6||rect.height()<6)p.drawEllipse(rect.center(),5,5);
-            }
-            if(!line.isNull()){
-                auto a=mapPoint(line.x1()+.5,line.y1()+.5),b=mapPoint(line.x2()+.5,line.y2()+.5);
-                QColor ink("#00ffb3");
-                p.setPen(QPen(Qt::black,5));p.drawLine(a,b);
-                p.setPen(QPen(ink,2));p.drawLine(a,b);
-                p.setPen(QPen(Qt::black,1));p.setBrush(ink);
-                p.drawEllipse(a,4,4);p.drawEllipse(b,4,4);
-                p.setPen(Qt::white);
-                for(int j=0;j<2;++j){
-                    QRectF tag((j?b:a)+QPointF(j?6:-30,-23),QSizeF(24,19));
-                    p.fillRect(tag,QColor(0,0,0,190));p.drawText(tag,Qt::AlignCenter,j?"P2":"P1");
+            auto paintMark=[&](const Mark& m,bool selected){
+                if(!m.visible||m.points.isEmpty())return;
+                auto center=[&](QPoint u){return mapPoint(u.x()+.5,u.y()+.5);};
+                QPainterPath path;
+                if(m.area){
+                    auto r=m.bounds();QRectF rect(mapPoint(r.x(),r.y()),mapPoint(r.right()+1.,r.bottom()+1.));
+                    path.addRect(rect);auto c=m.color;c.setAlpha(35);p.fillRect(rect,c);
+                }else{
+                    path.moveTo(center(m.points.first()));for(auto u:m.points)path.lineTo(center(u));
                 }
+                p.setPen(QPen(Qt::black,selected?5:4));p.drawPath(path);
+                p.setPen(QPen(m.color,selected?3:2));p.drawPath(path);
+                p.setBrush(m.color);p.setPen(Qt::black);
+                for(auto u:m.points)p.drawEllipse(center(u),4,4);
+                auto tag=[&](QPoint u,QString text){
+                    auto pt=center(u);QRectF r(pt.x()+5,pt.y()-23,p.fontMetrics().horizontalAdvance(text)+10,21);
+                    p.fillRect(r,QColor(0,0,0,205));p.setPen(Qt::white);p.drawText(r,Qt::AlignCenter,text);
+                };
+                tag(m.points.first(),m.name+(m.area?"":" P1"));
+                if(!m.area&&m.points.size()>1)tag(m.points.last(),"P"+QString::number(m.points.size()));
+                p.setBrush(Qt::NoBrush);
+            };
+            for(int j=0;j<marks.size();++j)paintMark(marks[j],objects->currentIndex()==j);
+            if(!draft.isEmpty()){
+                auto pts=draft;if(region.contains(hover))pts<<hover;
+                paintMark({"折线",Qt::cyan,false,true,pts},true);
             }
+            if(drag>=0&&tool->currentIndex()>=1&&tool->currentIndex()<=2)
+                paintMark({"绘制",Qt::yellow,tool->currentIndex()==1,true,{pixel(from,drag),pixel(to,drag)}},true);
             p.restore();
         }
     }
@@ -258,22 +267,24 @@ public:
         return f;
     }
 private:
-    void analyze(QPoint a,QPoint b){
-        bool line=tool->currentIndex()==2;
-        QRect r(QPoint(std::min(a.x(),b.x()),std::min(a.y(),b.y())),QSize(std::abs(a.x()-b.x())+1,std::abs(a.y()-b.y())+1));
-        if(line&&a==b){hint->setText("请拖出一条剖面线");return;}
-        if((!line&&qint64(r.width())*r.height()>4000000)||(line&&std::max(r.width(),r.height())>200000)){
-            hint->setText("请缩小选区，ROI 上限 400 万像元，剖面上限 20 万点");return;
+    void finish(QPoint a,QPoint b){
+        int action=tool->currentIndex();
+        if(action<=2){submit({a,b},action==1);return;}
+        if(action==3){
+            if(draft.isEmpty()||draft.last()!=b)draft<<b;
+            hint->setText("逐点单击，点击完成折线进行采样");return;
         }
-        if(line)section=QLine(a,b);else roi=r;
-        view->update();
-        double length=std::hypot((a.x()-b.x())*dx,(a.y()-b.y())*dy);
-        auto w=new QFutureWatcher<Frame>(this);
-        hint->setText("正在读取原始像元…");
-        connect(w,&QFutureWatcher<Frame>::finished,this,[this,w,line,length,n=labels(),d=db()]{
-            auto f=w->result();w->deleteLater();hint->clear();display(f,d,line,length,n);
-        });
-        w->setFuture(QtConcurrent::run([s=sources,line,a,b,r]{return line?profile(s,a,b):loadFrame(s,r,r.size());}));
+        int i=objects->currentIndex();if(i<0||!marks[i].visible)return;
+        auto m=marks[i];
+        if(action==4){for(auto &v:m.points)v+=b-a;}
+        else{
+            auto dist=[a](QPoint u){return std::hypot(double(u.x()-a.x()),double(u.y()-a.y()));};
+            auto it=std::min_element(m.points.begin(),m.points.end(),[&](QPoint u,QPoint v){return dist(u)<dist(v);});
+            *it=b;
+        }
+        for(auto v:m.points)if(!QRect(QPoint(),full).contains(v)){hint->setText("移动超出影像边界");return;}
+        if(!m.error().isEmpty()){hint->setText(m.error());return;}
+        marks[i]=m;sync(i);hint->setText("已更新位置，可点击重算");
     }
     void pointer(QPoint pos,int e){
         if(sources.isEmpty())return;
@@ -281,7 +292,7 @@ private:
         if(k<0)for(int j=0;j<panes();++j)if(target(j).contains(pos)){k=j;break;}
         if(k<0){hover={-1,-1};view->update();status->clear();return;}
         auto t=target(k);
-        hover=pixel(pos,k);query.start(85);
+        hover=pixel(pos,k);query.start(85);if(e==0&&chartBox->isVisible())chart->nearest(hover);
         if(e==1){drag=k;from=to=pos;startRegion=region;}
         if(e>=3){
             drag=-1;
@@ -292,7 +303,7 @@ private:
             to={std::clamp(pos.x(),t.left(),t.right()),std::clamp(pos.y(),t.top(),t.bottom())};
             if(!tool->currentIndex())region=startRegion.translated(qRound((from.x()-pos.x())*double(region.width())/t.width()),
                 qRound((from.y()-pos.y())*double(region.height())/t.height()));
-            if(e==2){drag=-1;if(tool->currentIndex())analyze(pixel(from,k),pixel(to,k));}
+            if(e==2){drag=-1;if(tool->currentIndex())finish(pixel(from,k),pixel(to,k));}
         }
         if(e>=3||(!tool->currentIndex()&&(drag>=0||e==2))){
             region.moveTo(std::clamp(region.x(),0,full.width()-region.width()),std::clamp(region.y(),0,full.height()-region.height()));
@@ -325,7 +336,7 @@ public:
         };
         button(top,"添加线性功率",[this]{auto f=QFileDialog::getOpenFileNames(this,"选择线性功率 GeoTIFF",{},"GeoTIFF (*.tif *.tiff)");if(!f.isEmpty())add(f);});
         mode->addItems({"单图","双窗","四窗","垂直卷帘","水平卷帘","B−A 线性差","B/A 比值 dB"});
-        tool->addItems({"平移","ROI 统计","剖面"});
+        tool->addItems({"平移","ROI 统计","剖面","折线剖面","移动所选","编辑节点"});
         top->addWidget(mode);top->addWidget(tool);
         button(files,"清除标记",[this]{clearMarks();});
         button(top,"全景",[this]{if(!sources.isEmpty()){region=QRect(QPoint(),full);schedule();}});
@@ -351,11 +362,79 @@ public:
         gamma->setRange(.05,10);gamma->setSingleStep(.1);gamma->setValue(1);
         span->setMinimum(.00000001);span->setValue(.2);
         button(bar,"应用",[this]{stretch->setCurrentIndex(2);render(false);});
-        root->addWidget(view,1);root->addWidget(hint);root->addWidget(status);
+                auto actions=row();
+        actions->addWidget(new QLabel("分析对象"));objects->setMinimumWidth(130);actions->addWidget(objects,1);
+        auto edit=[this](auto fn){
+            int i=objects->currentIndex();if(i<0)return;
+            auto m=marks[i];fn(m);marks[i]=m;sync(i);
+        };
+        button(actions,"完成折线",[this]{submit(draft,false);});
+        button(actions,"撤回节点",[this]{if(!draft.isEmpty())draft.removeLast();view->update();});
+        button(actions,"重算",[this]{int i=objects->currentIndex();if(i>=0)analyzeSet({marks[i]});});
+        button(actions,"改名",[this,edit]{edit([this](Mark& m){
+            auto s=QInputDialog::getText(this,"对象名称","名称",QLineEdit::Normal,m.name).trimmed();
+            if(!s.isEmpty())m.name=s.left(48);
+        });});
+        button(actions,"颜色",[this,edit]{edit([this](Mark& m){auto c=QColorDialog::getColor(m.color,this);if(c.isValid())m.color=c;});});
+        button(actions,"显隐",[edit]{edit([](Mark& m){m.visible=!m.visible;});});
+        button(actions,"删除",[this]{int i=objects->currentIndex();if(i>=0){marks.removeAt(i);sync(i);}});
+        for(bool area:{false,true})button(actions,area?"可见 ROI 汇总":"可见剖面叠加",[this,area]{
+            QVector<Mark> group;for(auto &m:marks)if(m.visible&&m.area==area)group<<m;analyzeSet(group);
+        });
+        for(bool save:{true,false})button(actions,save?"保存分析":"加载分析",[this,save]{
+            auto path=save?QFileDialog::getSaveFileName(this,"保存分析",{},"JSON (*.json)"):QFileDialog::getOpenFileName(this,"加载分析",{},"JSON (*.json)");
+            if(path.isEmpty())return;
+            if(save){
+                QSaveFile f(path);auto bytes=QJsonDocument(state()).toJson();
+                if(!f.open(QIODevice::WriteOnly)||f.write(bytes)!=bytes.size()||!f.commit())hint->setText("保存失败");
+            }else{
+                QFile f(path);if(!f.open(QIODevice::ReadOnly)||f.size()>8388608){hint->setText("读取失败或超过 8 MB");return;}
+                auto o=QJsonDocument::fromJson(f.readAll()).object();
+                if(!o["objects"].isObject()||o["files"].toArray().size()!=4){hint->setText("分析文件格式错误");return;}
+                restore(o);
+            }
+        });
+        connect(tool,change,this,[this]{draft.clear();drag=-1;view->update();});
+        connect(objects,change,this,[this]{view->update();});
+        view->setMinimumHeight(135);auto split=new QSplitter(Qt::Vertical);split->addWidget(view);split->addWidget(chartBox);
+        root->addWidget(split,1);
+        auto chartLayout=new QVBoxLayout(chartBox);chartLayout->setContentsMargins(0,0,0,0);
+        auto controls=new QHBoxLayout;chartLayout->addLayout(controls);
+        controls->addWidget(new QLabel("联动剖面"));controls->addWidget(focusLine);
+        connect(focusLine,change,this,[this](int i){chart->active=i;});
+        chart->locate=[this](QPoint p){
+            if(!region.contains(p)){
+                region.moveCenter(p);region.moveTo(std::clamp(region.x(),0,full.width()-region.width()),std::clamp(region.y(),0,full.height()-region.height()));schedule();
+            }
+            hover=p;view->update();query.start(60);
+        };
+        button(controls,"原值 / B−A",[this]{if(chart->bands.size()>1){chart->difference=!chart->difference;plotUpdate();}else hint->setText("差值需要两个波段");});
+        button(controls,"导出剖面 CSV",[this]{
+            auto path=QFileDialog::getSaveFileName(this,"剖面数据",{},"CSV (*.csv)");if(path.isEmpty())return;
+            QSaveFile file(path);if(!file.open(QIODevice::WriteOnly)){hint->setText(file.errorString());return;}
+            QTextStream out(&file);
+#if QT_VERSION < QT_VERSION_CHECK(6,0,0)
+            out.setCodec("UTF-8");
+#endif
+            out.setGenerateByteOrderMark(true);out<<"profile,unit,distance_m,row,col";
+            for(auto n:chart->bands)out<<','<<quoted(n);
+            out<<",B-A\n";
+            for(auto &t:chart->traces)for(int i=0;i<t.pixels.size();++i){
+                out<<quoted(t.name)<<','<<(chart->db?"dB":"linear")<<','<<numeric(t.distances[i])<<','<<t.pixels[i].y()+1<<','<<t.pixels[i].x()+1;
+                for(auto &a:t.data)out<<','<<numeric(a[i]);
+                out<<','<<(t.data.size()>1?numeric(t.data[1][i]-t.data[0][i]):QString())<<'\n';
+            }
+            out.flush();if(out.status()!=QTextStream::Ok||!file.commit())hint->setText("导出失败");
+        });
+        button(controls,"收起曲线",[this]{chartBox->hide();});
+        legend->setWordWrap(true);legend->setMaximumHeight(50);chartLayout->addWidget(legend);
+        chartLayout->addWidget(chart);chartBox->hide();
+        split->setSizes({520,260});split->setChildrenCollapsible(false);
+root->addWidget(hint);root->addWidget(status);
         view->setMouseTracking(true);view->paint=[this](QPainter& p){draw(p);};
         view->pointer=[this](QPoint p,int e){pointer(p,e);};view->resized=[this]{schedule();};
         connect(mode,change,this,[this]{span->setValue(layoutMode()==6?6:.2);select();});
-        connect(unit,change,this,[this]{stretch->setCurrentIndex(0);render(true);inspect();});
+        connect(unit,change,this,[this]{invalidate();stretch->setCurrentIndex(0);render(true);inspect();});
         connect(stretch,change,this,[this]{render(true);});
         for(auto s:{gamma,span})connect(s,&QDoubleSpinBox::editingFinished,this,[this]{render(false);});
         delay.setSingleShot(true);query.setSingleShot(true);

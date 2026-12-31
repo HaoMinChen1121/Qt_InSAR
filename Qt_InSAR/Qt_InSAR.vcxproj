@@ -283,6 +283,9 @@
     <ClInclude Include="ui\RdRgb.h" />
     <ClInclude Include="ui\SarPlots.h" />
     <ClInclude Include="ui\SarWorkbench.h" />
+    <ClInclude Include="ui\SarObjects.h" />
+    <ClInclude Include="ui\SarMapMarks.h" />
+    <ClInclude Include="ui\SarAnalysis.inc" />
     <ClInclude Include="IconManager.h" />
     <ClInclude Include="icons6528\InsarIcon.h" />
     <ClInclude Include="algorithms\RadarGeocode.h" />

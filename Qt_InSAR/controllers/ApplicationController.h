@@ -2,6 +2,9 @@
 #define APPLICATIONCONTROLLER_H
 
 #include <QObject>
+#include <QPointer>
+#include <QJsonObject>
+namespace sar74 {class Workbench;}
 #include "domain/spatial/ViewPolicy.h"
 class QgsCoordinateReferenceSystem;
 class QgsRectangle;
@@ -145,6 +148,8 @@ private:
     QString mProbeId,mProbeSource;
     std::unique_ptr<spatial::PixelProbe> mProbe;
     spatial::ViewPolicy mViewPolicy;
+    QPointer<sar74::Workbench> mSarWindow;
+    QJsonObject mSarState;
     bool mWritingProject=false;
     QToolButton *mProjectButton=nullptr,*mCanvasButton=nullptr,*mFollowButton=nullptr;
     void updateCrsLabel();
