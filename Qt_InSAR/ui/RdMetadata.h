@@ -58,6 +58,33 @@ inline QString algorithmLabel(const QJsonObject &o){
     if(id=="TIN")return "TIN · 地形三角网";
     return id.isEmpty()?QStringLiteral("旧版未标识"):id;
 }
+inline QString shortGroup(const QJsonObject &o,const QString &manifest){
+    const bool rtc=o.value("radiometricFlattening").toBool();
+    QString tag=rtc?QStringLiteral("RTC"):QStringLiteral("RD");
+    if(o.value("diagnosticOnly").toBool())tag+=" 试算";
+    else if(o.value("experimental").toBool())tag+=" 实验";
+    if(rtc&&!algorithm(o).isEmpty())tag+=" "+algorithm(o);
+    const auto folder=QFileInfo(manifest).dir().dirName();
+    return tag+" · "+folder.section('_',-1).left(8);
+}
+inline QString shortBand(const QJsonObject &b){
+    const auto type=b.value("layerType").toString();
+    QString label;
+    if(type=="rtcMask")label="质量掩膜";
+    else if(type=="localIncidenceDeg")label="LIA (°)";
+    else if(type=="projectedIncidenceDeg")label="PLIA (°)";
+    else{
+        label=b.value("polarization").toString();
+        if(type.startsWith("sigma",Qt::CaseInsensitive))label+=" σ⁰";
+        else if(type.startsWith("beta",Qt::CaseInsensitive))label+=" β⁰";
+        else if(type.startsWith("gamma",Qt::CaseInsensitive))label+=" γ⁰";
+        else label+=" "+type;
+        if(b.value("radiometricFlattening").toBool())label+=" RTC";
+        if(b.value("diagnosticOnly").toBool())label+=" 试算";
+    }
+    if(b.value("epsg").toInt()>0)label+=" · "+QString::number(b.value("epsg").toInt());
+    return label.trimmed();
+}
 inline QJsonObject read(QString path,QString manifest={}){
     QFileInfo fi(path);
     if(!fi.fileName().startsWith("RD_",Qt::CaseInsensitive)&&!fi.fileName().startsWith("RTC_")&&manifest.isEmpty())return {};

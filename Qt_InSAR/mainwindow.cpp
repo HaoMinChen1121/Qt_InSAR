@@ -275,6 +275,8 @@ void MainWindow::initUI()
     rdLinear->setToolTip(tr("勾选后所有 RD 功率图层按线性值显示，取消后恢复 dB 拉伸"));
     auto rdRgb=createAction(tr("RD 双极化 RGB"),":/icon/icon/folder-stats.svg","actRdRgb");
     rdPanel->addLargeAction(rdOpen);rdPanel->addLargeAction(rdLinear);rdPanel->addLargeAction(rdRgb);
+    auto compareSar=createAction(tr("SAR 成果对比"),":/icon/icon/folder-stats.svg","actSarCompare");
+    compareSar->setObjectName("actSarCompare");rdPanel->addLargeAction(compareSar);
     connect(rdOpen,&QAction::triggered,this,[this]{
         auto path=QFileDialog::getOpenFileName(this,tr("打开地形校正成果"),{},tr("地形校正 (terrain_corrected.qsar RD_*.tif);;QSAR (*.qsar)"));
         if(!path.isEmpty())emit mLayerPanel->layerAddRequested({path});

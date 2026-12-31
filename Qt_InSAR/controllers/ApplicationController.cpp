@@ -1,4 +1,6 @@
 #include "ui/RdMetadata.h"
+#include "ui/SarWorkbench.h"
+#include <QTreeWidgetItemIterator>
 #include <cmath>
 #include "domain/spatial/ProjectState.h"
 #include <QThreadPool>
@@ -435,6 +437,22 @@ void ApplicationController::wireConnections()
     };
     connect(layerPanel,&LayerPanel::layerSelectionChanged,this,[tabs](QString){if(tabs)tabs->setCurrentIndex(0);});
     connect(layerPanel,&LayerPanel::layerVisibilityChanged,this,[tabs](QString,bool on){if(tabs&&on)tabs->setCurrentIndex(0);});
+    if(auto action=mMainWindow->findChild<QAction*>("actSarCompare"))
+        connect(action,&QAction::triggered,this,[this](){
+            QStringList paths;
+            for(auto layer:QgsProject::instance()->mapLayers()){
+                if(!qobject_cast<QgsRasterLayer*>(layer)||layer->customProperty("rdPol").toString().isEmpty())continue;
+                const auto path=layer->customProperty("phaseReportSource").toString();
+                const QFileInfo info(path);
+                const auto ext=info.suffix().toLower();
+                if((ext=="tif"||ext=="tiff")&&info.isFile())paths<<info.absoluteFilePath();
+            }
+            paths.removeDuplicates();
+            paths.sort(Qt::CaseInsensitive);
+            auto workbench=new sar74::Workbench(mMainWindow,paths);
+            workbench->setAttribute(Qt::WA_DeleteOnClose);
+            workbench->show();
+        });
     if(auto action=mMainWindow->findChild<QAction*>("actRdLinear"))
         connect(action,&QAction::toggled,this,[canvas](bool on){
             for(auto map:QgsProject::instance()->mapLayers())
@@ -500,7 +518,12 @@ void ApplicationController::wireConnections()
                 bool maps=qsar.productType=="GRDTerrainCorrected"||qsar.productType=="ASFDiagnostics"||qsar.productType=="LOSDisplacement"||qsar.productType=="Interferogram"||qsar.productType=="UnwrappedPhase"||qsar.productType=="GeocodedPhase";
                 if (!qsar.bands.isEmpty()) {
                     // 设置分组名
-                    mPendingGroupName = (qsar.productType=="GRDTerrainCorrected"?(root.value("radiometricFlattening").toBool()?tr("RTC 辐射地形平坦化 · ")+rdDisplay::algorithmLabel(root):tr("RD 地形校正")):qsar.productType=="ASFDiagnostics"?tr("ASF 差异诊断"):qsar.productType=="LOSDisplacement"?tr("LOS 相对位移"):qsar.productType=="Interferogram"?tr("干涉图"):qsar.productType=="GeocodedPhase"?tr("地理编码"):qsar.productType=="UnwrappedPhase"?tr("解缠"):qsar.productType=="RegisteredSLC"?tr("配准"):qsar.productType)
+                    if(qsar.productType=="GRDTerrainCorrected"){
+                        const auto base=rdDisplay::shortGroup(root,f);
+                        mPendingGroupName=base;
+                        for(int n=2;QgsProject::instance()->layerTreeRoot()->findGroup(mPendingGroupName);++n)
+                            mPendingGroupName=base+" ("+QString::number(n)+")";
+                    }else mPendingGroupName = (qsar.productType=="ASFDiagnostics"?tr("ASF 差异诊断"):qsar.productType=="LOSDisplacement"?tr("LOS 相对位移"):qsar.productType=="Interferogram"?tr("干涉图"):qsar.productType=="GeocodedPhase"?tr("地理编码"):qsar.productType=="UnwrappedPhase"?tr("解缠"):qsar.productType=="RegisteredSLC"?tr("配准"):qsar.productType)
                         +" · "+(maps?QFileInfo(f).dir().dirName():qsar.sourceMaster);
                     if(qsar.productType=="GeocodedPhase"){
                         auto report=stage::read(QFileInfo(f).dir().filePath("geocoded_quality.json"));
@@ -692,8 +715,7 @@ void ApplicationController::wireConnections()
                 if(!visible)if(auto node=QgsProject::instance()->layerTreeRoot()->findLayer(layer->id()))
                     node->setItemVisibilityChecked(false);
                 QString displayName=name;
-                if(rd.value("rtcAux").toBool())
-                    displayName=rdDisplay::title(rd.value("layerType").toString())+" · "+QString::number(rd.value("epsg").toInt());
+                if(!rd.isEmpty())displayName=rdDisplay::shortBand(rd);
  if(fi.dir().exists("asfdiagnostic.qsar")){
  QMap<QString,QString> titles={{"difference_mm","本地 − ASF (mm)"},{"pairedlocal_mm","共同基准本地 (mm)"},{"pairedasf_mm","共同基准 ASF (mm)"},{"patchid","异常斑块编号"},{"differencelevel","绝对差等级"},{"candidatecycle","疑似整周异常"}};
  displayName=titles.value(stem,name);layerType=stem.startsWith("paired")?"配对":stem.endsWith("_mm")?"差值":stem=="differencelevel"?"分级":"异常";}
@@ -702,6 +724,18 @@ void ApplicationController::wireConnections()
                     if(firstSar.isEmpty()){firstSar=layer->id();firstSarVV=descriptor->polarization=="VV";}
                 }else layerPanel->onLayerLoaded(layer->id(), displayName,
                     layerType, groupName,visible);
+                if(!rd.isEmpty()){
+                    if(auto tree=layerPanel->findChild<QTreeWidget*>()){
+                        for(QTreeWidgetItemIterator it(tree);*it;++it){
+                            if((*it)->data(0,Qt::UserRole).toString()!=layer->id())continue;
+                            (*it)->setToolTip(1,rdDisplay::title(rd.value("layerType").toString())+"\n"+path);
+                            if(auto parent=(*it)->parent()){
+                                if(manifests.contains(path))parent->setToolTip(1,groupName+"\n"+manifests.value(path));
+                            }
+                            break;
+                        }
+                    }
+                }
                 if(isTerrain)layerPanel->focusTerrain(layer->id(),profile.kind);
                 qDebug() << "[InSAR] Layer loaded:" << name;
             } else {
