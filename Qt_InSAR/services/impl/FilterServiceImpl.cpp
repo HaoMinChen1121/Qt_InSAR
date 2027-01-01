@@ -1,3 +1,4 @@
+#include "algorithms/RifgInput.h"
 #include "domain/PhaseScope.h"
 #include "FilterServiceImpl.h"
 #include "domain/Stage.h"
@@ -45,16 +46,25 @@ void FilterServiceImpl::execute(){
             if(!ok)throw std::runtime_error("Goldstein filter or raster I/O failed");
         };
         using DS=std::unique_ptr<GDALDataset,decltype(&GDALClose)>;
+        using Z=std::complex<float>;
+        const bool nisar=!mParams.rifgWindow.isNull();
+        int w=mParams.rifgWindow.width(),h=mParams.rifgWindow.height();
+        rifg::Data data;
+        if(nisar){
+            data=rifg::load(mParams.inputProductId,mParams.polarization,mParams.rifgWindow);
+        }else{
         DS src(static_cast<GDALDataset*>(GDALOpen(mParams.complexPath.toUtf8().constData(),GA_ReadOnly)),GDALClose);
         double geo[6];
         check(src && src->GetRasterCount()==1 && !src->GetSpatialRef() && src->GetGeoTransform(geo)!=CE_None &&
               src->GetRasterBand(1)->GetRasterDataType()==GDT_CFloat32);
-        const int w=src->GetRasterXSize(),h=src->GetRasterYSize();
+        w=src->GetRasterXSize();h=src->GetRasterYSize();
         check(w>0 && h>0 && qint64(w)*h<=100000000);
-        using Z=std::complex<float>;
-        std::vector<Z> raw(w*h);
+        
+        auto& raw=data.raw;raw.resize(w*h);
         check(src->GetRasterBand(1)->RasterIO(GF_Read,0,0,w,h,raw.data(),w,h,GDT_CFloat32,0,0)==CE_None);
         for(auto& z:raw)if(!std::isfinite(std::norm(z)))z=Z{};
+        }
+        auto& raw=data.raw;
         emit progressChanged(10,QStringLiteral("雷达网格 Goldstein 滤波"));
         auto filtered=sar::goldsteinFilter(raw.data(),w,h,mParams.goldsteinAlpha,mParams.goldsteinWindowSize,5,4096);
         check(filtered.size()==raw.size());
@@ -65,7 +75,7 @@ void FilterServiceImpl::execute(){
         }
         QString path=mParams.outputDir.isEmpty()?QFileInfo(mParams.inputProductId).absolutePath()+"/filter":mParams.outputDir;
         check(QDir().mkpath(path));
-        QTemporaryDir dir(path+"/S1_FLT_XXXXXX");check(dir.isValid());
+        QTemporaryDir dir(path+(nisar?"/NISAR_FLT_XXXXXX":"/S1_FLT_XXXXXX"));check(dir.isValid());
         QString base=dir.path()+"/S1_"+mParams.polarization+"_ifg_filtered";
         auto save=[&](QString file,GDALDataType type,void* data){
             auto driver=GetGDALDriverManager()->GetDriverByName("GTiff");check(driver!=nullptr);
@@ -86,7 +96,11 @@ void FilterServiceImpl::execute(){
         };
         add(prefix+"ifg_filtered_phase.tif","phase",true);
         if(mParams.saveComplex)add(prefix+"ifg_filtered.tif","complex");
-        for(QString key:QStringList{"coh","corr","validity"}){
+        if(nisar){
+            save(dir.filePath(prefix+"coh.tif"),GDT_Float32,data.coherence.data());
+            add(prefix+"coh.tif","coherence");
+            std::vector<float>().swap(data.coherence);
+        }else for(QString key:QStringList{"coh","corr","validity"}){
             QString file=prefix+key+".tif",source=parent.filePath("radar/"+file);
             if(!QFileInfo(source).isFile()&&key!="coh")continue;
             stage::ensure(QFile::copy(source,dir.filePath(file)),source);
@@ -117,6 +131,7 @@ void FilterServiceImpl::execute(){
             before+=std::abs(a)>3.141592653589793;after+=std::abs(b)>3.141592653589793;
         }
         QJsonObject qa{{"inputNonzero",rawCount},{"commonPixels",common},{"commonCells",cells}};
+        if(nisar)qa["rifg"]=data.history;
         if(common)qa["wrappedChangeRmseRad"]=std::sqrt(change/common);
         if(edges){
             qa["residuesBefore"]=before;qa["residuesAfter"]=after;
@@ -141,7 +156,7 @@ void FilterServiceImpl::execute(){
         stage::publish(QDir(dir.path()),"filtered","FilteredPhase",mParams.inputProductId,true,bands,
             {{"polarization",pol},{"width",w},{"height",h},{"filter","Goldstein"},
              {"commonScope",scope},{"filterQuality",qa},{"filterAlpha",mParams.goldsteinAlpha},{"filterWindow",mParams.goldsteinWindowSize},
-             {"radarLookup",parent.filePath("geocoded/"+prefix+"radar_index.tif")},{"unit","rad"}});
+             {"radarLookup",nisar?QString():parent.filePath("geocoded/"+prefix+"radar_index.tif")},{"unit","rad"}});
         check(true);
         dir.setAutoRemove(false);
         output=dir.filePath("filtered.qsar");

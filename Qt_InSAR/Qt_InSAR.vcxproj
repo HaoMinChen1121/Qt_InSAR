@@ -225,6 +225,7 @@
     <ClInclude Include="algorithms\NisarReader.h" />
     <ClInclude Include="algorithms\NisarReference.h" />
     <ClInclude Include="algorithms\NisarRun.h" />
+    <ClInclude Include="algorithms\RifgInput.h" />
     <ClInclude Include="ui\Deformation\LosDialog.h" />
     <ClInclude Include="ui\Deformation\LosOpen.h" />
     <ClInclude Include="ui\Deformation\PointDock.h" />

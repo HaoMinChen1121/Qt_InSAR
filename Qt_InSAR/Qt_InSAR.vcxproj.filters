@@ -97,6 +97,7 @@
     <ClInclude Include="algorithms\NisarReader.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\NisarReference.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\NisarRun.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\RifgInput.h"><Filter>algorithms</Filter></ClInclude>
   </ItemGroup>
   <!-- controllers -->
   <ItemGroup>

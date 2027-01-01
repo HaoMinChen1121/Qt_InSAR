@@ -1,3 +1,4 @@
+#include "algorithms/RifgInput.h"
 #include "ui/NisarDisplay.h"
 #include "ui/Nisar68.h"
 #include "ui/Audit75.h"
@@ -1247,7 +1248,14 @@ void MainWindow::createCategoryFilterUnwrap(SARibbonCategory* page)
             QString(), QStringLiteral("QSAR 产品 (*.qsar)"));
         if (path.isEmpty()) return;
         auto kind=stage::read(path)["productType"].toString();
-        if(kind!="Interferogram"&&kind!="FilteredPhase"){QMessageBox::warning(this,tr("输入"),tr("请选择干涉或滤波产品"));return;}
+        if(kind=="NISAR_RUNW"||kind=="NISAR_GUNW"){
+            QMessageBox::warning(this,tr("输入"),tr("该产品已经解缠，请选择 NISAR RIFG 的 nisar.qsar"));return;
+        }
+        if(kind=="NISAR_RIFG"){
+            mUnwrapMethodCombo->setCurrentIndex(2);
+            mSolver646->setCurrentIndex(0);
+        }
+        if(kind!="Interferogram"&&kind!="FilteredPhase"&&kind!="NISAR_RIFG"){QMessageBox::warning(this,tr("输入"),tr("请选择干涉或滤波产品"));return;}
         if(kind=="FilteredPhase")mUnwrapMethodCombo->setCurrentIndex(1);
         mFilterProductLabel->setToolTip(path);
         mFilterUnwrapParams.inputProductId = path;
@@ -1263,7 +1271,7 @@ void MainWindow::createCategoryFilterUnwrap(SARibbonCategory* page)
                 mFilterPolCombo->clear();
                 mFilterPolCombo->addItem(QStringLiteral("全部极化"));
                 mFilterPolCombo->addItems(pols);
-                mFilterPolCombo->setCurrentIndex(pols.contains("VV")?pols.indexOf("VV")+1:0);
+                mFilterPolCombo->setCurrentIndex(kind=="NISAR_RIFG"?1:pols.contains("VV")?pols.indexOf("VV")+1:0);
             }
         }
     });
@@ -1388,6 +1396,23 @@ void MainWindow::createCategoryFilterUnwrap(SARibbonCategory* page)
             QMessageBox::warning(this, QStringLiteral("提示"),
                 QStringLiteral("请先选择干涉图或滤波产品 (qsar)"));
             return;
+        }
+        const auto input=stage::read(p.inputProductId);
+        p.filter.rifgWindow={};
+        if(input["productType"]=="NISAR_RIFG"){
+            if(p.unwrap.mode<2 || (p.unwrap.mode==2&&!p.unwrap.snaphu)){
+                QMessageBox::warning(this,tr("NISAR"),tr("请选择雷达 · 重新滤波并解缠（SNAPHU）或雷达 · 仅滤波。RIFG 没有相位集中度。"));return;
+            }
+            const auto band=input["bands"].toArray().at(0).toObject();
+            int w=band["width"].toInt(),h=band["height"].toInt();
+            int dx=qMin(2048,w),dy=qMin(2048,h);
+            bool ok=false;
+            auto spec=QInputDialog::getText(this,tr("NISAR RIFG 雷达选区"),
+                tr("全幅 %1 × %2，输入列 行 宽 高（从 0 开始）\n默认中心选区。仅滤波可填全幅，解缠限 4000 万像元。\n使用单位振幅相位滤波，已屏蔽的低相干像元无法恢复。").arg(w).arg(h),
+                QLineEdit::Normal,QString("%1 %2 %3 %4").arg((w-dx)/2).arg((h-dy)/2).arg(dx).arg(dy),&ok);
+            if(!ok)return;
+            try{p.filter.rifgWindow=rifg::window(spec,QSize(w,h),p.unwrap.mode==3,fft);}
+            catch(const std::exception& e){QMessageBox::warning(this,tr("选区"),QString::fromUtf8(e.what()));return;}
         }
         mMonitorPanel->appendLog(QStringLiteral("滤波与解缠已启动..."), "#4A90D9");
         emit filterUnwrapRunRequested(p);

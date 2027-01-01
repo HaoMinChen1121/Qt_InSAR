@@ -250,6 +250,8 @@ void ApplicationController::wireConnections()
                 }
                 auto& u=mPendingUnwrapParams;
                 u.source=outputPath;
+                if(!mPendingFilterBase.rifgWindow.isNull())
+                    u.coherencePath=QFileInfo(outputPath).dir().filePath("S1_"+u.polarization+"_coh.tif");
                 u.phasePath=QFileInfo(outputPath).dir().filePath("S1_"+u.polarization+"_ifg_filtered_phase.tif");
                 mUnwrappingSvc->setParams(mPendingUnwrapParams);
                 mUnwrapFuture=QtConcurrent::run([this]() { mUnwrappingSvc->execute(); });
@@ -1336,7 +1338,7 @@ void ApplicationController::onFilterUnwrapRunRequested(const FilterUnwrapParams&
     }
     InterferogramProduct prod = mProductManager.interferogram(params.inputProductId);
 
-    if(prod.raw().productType!="Interferogram"&&prod.raw().productType!="FilteredPhase"){
+    if(prod.raw().productType!="Interferogram"&&prod.raw().productType!="FilteredPhase"&&prod.raw().productType!="NISAR_RIFG"){
         mMainWindow->processingMonitorPanel()->onError(tr("请选择干涉或滤波产品"));return;
     }
     if(prod.raw().productType=="FilteredPhase"&&params.unwrap.mode!=1){
@@ -1402,6 +1404,18 @@ void ApplicationController::runNextFilterUnwrap()
         }
     }
     fp.outputDir=p.outputDir;fp.saveComplex=p.mode==3||p.diagnostics;
+    if(product.raw().productType=="NISAR_RIFG"){
+        if(fp.rifgWindow.isEmpty()||p.mode<2||(p.mode==2&&!p.snaphu)||!p.maskPath.isEmpty()){
+            mMainWindow->processingMonitorPanel()->onError(tr("RIFG 请使用雷达选区、SNAPHU 或仅滤波，并清空外部掩膜"));
+            mUnwrapBusy=false;return;
+        }
+        p.radarLookup.clear();p.validity.clear();
+        p.filterHistory="NISAR RIFG · exp(iφ) · "+p.filterHistory;
+        mMainWindow->processingMonitorPanel()->appendLog(p.filterHistory,"#4A90D9");
+        mFilterSvc->setParams(fp);
+        mUnwrapFuture=QtConcurrent::run([this](){mFilterSvc->execute();});
+        return;
+    }
     if(product.raw().productType=="FilteredPhase"){
         QDir dir=QFileInfo(p.source).dir();
         QString base=dir.filePath("S1_"+p.polarization+"_");

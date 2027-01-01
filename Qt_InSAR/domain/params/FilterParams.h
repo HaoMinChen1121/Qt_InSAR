@@ -2,6 +2,7 @@
 #define FILTERPARAMS_H
 
 #include <QString>
+#include <QRect>
 
 struct FilterParams
 {
@@ -9,6 +10,7 @@ struct FilterParams
     bool saveComplex=true;
     QString   inputProductId;              // 干涉产品 qsar 路径
     QString complexPath;
+    QRect rifgWindow; // Zero-based radar coordinates, null for conventional inputs
     QString   polarization = "VV";         // 待滤波极化
 
     // 滤波方法
