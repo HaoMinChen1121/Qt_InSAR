@@ -1,4 +1,5 @@
 #pragma once
+#include "NisarBaseline.h"
 #include "domain/Version.h"
 #include <QDateTime>
 #include <QDir>
@@ -17,7 +18,7 @@
 #include <vector>
 
 namespace nisar68 {
-inline QString catalog(QString reportPath) {
+inline QString catalog(QString reportPath, QJsonObject *baseline = nullptr) {
   auto require = [](bool ok, QString message) {
     if (!ok)
       throw std::runtime_error(message.toStdString());
@@ -142,6 +143,7 @@ inline QString catalog(QString reportPath) {
       return sample[lower] * (1 - weight) +
              sample[size_t(std::ceil(position))] * weight;
     };
+    entry["display_sample_count"] = int(sample.size());
     entry["p02"] = percentile(.02);
     entry["p98"] = percentile(.98);
     if (label) {
@@ -175,7 +177,9 @@ inline QString catalog(QString reportPath) {
        {"product", "frequency", "polarization", "coherence_threshold", "sign",
         "wavelength_m", "valid_pixels", "source_phase", "reference_roi",
         "reference_mm", "reference_phase_rad", "reference_component",
-        "reference_pixels", "components"})
+        "reference_pixels", "components", "physics", "quality", "diagnostics",
+        "reference_median_samples", "los_valid_pixels", "reference_mode", "reference_rois", "reference", "corrections",
+        "sign_status", "center_frequency_hz", "mm_per_rad", "version"})
     if (data.contains(field))
       summary[field] = data.value(field);
   const auto source = data.value("source").toObject();
@@ -184,6 +188,9 @@ inline QString catalog(QString reportPath) {
         "secondaryZeroDopplerStartTime", "orbitPassDirection"})
     if (source.contains(field))
       summary[field] = source.value(field);
+  auto regression = xjBaseline(summary, bands);
+  if (baseline) *baseline = regression;
+  if (!regression.isEmpty()) summary["xj_regression"] = regression;
   const QString target = dir.absoluteFilePath("nisar.qsar");
   if (QFileInfo::exists(target)) {
     QFile previous(target);

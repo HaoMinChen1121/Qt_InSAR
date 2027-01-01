@@ -1,5 +1,6 @@
 #pragma once
 #include "NisarReader.h"
+#include "NisarQuality.h"
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -97,6 +98,8 @@ inline QJsonObject products(Reader &r, QString out, QString freq, QString pol,
   const double factor = sign * 1000.0 * wavelength / (4 * 3.141592653589793);
   using V = std::vector<float>;
   // Use identical quality rules for both the reference and the exported tiles.
+  ProductQuality maskQuality(r,grid,base,layer,width,height);
+  bool collectQuality=false;
   auto tiles = [&](QRect area, auto consume) {
     for (int y = area.y(); y <= area.bottom();) {
       int h = qMin(512, area.bottom() - y + 1);
@@ -115,15 +118,7 @@ inline QJsonObject products(Reader &r, QString out, QString freq, QString pol,
                        : NAN;
         } else
           p = r.read(phase, x, y, w, h);
-        for (int i = 0; i < w * h; ++i) {
-          if (!(q[i] >= 0 && q[i] <= 1))
-            q[i] = NAN;
-          if (!(q[i] >= threshold && c[i] > 0 && c[i] < 65535 &&
-                std::isfinite(p[i]))) {
-            c[i] = 0;
-            p[i] = NAN;
-          }
-        }
+        maskQuality.apply(x,y,w,h,p,q,c,threshold,collectQuality);
         consume(x, y, w, h, p, q, c);
         x += w;
       }
@@ -197,6 +192,7 @@ inline QJsonObject products(Reader &r, QString out, QString freq, QString pol,
     labels = create("connected_components", "1", true);
   if (!wrapped)
     los = create("los_mm", "mm");
+  collectQuality=true;
   qint64 count = 0;
   tiles(extent, [&](int x, int y, int w, int h, V &p, V &q, V &c) {
     auto write = [&](DS &ds, V &v) {
@@ -223,6 +219,7 @@ inline QJsonObject products(Reader &r, QString out, QString freq, QString pol,
   check(count > 0, "当前相干阈值下没有有效像元");
   QJsonObject result{
       {"product", r.kind},
+      {"quality", maskQuality.report()},
       {"frequency", freq},
       {"polarization", pol},
       {"files", files},

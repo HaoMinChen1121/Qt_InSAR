@@ -76,7 +76,25 @@ inline QString open(QWidget *parent) {
   sign->addItems({"请选择符号（朝向卫星为正）", "+λ / 4π", "−λ / 4π"});
   form->addRow("相位转 LOS", sign);
   auto roi = field("参考区  列 行 宽 高（从 0 开始）", {}, 0);
-  roi->setPlaceholderText("可选，例如 120 80 20 20，须位于同一连通分量内");
+  roi->setPlaceholderText("留空保留原基准，点 120 80，矩形 120 80 20 20，多框用英文分号分隔");
+  auto options = new QHBoxLayout;
+  auto reference = new QComboBox;
+  reference->addItems({"保留原基准 / 手动输入","高相干候选区","最大连通域中位数","指定连通域编号"});
+  auto dem = new QLineEdit;
+  dem->setPlaceholderText("可选，同格网 DEM（米）");
+  auto pick = new QPushButton("选择 DEM");
+  options->addWidget(reference);
+  auto holder = new QWidget;
+  auto inner = new QHBoxLayout(holder);
+  inner->setContentsMargins(0,0,0,0);
+  inner->addWidget(dem);
+  inner->addWidget(pick);
+  options->addWidget(holder);
+  form->addRow("基准与高程诊断",options);
+  QObject::connect(pick,&QPushButton::clicked,&d,[&]{
+    auto path=QFileDialog::getOpenFileName(&d,"同格网 DEM",{},"GeoTIFF (*.tif *.tiff)");
+    if(!path.isEmpty())dem->setText(path);
+  });
   auto windowRow = new QHBoxLayout;
   auto spin = [&](QString label, int low, int high, int initial) {
     auto box = new QSpinBox;
@@ -133,7 +151,11 @@ inline QString open(QWidget *parent) {
     band->setEnabled(i == 1 || i == 2);
     pol->setEnabled(band->isEnabled());
     threshold->setEnabled(i == 1);
-    roi->setEnabled(los);
+    reference->setEnabled(los);
+    holder->setEnabled(los && kind=="GUNW");
+    int basis=reference->currentIndex();
+    roi->setEnabled(los && (basis==0||basis==3));
+    roi->setPlaceholderText(basis==3?"请输入正整数连通域编号":"点 120 80，矩形 120 80 20 20，多框用英文分号分隔，留空保留原基准");
     sign->setEnabled(los);
     for (auto box : {row, col, side})
       box->setEnabled(i == 2);
@@ -144,6 +166,7 @@ inline QString open(QWidget *parent) {
       !los ? "RIFG 仅输出缠绕相位与相干性，无需 LOS 符号。" :
       "GUNW / RUNW 请根据相位约定选择转换符号，保证朝向卫星为正。");
   };
+  QObject::connect(reference,QOverload<int>::of(&QComboBox::currentIndexChanged),&d,[&]{roi->clear();sync();});
   auto identify = [&] {
     kind.clear();
     if (mode->currentIndex() == 1 && QFileInfo(a->text()).isFile()) {
@@ -191,13 +214,19 @@ inline QString open(QWidget *parent) {
     QString params = band->currentText() + " " + pol->currentText() + " " +
                      QString::number(threshold->value());
     QString ref = roi->isEnabled() ? roi->text() : QString();
+    if(reference->isEnabled()){
+      if(reference->currentIndex()==1)ref="auto";
+      if(reference->currentIndex()==2)ref="all";
+      if(reference->currentIndex()==3)ref="cc "+ref;
+    }
+    QString elevation=holder->isEnabled()?dem->text().trimmed():QString();
     QString window = i == 2 ? QString("%1 %2 %3").arg(row->value()).arg(col->value()).arg(side->value()) : QString();
     int s = !sign->isEnabled() ? 0 : sign->currentIndex() == 2 ? -1 : sign->currentIndex();
     log->setPlainText("处理中，请等待完成…");
     d.setEnabled(false);
     watcher.setFuture(QtConcurrent::run([=]() -> QJsonObject {
       try {
-        return execute(i, x, y, out, params, s, ref, window);
+        return execute(i, x, y, out, params, s, ref, window, elevation);
       } catch (const std::exception &e) {
         return {{"error", QString::fromUtf8(e.what())}};
       } catch (...) {

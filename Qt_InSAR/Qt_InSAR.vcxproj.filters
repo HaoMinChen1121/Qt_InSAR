@@ -87,11 +87,15 @@
     <ClInclude Include="algorithms\LosImport.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\AsfDiagnostics.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\AsfReview.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\NisarBaseline.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\NisarCatalog.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\NisarCompare.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\NisarPair.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\NisarPhysics.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\NisarProducts.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\NisarQuality.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\NisarReader.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\NisarReference.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\NisarRun.h"><Filter>algorithms</Filter></ClInclude>
   </ItemGroup>
   <!-- controllers -->

@@ -130,22 +130,62 @@ struct Reader {
     require(w > 0 && h > 0 && qint64(w) * h <= 16777216, "block size");
     return size_t(w) * h;
   }
+  // Preserve all 32 mask bits, particularly subswath digits when bit 24 is set.
+  template <class T>
+  static void filterFill(hid_t d, QString p, hid_t type, std::vector<T> &v,
+                         T invalid) {
+    auto replace = [&](T fill) {
+      for (auto &value : v)
+        if (value == fill)
+          value = invalid;
+    };
+    bool explicitAttribute = false;
+    for (auto key : {"_FillValue", "missing_value"}) {
+      if (H5Aexists(d, key) <= 0)
+        continue;
+      explicitAttribute = true;
+      Handle attr(H5Aopen(d, key, H5P_DEFAULT), H5Aclose),
+          space(H5Aget_space(attr), H5Sclose), at(H5Aget_type(attr), H5Tclose);
+      auto count = H5Sget_simple_extent_npoints(space);
+      require(count > 0 && count <= 256, p);
+      if (H5Tget_class(type) == H5T_COMPOUND &&
+          H5Tget_class(at) != H5T_COMPOUND) {
+        std::vector<float> f(count);
+        require(H5Aread(attr, H5T_NATIVE_FLOAT, f.data()) >= 0, p);
+        for (auto x : f)
+          replace(T(x));
+      } else {
+        std::vector<T> f(count);
+        require(H5Aread(attr, type, f.data()) >= 0, p);
+        for (auto x : f)
+          replace(x);
+      }
+    }
+    if (!explicitAttribute) {
+      Handle props(H5Dget_create_plist(d), H5Pclose);
+      H5D_fill_value_t status;
+      require(H5Pfill_value_defined(props, &status) >= 0, p);
+      if (status == H5D_FILL_VALUE_USER_DEFINED) {
+        T fill{};
+        require(H5Pget_fill_value(props, type, &fill) >= 0, p);
+        replace(fill);
+      }
+    }
+  }
+  std::vector<quint32> readMask(QString p, int x, int y, int w, int h) {
+    auto d = dataset(p);
+    Handle type(H5Dget_type(d), H5Tclose);
+    require(H5Tget_class(type) == H5T_INTEGER && H5Tget_size(type) <= 4, p);
+    std::vector<quint32> v(length(w, h));
+    block(d, p, x, y, w, h, H5T_NATIVE_UINT32, v.data());
+    filterFill(d, p, H5T_NATIVE_UINT32, v, quint32(0xffffffffu));
+    return v;
+  }
   std::vector<float> read(QString p, int x, int y, int w, int h) {
     auto d = dataset(p);
     std::vector<float> v(length(w, h));
     block(d, p, x, y, w, h, H5T_NATIVE_FLOAT, v.data());
-    for (auto k : {"_FillValue", "missing_value"})
-      if (H5Aexists(d, k) > 0) {
-        Handle attr(H5Aopen(d, k, H5P_DEFAULT), H5Aclose),
-            s(H5Aget_space(attr), H5Sclose);
-        float f;
-        require(H5Sget_simple_extent_npoints(s) == 1 &&
-                    H5Aread(attr, H5T_NATIVE_FLOAT, &f) >= 0,
-                p);
-        for (auto &z : v)
-          if (z == f)
-            z = NAN;
-      }
+    filterFill(d, p, H5T_NATIVE_FLOAT, v, float(NAN));
     return v;
   }
   std::vector<std::complex<float>> complexData(QString p, int x, int y, int w,
@@ -163,6 +203,7 @@ struct Reader {
             p);
     std::vector<std::complex<float>> v(length(w, h));
     block(d, p, x, y, w, h, m, v.data());
+    filterFill(d, p, m, v, std::complex<float>(NAN, NAN));
     return v;
   }
   static herr_t visit(hid_t group, const char *name, const H5O_info2_t *info,

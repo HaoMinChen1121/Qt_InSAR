@@ -652,21 +652,26 @@ void ApplicationController::wireConnections()
                     if(stem=="connected_components"){
                         QgsPalettedRasterRenderer::ClassData palette;
                         for(auto id:nisarBand["classes"].toArray()){
-                            const int code=id.toInt();
-                            if(code>0)palette.append(QgsPalettedRasterRenderer::Class(code,QColor::fromHsv(int(std::fmod(code*137.507764,360.)),180,214),QString::number(code)));
+                            const double code=id.toDouble();
+                            if(code>0)palette.append(QgsPalettedRasterRenderer::Class(code,nisarView::classColor(code),QString::number(code,'f',0)));
                         }
                         layer->setRenderer(new QgsPalettedRasterRenderer(layer->dataProvider(),1,palette));
                     }else{
                         const bool coh=stem=="coherence",los=stem=="los_mm";
-                        const double limit=nisarView::limit(nisarBand);
-                        double lo=coh?0.:los?-limit:nisarBand["p02"].toDouble(-1);
-                        double hi=coh?1.:los?limit:nisarBand["p98"].toDouble(1);
-                        if(hi<=lo){lo-=1;hi+=1;}
+                        const auto range=nisarView::limits(nisarBand);
+                        const double lo=range.first,hi=range.second;
                         auto ramp=new QgsColorRampShader(lo,hi);
                         ramp->setColorRampType(Qgis::ShaderInterpolationMethod::Linear);
                         using Stop=QgsColorRampShader::ColorRampItem;
-                        ramp->setColorRampItemList({Stop(lo,QColor(coh?"#17203b":"#2166ac")),
-                          Stop((lo+hi)/2,QColor(coh?"#218f86":"#ffffff")),Stop(hi,QColor(coh?"#fde725":"#b2182b"))});
+                        using Style=nisarView::NisarStyle;
+                        const auto style=los?Style::Los:coh?Style::Coherence:Style::Unwrapped;
+                        QList<Stop> stops;
+                        const int intervals=los?2:4;
+                        for(int i=0;i<=intervals;++i){
+                            const double value=lo+(hi-lo)*i/intervals;
+                            stops.append(Stop(value,QColor::fromRgb(nisarView::nisarPixel(style,value,lo,hi))));
+                        }
+                        ramp->setColorRampItemList(stops);
                         auto shader=new QgsRasterShader(lo,hi);
                         shader->setRasterShaderFunction(ramp);
                         layer->setRenderer(new QgsSingleBandPseudoColorRenderer(layer->dataProvider(),1,shader));

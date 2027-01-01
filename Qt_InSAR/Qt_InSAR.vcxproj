@@ -215,11 +215,15 @@
     <ClInclude Include="algorithms\LosImport.h" />
     <ClInclude Include="algorithms\AsfDiagnostics.h" />
     <ClInclude Include="algorithms\AsfReview.h" />
+    <ClInclude Include="algorithms\NisarBaseline.h" />
     <ClInclude Include="algorithms\NisarCatalog.h" />
     <ClInclude Include="algorithms\NisarCompare.h" />
     <ClInclude Include="algorithms\NisarPair.h" />
+    <ClInclude Include="algorithms\NisarPhysics.h" />
     <ClInclude Include="algorithms\NisarProducts.h" />
+    <ClInclude Include="algorithms\NisarQuality.h" />
     <ClInclude Include="algorithms\NisarReader.h" />
+    <ClInclude Include="algorithms\NisarReference.h" />
     <ClInclude Include="algorithms\NisarRun.h" />
     <ClInclude Include="ui\Deformation\LosDialog.h" />
     <ClInclude Include="ui\Deformation\LosOpen.h" />

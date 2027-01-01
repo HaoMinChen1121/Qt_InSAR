@@ -2,8 +2,10 @@
 #include "NisarCatalog.h"
 #include "NisarCompare.h"
 #include "NisarPair.h"
+#include "NisarPhysics.h"
 #include "NisarProducts.h"
 #include "NisarReader.h"
+#include "NisarReference.h"
 #include <QDateTime>
 #include <QJsonDocument>
 #include <QSaveFile>
@@ -11,7 +13,7 @@
 namespace nisar68 {
 inline QJsonObject execute(int mode, QString a, QString b, QString dest,
                            QString param, int sign, QString region,
-                           QString window) {
+                           QString window, QString demPath = {}) {
   if (mode == 0)
     return Reader(a).inventory();
   QTemporaryDir dir(QDir(dest).absoluteFilePath("NISAR_XXXXXX"));
@@ -47,14 +49,15 @@ inline QJsonObject execute(int mode, QString a, QString b, QString dest,
       bool ok;
       double t = fields[2].toDouble(&ok);
       check(ok, "相干阈值无效");
-      QRect roi;
-      if (!region.trimmed().isEmpty()) {
-        auto v = nums(region, 4);
-        check(v[2] > 0 && v[3] > 0 && qint64(v[2]) * v[3] <= 4000000,
-              "参考区大小无效");
-        roi = QRect(v[0], v[1], v[2], v[3]);
-      }
-      result = products(r, out, f, pol, t, sign, roi);
+      ref12::Request request(region);
+      check(r.kind != "RIFG" || request.mode == "input",
+            "RIFG 仅提供缠绕相位，请清空 LOS 参考区");
+      result = products(r, out, f, pol, t, sign, {});
+      result["source"] = r.inventory();
+      if (!demPath.isEmpty())
+        result["diagnostic_dem"] = demPath;
+      result["physics"] = physics(r, f, pol, sign, result);
+      ref12::process(result, request, demPath.trimmed());
     } else {
       Reader s(b);
       check(r.kind == "RSLC" && s.root == r.root, "请选择两景 LSAR RSLC");
@@ -82,7 +85,8 @@ inline QJsonObject execute(int mode, QString a, QString b, QString dest,
       result = pairWindow(load(r), load(s), n, out);
       result["secondary"] = s.inventory();
     }
-    result["source"] = r.inventory();
+    if (mode != 1)
+      result["source"] = r.inventory();
   }
   result["output"] = out;
   result["A"] = a;
@@ -92,13 +96,24 @@ inline QJsonObject execute(int mode, QString a, QString b, QString dest,
   result["window"] = window;
   if (mode == 1)
     result["qsar"] = QDir(out).absoluteFilePath("nisar.qsar");
-  QSaveFile report(out + "/report.json");
-  auto bytes = QJsonDocument(result).toJson();
-  check(report.open(QIODevice::WriteOnly) &&
-            report.write(bytes) == bytes.size() && report.commit(),
-        "报告保存失败");
-  if (mode == 1)
-    result["qsar"] = catalog(report.fileName());
+  result["version"] = INSAR_VERSION;
+  const QString reportPath = out + "/report.json";
+  auto saveReport = [&]() {
+    QSaveFile report(reportPath);
+    auto bytes = QJsonDocument(result).toJson();
+    check(report.open(QIODevice::WriteOnly) &&
+              report.write(bytes) == bytes.size() && report.commit(),
+          "报告保存失败");
+  };
+  saveReport();
+  if (mode == 1) {
+    QJsonObject baseline;
+    result["qsar"] = catalog(reportPath, &baseline);
+    if (!baseline.isEmpty()) {
+      result["xj_regression"] = baseline;
+      saveReport();
+    }
+  }
   dir.setAutoRemove(false);
   return result;
 }

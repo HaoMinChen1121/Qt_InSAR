@@ -1,4 +1,5 @@
 #pragma once
+#include "NisarDisplay.h"
 #include "renderers/SarPowerCache.h"
 #include <QSet>
 #include <QPainterPath>
@@ -45,8 +46,8 @@ inline QColor color(int k){
     static const QColor colors[]={"#778899","#275da7","#dd6b35","#d2a039","#9354bc","#15997d","#4b7638"};
     return colors[unsigned(k)%7];
 }
-enum class NisarStyle { None, Wrapped, Coherence, Components, Los, Unwrapped };
-inline NisarStyle nisarStyle(const QFileInfo &info){
+using nisarView::NisarStyle;
+inline NisarStyle nisarStyle(const QFileInfo &info,QJsonObject* entry=nullptr){
     const QString n=info.fileName();
     NisarStyle style=NisarStyle::None;
     if(n=="wrapped_phase_rad.tif"||n=="wrappedPhase.tif")style=NisarStyle::Wrapped;
@@ -55,6 +56,13 @@ inline NisarStyle nisarStyle(const QFileInfo &info){
     else if(n=="los_mm.tif")style=NisarStyle::Los;
     else if(n=="unwrapped_phase_rad.tif")style=NisarStyle::Unwrapped;
     if(style==NisarStyle::None)return style;
+    // A relocated QSAR may not have its original report alongside it.
+    auto root=stage::read(info.dir().filePath("nisar.qsar"));
+    auto item=nisarView::band(root,info.filePath());
+    if(root["productType"].toString().startsWith("NISAR_")&&!item.isEmpty()){
+        if(entry)*entry=item;
+        return style;
+    }
     QFile f(info.dir().filePath("report.json"));
     if(!f.open(QIODevice::ReadOnly))return NisarStyle::None;
     const auto report=QJsonDocument::fromJson(f.readAll()).object();
@@ -63,31 +71,7 @@ inline NisarStyle nisarStyle(const QFileInfo &info){
        product=="RIFG"||product=="RUNW"||product=="RSLC")return style;
     return NisarStyle::None;
 }
-inline QRgb nisarPixel(NisarStyle style,double v,double lo,double hi){
-    if(!std::isfinite(v))return 0;
-    if(style==NisarStyle::Wrapped){
-        constexpr double pi=3.141592653589793;
-        return QColor::fromHsv((qRound(std::remainder(v,2*pi)*180/pi)+180)%360,225,235).rgb();
-    }
-    if(style==NisarStyle::Components){
-        if(v<=0||std::floor(v)!=v)return 0;
-        return QColor::fromHsv(int(std::fmod(v*137.507764,360.)),180,214).rgb();
-    }
-    auto mix=[](QRgb a,QRgb b,double t){
-        auto channel=[t](int x,int y){return qRound(x+(y-x)*t);};
-        return qRgb(channel(qRed(a),qRed(b)),channel(qGreen(a),qGreen(b)),channel(qBlue(a),qBlue(b)));
-    };
-    if(style==NisarStyle::Los){
-        const double limit=std::max(std::abs(lo),std::abs(hi));
-        return mix(qRgb(247,247,247),v<0?qRgb(33,102,172):qRgb(178,24,43),
-                   limit>0?std::min(1.,std::abs(v)/limit):0.);
-    }
-    const double t=style==NisarStyle::Coherence ? std::clamp(v,0.,1.) :
-                   hi>lo ? std::clamp((v-lo)/(hi-lo),0.,1.) : .5;
-    const QRgb ramp[]={qRgb(68,1,84),qRgb(59,82,139),qRgb(33,145,140),qRgb(94,201,98),qRgb(253,231,37)};
-    const int i=std::min(3,int(t*4));
-    return mix(ramp[i],ramp[i+1],t*4-i);
-}
+using nisarView::nisarPixel;
 struct Eye:QWidget{
     double stretch=1;
     QImage image;QRectF area,visible;std::function<void(QPointF)> go;
@@ -119,6 +103,7 @@ class View:public QGraphicsView{
     QCache<QString,QImage> tiles{65536};
     int w=0,h=0,has=0;double nd=0,lo=0,hi=1;
     QString key,legendText;
+    QJsonObject nisarBand;
     NisarStyle nisarMode=NisarStyle::None;
     QRubberBand box{QRubberBand::Rectangle,viewport()};QPoint origin;
     bool full=true;
@@ -168,10 +153,19 @@ class View:public QGraphicsView{
             else if(decibels)value=10.*std::log10(value);
         }
         if(power&&limitHi>limitLo){lo=limitLo;hi=limitHi;}
-        else if(init){
+        else if(init&&!nisarBand.isEmpty()){
+            auto range=nisarView::limits(nisarBand);
+            lo=range.first;hi=range.second;
+        }else if(init){
             std::vector<double> s;
             for(auto v:data)if(good(v))s.push_back(v);
             if(!s.empty()){std::sort(s.begin(),s.end());lo=s[s.size()/50];hi=s[s.size()*49/50];}
+            if(nisarMode==NisarStyle::Components){
+                QJsonArray ids;
+                for(double id:s)if(id>0&&std::floor(id)==id&&(ids.isEmpty()||ids.last().toDouble()!=id))ids.append(id);
+                nisarBand["classes"]=ids;
+                nisarBand["preview_only"]=true;
+            }
         }
         if(iq&&mode==5){lo=-3.14159265;hi=3.14159265;}
         QImage im(a,b,QImage::Format_ARGB32);
@@ -328,16 +322,26 @@ public:
         switch(nisarMode){
         case NisarStyle::Wrapped:title="缠绕相位 (rad)";a=-3.141592653589793;b=-a;stops=7;break;
         case NisarStyle::Coherence:title="相干性";a=0;b=1;break;
-        case NisarStyle::Components:title="连通域编号（示例，0 无效）";a=1;b=6;stops=6;break;
-        case NisarStyle::Los:title="LOS (mm) · 缩略图对称拉伸";b=std::max(std::abs(lo),std::abs(hi));a=-b;break;
-        case NisarStyle::Unwrapped:title="解缠相位 (rad) · 缩略图 P2–P98";break;
+        case NisarStyle::Components:{
+            auto ids=nisarBand["classes"].toArray();
+            QString text=nisarBand["preview_only"].toBool()?"缩略图连通域":"连通域";
+            text+=QString("（%1 个，0 无效） ").arg(ids.size());
+            for(int i=0;i<qMin(ids.size(),8);++i){
+                double id=ids.at(i).toDouble();
+                text+=QString("<span style='color:%1'>■</span> %2　")
+                    .arg(nisarView::classColor(id).name()).arg(id,0,'f',0);
+            }
+            return "NISAR · "+text+(ids.size()>8?"…":"");
+        }
+        case NisarStyle::Los:title="LOS (mm) · P2–P98 对称拉伸";b=std::max(std::abs(lo),std::abs(hi));a=-b;break;
+        case NisarStyle::Unwrapped:title="解缠相位 (rad) · P2–P98";break;
         default:return {};
         }
         QString html="NISAR · "+title+"　";
         for(int i=0;i<stops;++i){
             double v=a+(b-a)*i/(stops-1);
             html+=QString("<span style='color:%1'>■</span> %2　")
-                .arg(QColor::fromRgb(nisarPixel(nisarMode,v,lo,hi)).name()).arg(v,0,'g',4);
+                .arg(QColor::fromRgb(nisarPixel(nisarMode,v,lo,hi)).name()).arg(v,0,'g',6);
         }
         return html;
     }
@@ -404,7 +408,8 @@ public:
         ds=std::move(next);tiles.clear();w=ds->GetRasterXSize();h=ds->GetRasterYSize();
         QString id=(!alignment.isEmpty()?alignment:lookup.isEmpty()?dir.absolutePath():lookup)+QString("|%1x%2").arg(w).arg(h);
         bool same=id==key;key=id;if(!same)index(lookup);
-        nisarMode=power||burst?NisarStyle::None:nisarStyle(info);
+        nisarBand=QJsonObject{};
+        nisarMode=power||burst?NisarStyle::None:nisarStyle(info,&nisarBand);
         if(nisarMode!=NisarStyle::None){lo=0;hi=0;}
         legendText=legend(QFileInfo(path).fileName());
         nd=ds->GetRasterBand(1)->GetNoDataValue(&has);
