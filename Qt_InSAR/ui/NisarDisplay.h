@@ -7,6 +7,7 @@
 
 namespace nisarView {
 inline QJsonObject meta(const QJsonObject &root) {
+  if(root["nisar"].isObject())return root["nisar"].toObject();
   return root["metadata"].toObject()["nisar"].toObject();
 }
 inline QJsonObject band(const QJsonObject &root, QString path) {
@@ -20,11 +21,22 @@ inline QString group(const QJsonObject &root) {
   auto date = [&](QString k) { return m[k].toString().left(10); };
   auto a = date("referenceZeroDopplerStartTime"),
        b = date("secondaryZeroDopplerStartTime");
-  return "NISAR " + root["productType"].toString().mid(6) +
+  QString label=root["productType"].toString().mid(6);
+  if(root["nisar"].isObject()) label=root["productType"]=="FilteredPhase"?"RIFG 滤波":"雷达解缠";
+  return "NISAR " + label +
          (a.isEmpty() || b.isEmpty() ? QString() : " · " + a + " / " + b);
 }
 inline QString title(QJsonObject b) {
   auto key = b["name"].toString();
+  if(key.isEmpty()){
+    auto file=b["file"].toString();
+    QString label=file.endsWith("_coh.tif")?"相干性":file.endsWith("_conncomp.tif")?"连通域":
+      file.endsWith("_ifg_filtered_phase.tif")?"滤波相位 (rad)":file.endsWith("_raw_unw_phase.tif")?"原始解缠 (rad)":
+      file.endsWith("_unw_phase.tif")?"解缠相位 (rad)":file.endsWith("_mask.tif")?"掩膜":
+      file.endsWith("_reliability.tif")?"可靠等级":file.endsWith("_reason.tif")?"排除原因":
+      file.endsWith("_residue.tif")?"残差点":"回缠误差 (rad)";
+    return b["polarization"].toString()+" "+label;
+  }
   return b["polarization"].toString() + " " +
          (key == "los_mm"                 ? "LOS 位移 (mm)"
           : key == "coherence"            ? "相干性"
@@ -89,12 +101,14 @@ inline QRgb nisarPixel(NisarStyle style, double v, double lo, double hi) {
 }
 inline bool show(QTreeWidget *tree, QString path, double &scale) {
   QFileInfo f(path);
-  if (!f.dir().exists("nisar.qsar"))
-    return false;
-  auto root = stage::read(f.dir().filePath("nisar.qsar"));
-  auto b = band(root, path), m = meta(root);
-  if (b.isEmpty() || !root["productType"].toString().startsWith("NISAR_"))
-    return false;
+  QJsonObject root;
+  for(QString file:{"nisar.qsar","filtered.qsar","unwrapped.qsar"}){
+    if(!f.dir().exists(file))continue;
+    auto q=stage::read(f.dir().filePath(file));
+    if((q["nisar"].isObject()||q["productType"].toString().startsWith("NISAR_"))&&!band(q,path).isEmpty()){root=q;break;}
+  }
+  if(root.isEmpty())return false;
+  auto b=band(root,path),m=meta(root);
   tree->clear();
   auto parent = new QTreeWidgetItem(tree, QStringList{group(root)});
   parent->setFirstColumnSpanned(true);
@@ -134,6 +148,19 @@ inline bool show(QTreeWidget *tree, QString path, double &scale) {
   row("影像尺寸",
       QString("%1 × %2").arg(b["width"].toInt()).arg(b["height"].toInt()));
   row("文件", f.absoluteFilePath());
+  if(root["nisar"].isObject()){
+    auto report=stage::read(f.dir().filePath(root["productType"]=="FilteredPhase"?"filtered_quality.json":"unwrap_quality.json"));
+    field("原雷达选区",m["radarWindow"]);field("滤波输入",m["input"]);
+    field("独立视数诊断",m["looksDiagnostic"]);
+    field("雷达物理轴可用",m["radarGrid"].toObject()["available"]);
+    auto qa=report["filterQuality"].toObject();
+    field("残差点减少 (%)",qa["residueReductionPercent"]);field("新疆回归",qa["xj_regression"]);
+    field("解缠分块数",report["tileCount"]);field("跳过分块",report["skippedTiles"]);
+    field("连通域数",report["regions"]);field("整周冲突",report["cycleConflicts"]);
+    field("弱匹配",report["weakPairs"]);field("接缝",report["seamDiagnostics"]);
+    field("回缠 RMS (rad)",report["rewrapRmseRad"]);
+    m.remove("valid_pixels");m.remove("quality");m.remove("xj_regression");
+  }
   for (auto pair :
        QStringList{"频率组|frequency", "极化|polarization", "轨道|trackNumber",
                    "帧|frameNumber", "方向|orbitPassDirection",

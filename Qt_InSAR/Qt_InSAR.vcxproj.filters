@@ -90,13 +90,18 @@
     <ClInclude Include="algorithms\NisarBaseline.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\NisarCatalog.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\NisarCompare.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\NisarFiltered.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\NisarPair.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\NisarPhysics.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\NisarProducts.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\NisarQuality.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\NisarRadarGrid.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\NisarReader.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\NisarReference.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\NisarRun.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\NisarRunwCompare.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\NisarTiles.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\RifgBaseline.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\RifgInput.h"><Filter>algorithms</Filter></ClInclude>
   </ItemGroup>
   <!-- controllers -->
@@ -436,6 +441,8 @@
     <ClInclude Include="ui\InSARCompare75.h"><Filter>ui</Filter></ClInclude>
     <ClInclude Include="ui\Nisar68.h"><Filter>ui</Filter></ClInclude>
     <ClInclude Include="ui\NisarDisplay.h"><Filter>ui</Filter></ClInclude>
+    <ClInclude Include="ui\NisarSwipe.h"><Filter>ui</Filter></ClInclude>
+    <ClInclude Include="ui\NisarWindow.h"><Filter>ui</Filter></ClInclude>
   </ItemGroup>
   <!-- ui\BurstExtract -->
   <ItemGroup>

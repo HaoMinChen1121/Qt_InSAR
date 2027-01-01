@@ -1,3 +1,4 @@
+#include "algorithms/NisarFiltered.h"
 #include "ui/NisarDisplay.h"
 #include "ui/RdMetadata.h"
 #include "ui/SarMapMarks.h"
@@ -250,9 +251,10 @@ void ApplicationController::wireConnections()
                 }
                 auto& u=mPendingUnwrapParams;
                 u.source=outputPath;
-                if(!mPendingFilterBase.rifgWindow.isNull())
-                    u.coherencePath=QFileInfo(outputPath).dir().filePath("S1_"+u.polarization+"_coh.tif");
-                u.phasePath=QFileInfo(outputPath).dir().filePath("S1_"+u.polarization+"_ifg_filtered_phase.tif");
+                if(!mPendingFilterBase.rifgWindow.isNull()){
+                    nisar14::bindFiltered(u,outputPath);
+                    u.nisarWindow=QRect(QPoint(),mPendingFilterBase.rifgWindow.size());
+                }else u.phasePath=QFileInfo(outputPath).dir().filePath("S1_"+u.polarization+"_ifg_filtered_phase.tif");
                 mUnwrappingSvc->setParams(mPendingUnwrapParams);
                 mUnwrapFuture=QtConcurrent::run([this]() { mUnwrappingSvc->execute(); });
             } else {
@@ -1410,13 +1412,20 @@ void ApplicationController::runNextFilterUnwrap()
             mUnwrapBusy=false;return;
         }
         p.radarLookup.clear();p.validity.clear();
-        p.filterHistory="NISAR RIFG · exp(iφ) · "+p.filterHistory;
+        p.filterHistory=(fp.rifgAmplitude?QStringLiteral("NISAR RIFG · 原始振幅 · "):QStringLiteral("NISAR RIFG · exp(iφ) · "))+p.filterHistory;
         mMainWindow->processingMonitorPanel()->appendLog(p.filterHistory,"#4A90D9");
         mFilterSvc->setParams(fp);
         mUnwrapFuture=QtConcurrent::run([this](){mFilterSvc->execute();});
         return;
     }
-    if(product.raw().productType=="FilteredPhase"){
+    if(product.raw().productType=="FilteredPhase"&&!nisar14::info(p.source).isEmpty()){
+        if(!p.snaphu||p.nisarWindow.isEmpty()||!p.maskPath.isEmpty()){
+            mMainWindow->processingMonitorPanel()->onError(tr("NISAR 已滤波产品需要雷达选区和 SNAPHU，请清空外部掩膜"));
+            mUnwrapBusy=false;return;
+        }
+        nisar14::bindFiltered(p,fp.inputProductId);
+        p.filterHistory=tr("NISAR RIFG · 复用滤波相位");
+    }else if(product.raw().productType=="FilteredPhase"){
         QDir dir=QFileInfo(p.source).dir();
         QString base=dir.filePath("S1_"+p.polarization+"_");
         p.phasePath=base+"ifg_filtered_phase.tif";p.coherencePath=base+"coh.tif";

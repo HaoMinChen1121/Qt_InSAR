@@ -172,9 +172,22 @@ inline QString catalog(QString reportPath, QJsonObject *baseline = nullptr) {
     }
     bands.append(entry);
   }
+  // Auxiliary complex array is not a browsable scalar band.
+  if (wrapped && data.contains("raw_complex")) {
+    const QFileInfo raw(dir.filePath("wrapped_complex.tif"));
+    require(data["raw_complex"]=="wrapped_complex.tif" && raw.isFile() && !raw.isSymLink(),
+            "缺少原始复数干涉图");
+    const char *drivers[]={"GTiff",nullptr};
+    std::unique_ptr<GDALDataset,decltype(&GDALClose)> d(
+        static_cast<GDALDataset*>(GDALOpenEx(raw.absoluteFilePath().toUtf8(),GDAL_OF_RASTER|GDAL_OF_READONLY,drivers,nullptr,nullptr)),GDALClose);
+    double t[6];
+    require(d&&d->GetRasterCount()==1&&d->GetRasterXSize()==width&&d->GetRasterYSize()==height&&
+            d->GetRasterBand(1)->GetRasterDataType()==GDT_CFloat32&&!d->GetSpatialRef()&&d->GetGeoTransform(t)!=CE_None&&!d->GetGCPCount(),
+            "复数干涉图格网或类型不匹配");
+  }
   QJsonObject summary;
   for (QString field :
-       {"product", "frequency", "polarization", "coherence_threshold", "sign",
+       {"product", "frequency", "polarization", "coherence_threshold", "sign", "raw_complex", "radarGrid",
         "wavelength_m", "valid_pixels", "source_phase", "reference_roi",
         "reference_mm", "reference_phase_rad", "reference_component",
         "reference_pixels", "components", "physics", "quality", "diagnostics",

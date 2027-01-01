@@ -89,7 +89,7 @@ bool ensurePlans(GoldFilterCtx& ctx, int patch)
 
 std::vector<std::complex<float>> goldsteinFilter(
     const std::complex<float>* ifg, int w, int h,
-    double alpha, int patch, int smoothWin, int tile)
+    double alpha, int patch, int smoothWin, int tile, std::function<void(int)> progress, bool preserveSmall)
 {
     std::vector<std::complex<float>> out;
     out.resize(static_cast<size_t>(w) * h);
@@ -121,14 +121,14 @@ std::vector<std::complex<float>> goldsteinFilter(
     {
         for (long i = 0; i < static_cast<long>(w) * h; ++i) {
             const auto& v = ifg[i];
-            if (v.real() * v.real() + v.imag() * v.imag() < kInvalidMag2)
+            if (preserveSmall ? v == std::complex<float>{} : v.real() * v.real() + v.imag() * v.imag() < kInvalidMag2)
                 invalid[i] = 1;
+            else out[i] = {};
         }
     }
 
     // 累积缓冲: 实部/虚部/权重 (每像素最多被 4 个 patch 覆盖, float 精度足够)
-    std::vector<float> accRe(static_cast<size_t>(w) * h, 0.0f);
-    std::vector<float> accIm(static_cast<size_t>(w) * h, 0.0f);
+    // Accumulate into output directly. Saves 8 bytes/pixel on full scenes.
     std::vector<float> accW(static_cast<size_t>(w) * h, 0.0f);
 
     std::vector<std::complex<float>> patchBuf(static_cast<size_t>(patch) * patch);
@@ -139,6 +139,12 @@ std::vector<std::complex<float>> goldsteinFilter(
         for (int tileC0 = 0; tileC0 < w; tileC0 += tile) {
             const int tileC1 = std::min(tileC0 + tile, w);
             for (int r0 = tileR0; r0 < tileR1; r0 += step) {
+                if (progress) {
+                    const auto done = static_cast<long long>(tileR0) * w +
+                        static_cast<long long>(tileC0)*(tileR1-tileR0) +
+                        static_cast<long long>(r0-tileR0)*(tileC1-tileC0);
+                    progress(int(done*100/(static_cast<long long>(w)*h)));
+                }
                 for (int c0 = tileC0; c0 < tileC1; c0 += step) {
                     // 镜像填充读取 patch
                     bool anyValid = false;
@@ -197,8 +203,7 @@ std::vector<std::complex<float>> goldsteinFilter(
                             if (invalid[gi]) continue;
                             const float wt = wv * static_cast<float>(blendWeight1D(c, patch));
                             const auto& v = ctx.fftBuf[static_cast<size_t>(r) * patch + c];
-                            accRe[gi] += v.real() * norm * wt;
-                            accIm[gi] += v.imag() * norm * wt;
+                            out[gi] += std::complex<float>(v.real() * norm * wt, v.imag() * norm * wt);
                             accW[gi] += wt;
                         }
                     }
@@ -210,7 +215,8 @@ std::vector<std::complex<float>> goldsteinFilter(
     for (long i = 0; i < static_cast<long>(w) * h; ++i) {
         if (invalid[i]) continue;   // 无效像素保留原值
         if (accW[i] > 1e-12f)
-            out[i] = std::complex<float>(accRe[i] / accW[i], accIm[i] / accW[i]);
+            out[i] /= accW[i];
+        else out[i] = ifg[i];
     }
     return out;
 #endif

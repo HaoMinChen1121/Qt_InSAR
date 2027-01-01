@@ -1,3 +1,4 @@
+#include "algorithms/NisarTiles.h"
 #include "UnwrappingServiceImpl.h"
 #include "domain/Stage.h"
 #include "../../../InSAR_Unwrap/Experiment.h"
@@ -28,7 +29,10 @@ void UnwrappingServiceImpl::execute(){
                 emit progressChanged(n,QStringLiteral("%1 SNAPHU · %2").arg(mParams.polarization)
                     .arg(n<20?"读取栅格":n<70?"网络流解缠":n<82?"可靠域筛选":"写入产品"));
             };
-            output=experiment::produce(o,mCancelled);
+            if(!p.nisarWindow.isEmpty()){
+                o.progress=[this](int n){emit progressChanged(n,QStringLiteral("NISAR · 分块解缠与接缝检查"));};
+                output=nisar14::unwrap(o,p.nisarWindow,mCancelled);
+            }else output=experiment::produce(o,mCancelled);
             emit progressChanged(100,QStringLiteral("SNAPHU 产品完成"));
         }else {auto phase=unwrap::run(mParams,[this](int percent){
             if(mCancelled)throw std::runtime_error("Unwrap cancelled");

@@ -2,6 +2,7 @@
 #define GOLDSTEINFILTER_H
 
 #include <complex>
+#include <functional>
 #include <vector>
 
 namespace sar {
@@ -14,7 +15,8 @@ namespace sar {
 // tile: 大图分块处理尺寸 (默认 4096, 控制内存)
 std::vector<std::complex<float>> goldsteinFilter(
     const std::complex<float>* ifg, int w, int h,
-    double alpha, int patch, int smoothWin, int tile);
+    double alpha, int patch, int smoothWin, int tile,
+    std::function<void(int)> progress = {}, bool preserveSmall = false);
 
 } // namespace sar
 

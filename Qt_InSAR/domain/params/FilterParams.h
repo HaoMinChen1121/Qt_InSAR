@@ -11,6 +11,8 @@ struct FilterParams
     QString   inputProductId;              // 干涉产品 qsar 路径
     QString complexPath;
     QRect rifgWindow; // Zero-based radar coordinates, null for conventional inputs
+    bool rifgAmplitude=false;
+    QRect looksWindow;
     QString   polarization = "VV";         // 待滤波极化
 
     // 滤波方法

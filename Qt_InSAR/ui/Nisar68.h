@@ -1,3 +1,4 @@
+#include "../algorithms/NisarRunwCompare.h"
 #pragma once
 #include "../algorithms/NisarRun.h"
 #include <QComboBox>
@@ -9,6 +10,8 @@
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QFutureWatcher>
+#include <QProgressDialog>
+#include <memory>
 #include <QInputDialog>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -51,7 +54,7 @@ inline QString open(QWidget *parent) {
   auto mode = new QComboBox;
   mode->addItems({"HDF5 产品清单", "GUNW / RUNW / RIFG", "RSLC 双景窗口试验",
                   "LOS 验证 B − A（同格网、同基准、同符号、mm）",
-                  "原通用图层加载"});
+                  "原通用图层加载","NISAR · 官方 RUNW 对比"});
   form->addRow("任务", mode);
   auto a = field("A  主产品 / 早景 / LOS", {}, 1);
   auto b = field("B  晚景 / 对照 LOS", {}, 1);
@@ -124,6 +127,12 @@ inline QString open(QWidget *parent) {
   form->addRow(log);
   QString result, kind;
   QFutureWatcher<QJsonObject> watcher;
+  QProgressDialog comparing("按斜距和零多普勒时刻匹配 RUNW…","取消对比",0,0,&d);
+  comparing.setWindowModality(Qt::WindowModal);
+  comparing.setAutoClose(false);
+  comparing.setMinimumDuration(2147483647);
+  auto stopCompare=std::make_shared<std::atomic_bool>(false);
+  QObject::connect(&comparing,&QProgressDialog::canceled,&d,[&]{stopCompare->store(true);});
   QObject::connect(history, &QPushButton::clicked, &d, [&] {
     const QString path = QFileDialog::getOpenFileName(
         &d, "打开历史结果", dest->text(), "NISAR 项目 (report.json *.qsar)");
@@ -144,7 +153,7 @@ inline QString open(QWidget *parent) {
     int i = mode->currentIndex();
     bool los = i == 1 && kind != "RIFG";
     for (auto edit : {b, dest}) {
-      bool enabled = edit == b ? i == 2 || i == 3 : i > 0 && i < 4;
+      bool enabled = edit == b ? i == 2 || i == 3 || i == 5 : i > 0 && i != 4;
       edit->setEnabled(enabled);
       browseButtons.value(edit)->setEnabled(enabled);
     }
@@ -163,6 +172,7 @@ inline QString open(QWidget *parent) {
       i == 2 ? "A 早于 B。仅试验平移配准，未去平地及地形。" :
       i == 3 ? "输入同格网、同基准、同符号的 LOS 毫米栅格，计算 B − A。" :
       i == 4 ? "选择要加载的通用图层。" :
+      i == 5 ? "A 自主 unwrapped.qsar，B 官方 RUNW 的 nisar.qsar。两者均需新版雷达轴信息。" :
       !los ? "RIFG 仅输出缠绕相位与相干性，无需 LOS 符号。" :
       "GUNW / RUNW 请根据相位约定选择转换符号，保证朝向卫星为正。");
   };
@@ -197,7 +207,7 @@ inline QString open(QWidget *parent) {
       return;
     }
     if (i == 1 && kind.isEmpty()) identify();
-    if ((i == 2 || i == 3) && b->text().trimmed().isEmpty()) {
+    if ((i == 2 || i == 3 || i == 5) && b->text().trimmed().isEmpty()) {
       log->setPlainText("请选择 B 文件");
       return;
     }
@@ -223,9 +233,14 @@ inline QString open(QWidget *parent) {
     QString window = i == 2 ? QString("%1 %2 %3").arg(row->value()).arg(col->value()).arg(side->value()) : QString();
     int s = !sign->isEnabled() ? 0 : sign->currentIndex() == 2 ? -1 : sign->currentIndex();
     log->setPlainText("处理中，请等待完成…");
-    d.setEnabled(false);
+    if(i==5){
+      stopCompare->store(false);
+      comparing.show();
+      run->setEnabled(false);history->setEnabled(false);
+    }else d.setEnabled(false);
     watcher.setFuture(QtConcurrent::run([=]() -> QJsonObject {
       try {
+        if(i==5)return nisar14::compareRunw(x,y,out,stopCompare.get());
         return execute(i, x, y, out, params, s, ref, window, elevation);
       } catch (const std::exception &e) {
         return {{"error", QString::fromUtf8(e.what())}};
@@ -235,6 +250,7 @@ inline QString open(QWidget *parent) {
     }));
   });
   QObject::connect(&watcher, &QFutureWatcher<QJsonObject>::finished, &d, [&] {
+    comparing.hide();run->setEnabled(true);history->setEnabled(true);
     d.setEnabled(true);
     auto info = watcher.result();
     log->setPlainText(QString::fromUtf8(QJsonDocument(info).toJson()));
@@ -264,6 +280,7 @@ inline QString open(QWidget *parent) {
     }
   });
   d.exec();
+  stopCompare->store(true);
   watcher.waitForFinished();
   return result;
 }

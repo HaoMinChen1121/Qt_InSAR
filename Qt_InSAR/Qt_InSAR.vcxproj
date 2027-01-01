@@ -218,13 +218,18 @@
     <ClInclude Include="algorithms\NisarBaseline.h" />
     <ClInclude Include="algorithms\NisarCatalog.h" />
     <ClInclude Include="algorithms\NisarCompare.h" />
+    <ClInclude Include="algorithms\NisarFiltered.h" />
     <ClInclude Include="algorithms\NisarPair.h" />
     <ClInclude Include="algorithms\NisarPhysics.h" />
     <ClInclude Include="algorithms\NisarProducts.h" />
     <ClInclude Include="algorithms\NisarQuality.h" />
+    <ClInclude Include="algorithms\NisarRadarGrid.h" />
     <ClInclude Include="algorithms\NisarReader.h" />
     <ClInclude Include="algorithms\NisarReference.h" />
     <ClInclude Include="algorithms\NisarRun.h" />
+    <ClInclude Include="algorithms\NisarRunwCompare.h" />
+    <ClInclude Include="algorithms\NisarTiles.h" />
+    <ClInclude Include="algorithms\RifgBaseline.h" />
     <ClInclude Include="algorithms\RifgInput.h" />
     <ClInclude Include="ui\Deformation\LosDialog.h" />
     <ClInclude Include="ui\Deformation\LosOpen.h" />
@@ -303,6 +308,8 @@
     <ClInclude Include="ui\InSARCompare75.h" />
     <ClInclude Include="ui\Nisar68.h" />
     <ClInclude Include="ui\NisarDisplay.h" />
+    <ClInclude Include="ui\NisarSwipe.h" />
+    <ClInclude Include="ui\NisarWindow.h" />
     <ClInclude Include="IconManager.h" />
     <ClInclude Include="icons6528\InsarIcon.h" />
     <ClInclude Include="algorithms\RadarGeocode.h" />

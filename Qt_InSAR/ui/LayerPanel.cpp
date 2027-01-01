@@ -262,7 +262,7 @@ void LayerPanel::registerRadar(QString product,QStringList paths,bool activate){
         productName=="unwrapped.qsar" ? "process/timeline" : "process/ripple"));
     group->setText(1,(productName=="burst.qsar"?tr("Burst 提取"):productName=="filtered.qsar"?tr("滤波"):productName=="unwrapped.qsar"?tr("解缠"):tr("干涉图"))+" · "+QFileInfo(product).dir().dirName().right(6));group->setText(2,tr("雷达"));
     auto manifest=stage::read(product);
-    const bool nisar=manifest["productType"].toString().startsWith("NISAR_");
+    const bool nisar=manifest["nisar"].isObject()||manifest["productType"].toString().startsWith("NISAR_");
     if(nisar)group->setText(1,nisarView::group(manifest)+" · "+QFileInfo(product).dir().dirName().right(6));
     group->setToolTip(1,product);group->setData(0,RadarRole,product);
     group->setFlags(Qt::ItemIsEnabled|Qt::ItemIsSelectable);

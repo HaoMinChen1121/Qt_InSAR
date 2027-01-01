@@ -49,6 +49,12 @@ inline QColor color(int k){
 using nisarView::NisarStyle;
 inline NisarStyle nisarStyle(const QFileInfo &info,QJsonObject* entry=nullptr){
     const QString n=info.fileName();
+    if(n.startsWith("NISAR_")){
+        if(n.endsWith("_ifg_filtered_phase.tif"))return NisarStyle::Wrapped;
+        if(n.endsWith("_coh.tif"))return NisarStyle::Coherence;
+        if(n.endsWith("_conncomp.tif"))return NisarStyle::Components;
+        if(n.endsWith("_unw_phase.tif"))return NisarStyle::Unwrapped;
+    }
     NisarStyle style=NisarStyle::None;
     if(n=="wrapped_phase_rad.tif"||n=="wrappedPhase.tif")style=NisarStyle::Wrapped;
     else if(n=="coherence.tif")style=NisarStyle::Coherence;

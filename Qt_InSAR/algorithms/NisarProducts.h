@@ -100,6 +100,10 @@ inline QJsonObject products(Reader &r, QString out, QString freq, QString pol,
   // Use identical quality rules for both the reference and the exported tiles.
   ProductQuality maskQuality(r,grid,base,layer,width,height);
   bool collectQuality=false;
+  // Preserve the native interferogram separately from displayable phase.
+  // Geometry/quality-invalid samples are NoData, valid low-coherence samples
+  // remain available in the auxiliary file. Filtering still respects phase.
+  std::vector<std::complex<float>> z;
   auto tiles = [&](QRect area, auto consume) {
     for (int y = area.y(); y <= area.bottom();) {
       int h = qMin(512, area.bottom() - y + 1);
@@ -110,7 +114,7 @@ inline QJsonObject products(Reader &r, QString out, QString freq, QString pol,
         if (components)
           c = r.read(cc, x, y, w, h);
         if (wrapped) {
-          auto z = r.complexData(phase, x, y, w, h);
+          z = r.complexData(phase, x, y, w, h);
           for (int i = 0; i < w * h; ++i)
             p[i] = std::isfinite(z[i].real()) && std::isfinite(z[i].imag()) &&
                            z[i] != std::complex<float>()
@@ -162,7 +166,7 @@ inline QJsonObject products(Reader &r, QString out, QString freq, QString pol,
     opts.AddString("COMPRESS=DEFLATE");
     opts.AddString("BIGTIFF=IF_SAFER");
     DS ds(driver->Create(stage.filePath(name + ".tif").toUtf8().constData(),
-                         width, height, 1, label ? GDT_UInt16 : GDT_Float32,
+                         width, height, 1, name=="wrapped_complex" ? GDT_CFloat32 : label ? GDT_UInt16 : GDT_Float32,
                          opts.List()),
           GDALClose);
     check(bool(ds), "无法创建文件：" + target);
@@ -181,13 +185,16 @@ inline QJsonObject products(Reader &r, QString out, QString freq, QString pol,
       ds->SetMetadataItem("REFERENCE_PHASE_RAD",
                           QByteArray::number(median, 'g', 17).constData());
     }
-    files[name] = target;
+    if (name!="wrapped_complex") files[name] = target;
     return ds;
   };
   auto radians =
       create(wrapped ? "wrapped_phase_rad" : "unwrapped_phase_rad", "rad");
   auto quality = create("coherence", "1");
   DS labels(nullptr, GDALClose), los(nullptr, GDALClose);
+  DS raw(nullptr, GDALClose);
+  if (wrapped)
+    raw = create("wrapped_complex", "1");
   if (components)
     labels = create("connected_components", "1", true);
   if (!wrapped)
@@ -200,6 +207,13 @@ inline QJsonObject products(Reader &r, QString out, QString freq, QString pol,
                                            GDT_Float32, 0, 0) == CE_None,
             "写入 GeoTIFF 失败");
     };
+    if(raw){
+      for(size_t i=0;i<z.size();++i)
+        if(!std::isfinite(q[i])||!std::isfinite(z[i].real())||!std::isfinite(z[i].imag())||z[i]==std::complex<float>{})
+          z[i]={NAN,NAN};
+      check(raw->GetRasterBand(1)->RasterIO(GF_Write,x,y,w,h,z.data(),w,h,GDT_CFloat32,0,0)==CE_None,
+            "无法写入原始复数干涉图");
+    }
     write(radians, p);
     write(quality, q);
     if (labels)
@@ -243,6 +257,11 @@ inline QJsonObject products(Reader &r, QString out, QString freq, QString pol,
     }
   }
   CPLErrorReset();
+  if (wrapped) {
+    result["raw_complex"]="wrapped_complex.tif";
+    files["wrapped_complex"]=QDir(out).absoluteFilePath("wrapped_complex.tif");
+    raw.reset();
+  }
   radians.reset();
   quality.reset();
   labels.reset();

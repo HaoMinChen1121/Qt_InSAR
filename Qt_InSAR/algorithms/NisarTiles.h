@@ -1,0 +1,467 @@
+#pragma once
+#include "../../InSAR_Unwrap/Experiment.h"
+#include "domain/Stage.h"
+#include <QElapsedTimer>
+#include <QRect>
+#include <algorithm>
+#include <cmath>
+#include <gdal_priv.h>
+#include <map>
+#include <memory>
+#include <type_traits>
+#include <vector>
+namespace nisar14 {
+namespace mosaic {
+using stage::ensure;
+using DS = std::unique_ptr<GDALDataset, decltype(&GDALClose)>;
+constexpr double tau = 6.283185307179586;
+inline DS openRaster(QString path) {
+  const char *drivers[] = {"GTiff", nullptr};
+  DS d((GDALDataset *)GDALOpenEx(path.toUtf8(),
+                                 GDAL_OF_RASTER | GDAL_OF_READONLY, drivers,
+                                 nullptr, nullptr),
+       GDALClose);
+  double gt[6];
+  ensure(d && d->GetRasterCount() == 1 && !d->GetSpatialRef() &&
+             d->GetGeoTransform(gt) != CE_None,
+         "需要单波段雷达栅格 " + path);
+  return d;
+}
+inline DS create(QString path, QSize size, GDALDataType type) {
+  auto drv = GetGDALDriverManager()->GetDriverByName("GTiff");
+  ensure(drv, "缺少 GTiff");
+  DS d(
+      drv->Create(path.toUtf8(), size.width(), size.height(), 1, type, nullptr),
+      GDALClose);
+  ensure(d && d->GetRasterBand(1)->SetNoDataValue(
+                  type == GDT_Float32 ? -9999 : 0) == CE_None,
+         "无法创建 " + path);
+  return d;
+}
+inline void finish(DS &d) {
+  CPLErrorReset();
+  d.reset();
+  ensure(CPLGetLastErrorType() < CE_Failure, "写入磁盘失败");
+}
+template <class T>
+inline void io(DS &d, QRect r, std::vector<T> &data, GDALRWFlag rw) {
+  const int w = r.width(), h = r.height();
+  if (rw == GF_Read)
+    data.resize(w * h);
+  auto type = std::is_same<T, float>::value ? GDT_Float32
+              : sizeof(T) == 1              ? GDT_Byte
+                                            : GDT_UInt32;
+  ensure(data.size() == size_t(w * h) &&
+             d->GetRasterBand(1)->RasterIO(rw, r.x(), r.y(), w, h, data.data(),
+                                           w, h, type, 0, 0) == CE_None,
+         "雷达分块读写失败");
+}
+struct Block {
+  QRect core, extent;
+  QString base;
+  template <class T>
+  std::vector<T> read(QString suffix, QRect r, T empty) const {
+    if (base.isEmpty())
+      return std::vector<T>(r.width() * r.height(), empty);
+    auto d = openRaster(base + suffix + ".tif");
+    std::vector<T> a;
+    io(d, r.translated(-extent.topLeft()), a, GF_Read);
+    return a;
+  }
+};
+struct Vote {
+  int n = 0, agree = 0, cycles = 0;
+  std::map<int, int> bins;
+  void add(double d) {
+    ++n;
+    if (!std::isfinite(d) || std::abs(d) > 1e8)
+      return;
+    int k = int(std::round(d / tau));
+    if (std::abs(d - tau * k) > .05)
+      return;
+    int v = ++bins[k];
+    if (v > agree) {
+      agree = v;
+      cycles = k;
+    }
+  }
+  bool strong() const { return n >= 16 && agree >= .8 * n; }
+};
+struct Edge {
+  int a, b;
+  Vote vote;
+};
+// Weighted union-find. delta is the correction (cycles) relative to the parent.
+struct Graph {
+  struct Node {
+    int parent, rank = 0;
+    qint64 delta = 0;
+  };
+  std::vector<Node> nodes;
+  std::map<std::pair<int, unsigned>, int> ids;
+  int id(int t, unsigned cc) {
+    auto key = std::make_pair(t, cc);
+    auto p = ids.emplace(key, int(nodes.size()));
+    if (p.second)
+      nodes.push_back({p.first->second});
+    return p.first->second;
+  }
+  int root(int i) {
+    auto &n = nodes[i];
+    int p = n.parent;
+    if (p != i) {
+      n.parent = root(p);
+      n.delta += nodes[p].delta;
+    }
+    return n.parent;
+  }
+  // correction(b) - correction(a) = round((raw(a) - raw(b))/tau)
+  bool link(int a, int b, int k) {
+    int u = root(a), v = root(b);
+    qint64 d = k + nodes[a].delta - nodes[b].delta;
+    if (u == v)
+      return d == 0;
+    if (nodes[u].rank < nodes[v].rank) {
+      std::swap(u, v);
+      d = -d;
+    }
+    nodes[v].parent = u;
+    nodes[v].delta = d;
+    if (nodes[u].rank == nodes[v].rank)
+      ++nodes[u].rank;
+    return true;
+  }
+};
+inline void compare(const std::vector<Block> &blocks, int i, int j, Graph &g,
+                    std::vector<Edge> &edges) {
+  const auto &a = blocks[i], &b = blocks[j];
+  if (a.base.isEmpty() || b.base.isEmpty())
+    return;
+  auto r = a.extent.intersected(b.extent);
+  auto x = a.read("unw_phase", r, -9999.f), y = b.read("unw_phase", r, -9999.f);
+  auto u = a.read("conncomp", r, 0u), v = b.read("conncomp", r, 0u);
+  std::map<std::pair<unsigned, unsigned>, Vote> votes;
+  for (size_t k = 0; k < x.size(); ++k)
+    if (u[k] && v[k])
+      votes[{u[k], v[k]}].add(double(x[k]) - y[k]);
+  for (auto &p : votes)
+    edges.push_back(
+        {g.id(i, p.first.first), g.id(j, p.first.second), std::move(p.second)});
+}
+} // namespace mosaic
+inline QString unwrap(const experiment::Options &o, QRect roi,
+                      const std::atomic_bool &stop, int tile = 2048,
+                      int overlap = 128) {
+  using namespace mosaic;
+  QElapsedTimer timer;
+  timer.start();
+  auto tick = [&](int n) {
+    ensure(!stop.load(), "已取消分块解缠");
+    if (o.progress)
+      o.progress(n);
+    ensure(!stop.load(), "已取消分块解缠");
+  };
+  tick(0);
+  GDALAllRegister();
+  ensure(tile >= 64 && tile <= 4096 && overlap >= 4 && overlap <= tile / 4,
+         "分块边长或重叠宽度无效");
+  ensure(QStringList{"VV", "HH", "HV", "VH"}.contains(o.productPol) &&
+             !o.output.isEmpty() && QDir().mkpath(o.output),
+         "极化或输出目录无效");
+  auto input = openRaster(o.phase);
+  QSize size(input->GetRasterXSize(), input->GetRasterYSize());
+  input.reset();
+  if (roi.isNull())
+    roi = QRect(QPoint(), size);
+  int w = roi.width(), h = roi.height();
+  ensure(w >= 8 && h >= 8 && QRect(QPoint(), size).contains(roi) &&
+             qint64(w) * h <= 1000000000,
+         "雷达选区越界或尺寸无效");
+  auto root = stage::read(o.source);
+  ensure(root["productType"] == "FilteredPhase" && root["radar"].toBool(),
+         "需要雷达滤波产品");
+  auto meta = root["nisar"].toObject();
+  if (meta.isEmpty())
+    meta = stage::read(QFileInfo(o.source).dir().filePath(
+        "filtered_quality.json"))["filterQuality"]
+               .toObject()["rifg"]
+               .toObject();
+  auto window = meta["radarWindow"].toArray();
+  ensure(window.size() == 4 && window.at(0).toInt(-1) >= 0 &&
+             window.at(1).toInt(-1) >= 0 &&
+             qint64(window.at(0).toInt()) + size.width() <= 2147483647 &&
+             qint64(window.at(1).toInt()) + size.height() <= 2147483647 &&
+             window.at(2).toInt() == size.width() &&
+             window.at(3).toInt() == size.height(),
+         "雷达窗口与滤波栅格不一致");
+  ensure(!meta.contains("polarization") || meta["polarization"] == o.productPol,
+         "极化不一致");
+  meta["polarization"] = o.productPol;
+  QString freq = meta["frequency"].toString();
+  ensure(freq == "A" || freq == "B", "频率组错误");
+  meta["frequency"] = freq;
+  meta["radarWindow"] = QJsonArray{window.at(0).toInt() + roi.x(),
+                                   window.at(1).toInt() + roi.y(), w, h};
+  QString prefix = "NISAR_" + freq + "_" + o.productPol + "_";
+  QTemporaryDir out(QDir(o.output).filePath("NISAR_UNW_XXXXXX")),
+      tmp(QDir(o.output).filePath("NISAR_work_XXXXXX"));
+  ensure(out.isValid() && tmp.isValid(), "无法创建解缠工作目录");
+  auto crop = [&](QString path, QRect r, QString name) -> QString {
+    if (path.isEmpty())
+      return {};
+    auto src = openRaster(path);
+    auto b = src->GetRasterBand(1);
+    ensure(src->GetRasterXSize() == size.width() &&
+               src->GetRasterYSize() == size.height(),
+           "雷达格网不一致 " + path);
+    std::vector<float> a;
+    io(src, r, a, GF_Read);
+    if (!(b->GetMaskFlags() & GMF_ALL_VALID)) {
+      std::vector<unsigned char> m(a.size());
+      ensure(b->GetMaskBand()->RasterIO(GF_Read, r.x(), r.y(), r.width(),
+                                        r.height(), m.data(), r.width(),
+                                        r.height(), GDT_Byte, 0, 0) == CE_None,
+             "掩膜读取失败");
+      for (size_t i = 0; i < a.size(); ++i)
+        if (!m[i])
+          a[i] = -9999;
+    }
+    auto f = tmp.filePath(name + ".tif");
+    auto d = create(f, r.size(), GDT_Float32);
+    io(d, QRect(QPoint(), r.size()), a, GF_Write);
+    finish(d);
+    return f;
+  };
+  const int nx = (w + tile - 1) / tile, ny = (h + tile - 1) / tile, n = nx * ny;
+  ensure(n <= 4096, "分块过多，请增大分块");
+  std::vector<Block> blocks;
+  Graph graph;
+  std::vector<Edge> edges;
+  QJsonArray skipped;
+  for (int y = 0; y < ny; ++y)
+    for (int x = 0; x < nx; ++x) {
+      int i = int(blocks.size());
+      tick(80 * i / n);
+      auto boundary = [](int index, int length, int count) {
+        return int(qint64(index) * length / count);
+      };
+      int x0 = boundary(x, w, nx), x1 = boundary(x + 1, w, nx),
+          y0 = boundary(y, h, ny), y1 = boundary(y + 1, h, ny);
+      QRect core(roi.x() + x0, roi.y() + y0, x1 - x0, y1 - y0);
+      auto r =
+          core.adjusted(-overlap, -overlap, overlap, overlap).intersected(roi);
+      Block block{core, r, {}};
+      auto local = o;
+      local.output = tmp.path();
+      local.nativeRadar = true;
+      local.phase = crop(o.phase, r, "phase");
+      local.coherence = crop(o.coherence, r, "coherence");
+      local.validity = crop(o.validity, r, "validity");
+      local.water = crop(o.water, r, "water");
+      local.progress = [&](int p) { tick((100 * i + p) * 80 / (100 * n)); };
+      try {
+        auto result = experiment::produce(local, stop);
+        block.base =
+            QFileInfo(result).dir().filePath("S1_" + o.productPol + "_");
+      } catch (const std::exception &e) {
+        QString err = QString::fromUtf8(e.what());
+        if (err != "Too few eligible pixels" &&
+            !err.startsWith("No reliable components:"))
+          throw;
+        skipped.append(i);
+      }
+      blocks.push_back(block);
+      if (x)
+        compare(blocks, i - 1, i, graph, edges);
+      if (y)
+        compare(blocks, i - nx, i, graph, edges);
+    }
+  tick(81);
+  std::stable_sort(
+      edges.begin(), edges.end(),
+      [](const Edge &a, const Edge &b) { return a.vote.agree > b.vote.agree; });
+  QJsonArray seam;
+  int weak = 0, conflicts = 0;
+  double disagreement = 0, samples = 0;
+  std::vector<std::pair<int, unsigned>> labels(graph.ids.size());
+  for (auto &p : graph.ids)
+    labels[p.second] = p.first;
+  for (auto &e : edges) {
+    bool ok = e.vote.strong();
+    bool linked = ok && graph.link(e.a, e.b, e.vote.cycles);
+    weak += !ok;
+    conflicts += ok && !linked;
+    samples += e.vote.n;
+    disagreement += e.vote.n - e.vote.agree;
+    if (seam.size() < 2048)
+      seam.append(QJsonObject{{"a", labels[e.a].first},
+                              {"b", labels[e.b].first},
+                              {"componentA", double(labels[e.a].second)},
+                              {"componentB", double(labels[e.b].second)},
+                              {"samples", e.vote.n},
+                              {"agree", e.vote.agree},
+                              {"cycles", e.vote.cycles},
+                              {"accepted", linked}});
+  }
+  QJsonArray bands;
+  auto band = [&](QString key, QString type, GDALDataType dt) {
+    QString file = prefix + key + ".tif";
+    auto b = stage::band(file, o.productPol, type, w, h, key == "unw_phase");
+    b["subSwath"] = freq;
+    bands.append(b);
+    return create(out.filePath(file), roi.size(), dt);
+  };
+  auto phase = band("unw_phase", "phase", GDT_Float32),
+       cc = band("conncomp", "components", GDT_UInt32);
+  auto mask = band("mask", "mask", GDT_Byte),
+       grade = band("reliability", "grade", GDT_Byte),
+       reason = band("reason", "reason", GDT_Byte);
+  std::vector<std::pair<QString, DS>> extra;
+  if (o.diagnostics)
+    for (QString key : {"raw_unw_phase", "residue", "rewrap_error"})
+      extra.emplace_back(
+          key, band(key, key == "raw_unw_phase" ? "phase" : key, GDT_Float32));
+  std::map<int, unsigned> global;
+  int kept = 0;
+  double squares = 0;
+  // Compare adjacent pixels on opposite sides of the retained tile cores.
+  // Only compare within one merged component. A >pi step is a candidate,
+  // not proof of an integer error in high-gradient terrain.
+  struct Boundary {
+    unsigned component = 0;
+    float value = 0;
+  };
+  std::vector<Boundary> above(w), left(tile);
+  int adjacent = 0, separate = 0, jumps = 0;
+  double maxStep = 0;
+  QJsonArray jumpExamples;
+  auto wrapped = openRaster(o.phase);
+  for (int i = 0; i < n; ++i) {
+    tick(82 + 17 * i / n);
+    auto &b = blocks[i];
+    auto r = b.core.translated(-roi.topLeft());
+    auto p = b.read("unw_phase", b.core, -9999.f);
+    auto c = b.read("conncomp", b.core, 0u);
+    std::map<unsigned, std::pair<unsigned, qint64>> lookup;
+    std::vector<float> src;
+    io(wrapped, b.core, src, GF_Read);
+    for (size_t j = 0; j < c.size(); ++j)
+      if (c[j]) {
+        auto &m = lookup[c[j]];
+        if (!m.first) {
+          int id = graph.id(i, c[j]), parent = graph.root(id);
+          m.first =
+              global.emplace(parent, unsigned(global.size() + 1)).first->second;
+          m.second = graph.nodes[id].delta;
+        }
+        c[j] = m.first;
+        p[j] = float(double(p[j]) + tau * m.second);
+        double err = std::remainder(double(p[j]) - src[j], tau);
+        squares += err * err;
+        ++kept;
+      }
+    auto inspect = [&](Boundary before, int j, int x, int y, bool vertical) {
+      if (!before.component || !c[j])
+        return;
+      if (before.component != c[j]) {
+        ++separate;
+        return;
+      }
+      ++adjacent;
+      double step = double(p[j]) - before.value;
+      maxStep = std::max(maxStep, std::abs(step));
+      if (std::abs(step) <= tau * .5)
+        return;
+      ++jumps;
+      if (jumpExamples.size() < 64)
+        jumpExamples.append(QJsonObject{{"row", y},
+                                        {"col", x},
+                                        {"from", vertical ? "above" : "left"},
+                                        {"step_rad", step},
+                                        {"component", double(c[j])}});
+    };
+    for (int x = 0; x < r.width(); ++x) {
+      if (r.y())
+        inspect(above[r.x() + x], x, r.x() + x, r.y(), true);
+      int last = (r.height() - 1) * r.width() + x;
+      above[r.x() + x] = {c[last], p[last]};
+    }
+    for (int y = 0; y < r.height(); ++y) {
+      if (r.x())
+        inspect(left[y], y * r.width(), r.x(), r.y() + y, false);
+      int last = (y + 1) * r.width() - 1;
+      left[y] = {c[last], p[last]};
+    }
+    io(phase, r, p, GF_Write);
+    io(cc, r, c, GF_Write);
+    auto copy = [&](QString key, DS &d) {
+      auto v = b.read(key, b.core, static_cast<unsigned char>(0));
+      io(d, r, v, GF_Write);
+    };
+    copy("mask", mask);
+    copy("reliability", grade);
+    copy("reason", reason);
+    for (auto &e : extra) {
+      auto a = b.read(e.first, b.core, -9999.f);
+      if (e.first == "rewrap_error")
+        for (size_t j = 0; j < a.size(); ++j)
+          if (c[j])
+            a[j] = float(std::remainder(double(p[j]) - src[j], tau));
+      io(e.second, r, a, GF_Write);
+    }
+  }
+  ensure(kept > 0, "没有可靠解缠像元，请检查相干阈值、选区和掩膜");
+  for (auto d : {&phase, &cc, &mask, &grade, &reason})
+    finish(*d);
+  for (auto &d : extra)
+    finish(d.second);
+  QJsonObject qa{{"nisar", meta},
+                 {"algorithm", "SNAPHU"},
+                 {"costModel", "DEFO"},
+                 {"looksAssumed", o.looks},
+                 {"init", o.mcf ? "MCF" : "MST"},
+                 {"width", w},
+                 {"height", h},
+                 {"filter", o.filterHistory},
+                 {"minimumPixels", o.minimumPixels},
+                 {"coherenceMin", o.threshold},
+                 {"polarization", o.productPol},
+                 {"output", prefix + "unw_phase.tif"},
+                 {"unit", "rad"},
+                 {"regions", int(global.size())},
+                 {"kept", kept},
+                 {"rewrapRmseRad", std::sqrt(squares / kept)},
+                 {"tileCount", n},
+                 {"tileColumns", nx},
+                 {"tileRows", ny},
+                 {"maxCore", tile},
+                 {"halo", overlap},
+                 {"skippedTiles", skipped},
+                 {"weakPairs", weak},
+                 {"cycleConflicts", conflicts},
+                 {"overlapSamples", samples},
+                 {"overlapDisagreements", disagreement},
+                 {"pairCount", int(edges.size())},
+                 {"pairExamples", seam},
+                 {"elapsedMs", double(timer.elapsed())}};
+  qa["seamDiagnostics"] = QJsonObject{{"sameComponentEdges", adjacent},
+                                      {"differentComponentEdges", separate},
+                                      {"maxAbsStepRad", maxStep},
+                                      {"overPiCandidates", jumps},
+                                      {"examplesLocalZeroBased", jumpExamples}};
+  qa["overlapRule"] =
+      ">=16 pairs, >=80% within 0.05 rad of one integer cycle offset";
+  qa["localInputWindow"] = QJsonArray{roi.x(), roi.y(), w, h};
+  qa["mask"] = o.water;
+  qa["diagnostics"] = o.diagnostics;
+  stage::publish(out.path(), "unwrapped", "UnwrappedPhase", o.source, true,
+                 bands, qa);
+  auto manifest = out.filePath("unwrapped.qsar");
+  auto result = stage::read(manifest);
+  result["nisar"] = meta;
+  stage::save(manifest, result);
+  tick(100);
+  out.setAutoRemove(false);
+  return manifest;
+}
+} // namespace nisar14

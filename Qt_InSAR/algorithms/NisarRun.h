@@ -1,4 +1,6 @@
 #pragma once
+#include "NisarRadarGrid.h"
+#include "NisarRunwCompare.h"
 #include "NisarCatalog.h"
 #include "NisarCompare.h"
 #include "NisarPair.h"
@@ -53,6 +55,8 @@ inline QJsonObject execute(int mode, QString a, QString b, QString dest,
       check(r.kind != "RIFG" || request.mode == "input",
             "RIFG 仅提供缠绕相位，请清空 LOS 参考区");
       result = products(r, out, f, pol, t, sign, {});
+      if (r.kind=="RIFG" || r.kind=="RUNW")
+        result["radarGrid"] = nisar14::radarGrid(r, f, result["source_phase"].toString());
       result["source"] = r.inventory();
       if (!demPath.isEmpty())
         result["diagnostic_dem"] = demPath;

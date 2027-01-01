@@ -1,3 +1,4 @@
+#include "algorithms/RifgBaseline.h"
 #include "algorithms/RifgInput.h"
 #include "domain/PhaseScope.h"
 #include "FilterServiceImpl.h"
@@ -51,7 +52,7 @@ void FilterServiceImpl::execute(){
         int w=mParams.rifgWindow.width(),h=mParams.rifgWindow.height();
         rifg::Data data;
         if(nisar){
-            data=rifg::load(mParams.inputProductId,mParams.polarization,mParams.rifgWindow);
+            data=rifg::load(mParams.inputProductId,mParams.polarization,mParams.rifgWindow,mParams.rifgAmplitude,mParams.looksWindow);
         }else{
         DS src(static_cast<GDALDataset*>(GDALOpen(mParams.complexPath.toUtf8().constData(),GA_ReadOnly)),GDALClose);
         double geo[6];
@@ -66,7 +67,8 @@ void FilterServiceImpl::execute(){
         }
         auto& raw=data.raw;
         emit progressChanged(10,QStringLiteral("雷达网格 Goldstein 滤波"));
-        auto filtered=sar::goldsteinFilter(raw.data(),w,h,mParams.goldsteinAlpha,mParams.goldsteinWindowSize,5,4096);
+        auto filtered=sar::goldsteinFilter(raw.data(),w,h,mParams.goldsteinAlpha,mParams.goldsteinWindowSize,5,4096,
+            [&](int percent){check(true);emit progressChanged(10+percent*6/10,QStringLiteral("Goldstein 滤波"));},nisar&&mParams.rifgAmplitude);
         check(filtered.size()==raw.size());
         std::vector<float> phase(w*h,-9999);
         for(int i=0;i<w*h;++i){
@@ -76,7 +78,9 @@ void FilterServiceImpl::execute(){
         QString path=mParams.outputDir.isEmpty()?QFileInfo(mParams.inputProductId).absolutePath()+"/filter":mParams.outputDir;
         check(QDir().mkpath(path));
         QTemporaryDir dir(path+(nisar?"/NISAR_FLT_XXXXXX":"/S1_FLT_XXXXXX"));check(dir.isValid());
-        QString base=dir.path()+"/S1_"+mParams.polarization+"_ifg_filtered";
+        const QString pol=mParams.polarization;
+        const QString prefix=(nisar?"NISAR_"+data.history["frequency"].toString()+"_":QStringLiteral("S1_"))+pol+"_";
+        QString base=dir.filePath(prefix+"ifg_filtered");
         auto save=[&](QString file,GDALDataType type,void* data){
             auto driver=GetGDALDriverManager()->GetDriverByName("GTiff");check(driver!=nullptr);
             DS dst(driver->Create(file.toUtf8().constData(),w,h,1,type,nullptr),GDALClose);
@@ -88,11 +92,16 @@ void FilterServiceImpl::execute(){
         };
         if(mParams.saveComplex)save(base+".tif",GDT_CFloat32,filtered.data());
         save(base+"_phase.tif",GDT_Float32,phase.data());
-        const QString pol=mParams.polarization,prefix="S1_"+pol+"_";
+        std::vector<Z>().swap(filtered);
         const auto parent=QFileInfo(mParams.inputProductId).absoluteDir();
         QJsonArray bands;
         auto add=[&](QString file,QString type,bool visible=false){
-            bands.append(stage::band(file,pol,type,w,h,visible));
+            auto item=stage::band(file,pol,type,w,h,visible);
+            if(nisar){
+                item["subSwath"]=data.history["frequency"];
+                item["unit"]=type=="phase"?"rad":"1";
+            }
+            bands.append(item);
         };
         add(prefix+"ifg_filtered_phase.tif","phase",true);
         if(mParams.saveComplex)add(prefix+"ifg_filtered.tif","complex");
@@ -113,6 +122,7 @@ void FilterServiceImpl::execute(){
         auto wrap=[](double a){return std::remainder(a,6.283185307179586);};
         auto okPixel=[&](int i){return phase[i]!=-9999;};
         for(int i=0;i<w*h;i++){
+            if(!(i%1048576)){check(true);emit progressChanged(72+int(qint64(i)*20/(w*h)),QStringLiteral("滤波残差统计"));}
             rawCount+=raw[i]!=Z{};
             if(!okPixel(i))continue;
             ++common;
@@ -139,6 +149,7 @@ void FilterServiceImpl::execute(){
             qa["cellEdgeRmsAfterRad"]=std::sqrt(grad1/edges);
             if(before)qa["residueReductionPercent"]=100.*(before-after)/before;
         }
+        if(nisar)qa["xj_regression"]=rifg::baseline(mParams,qa);
         auto readGrid=[&](QString key){
             std::vector<float> values(w*h,1.f);
             auto path=dir.filePath(prefix+key+".tif");
@@ -148,16 +159,25 @@ void FilterServiceImpl::execute(){
                 d->GetRasterBand(1)->RasterIO(GF_Read,0,0,w,h,values.data(),w,h,GDT_Float32,0,0)==CE_None);
             return values;
         };
-        auto coherence=readGrid("coh"),validity=readGrid("validity");
-        auto scope=phaseScope::measure(phase.data(),coherence.data(),validity.data(),w,h,mParams.coherenceThreshold);
+        auto coherence=readGrid("coh"),validity=nisar?std::vector<float>{}:readGrid("validity");
+        check(true);
+        auto scope=phaseScope::measure(phase.data(),coherence.data(),nisar?nullptr:validity.data(),w,h,mParams.coherenceThreshold);
         for(int i=0;i<w*h;i++)if(phase[i]!=-9999)phase[i]=std::arg(raw[i]);
-        auto pre=phaseScope::measure(phase.data(),coherence.data(),validity.data(),w,h,mParams.coherenceThreshold);
+        check(true);
+        auto pre=phaseScope::measure(phase.data(),coherence.data(),nisar?nullptr:validity.data(),w,h,mParams.coherenceThreshold);
         scope["residuesBefore"]=pre["residues"].toInt();
         stage::publish(QDir(dir.path()),"filtered","FilteredPhase",mParams.inputProductId,true,bands,
             {{"polarization",pol},{"width",w},{"height",h},{"filter","Goldstein"},
              {"commonScope",scope},{"filterQuality",qa},{"filterAlpha",mParams.goldsteinAlpha},{"filterWindow",mParams.goldsteinWindowSize},
              {"radarLookup",nisar?QString():parent.filePath("geocoded/"+prefix+"radar_index.tif")},{"unit","rad"}});
         check(true);
+        if(nisar){
+            auto manifest=stage::read(dir.filePath("filtered.qsar"));
+            check(!manifest.isEmpty());
+            manifest["nisar"]=data.history;
+            stage::save(dir.filePath("filtered.qsar"),manifest);
+        }
+        emit progressChanged(100,QStringLiteral("滤波产品已写入"));
         dir.setAutoRemove(false);
         output=dir.filePath("filtered.qsar");
     }catch(const std::exception& e){emit errorOccurred(QString::fromUtf8(e.what()));}
