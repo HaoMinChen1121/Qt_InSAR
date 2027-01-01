@@ -1,0 +1,100 @@
+#pragma once
+#include "NisarCompare.h"
+#include "NisarPair.h"
+#include "NisarProducts.h"
+#include "NisarReader.h"
+#include <QDateTime>
+#include <QJsonDocument>
+#include <QSaveFile>
+#include <QTemporaryDir>
+namespace nisar68 {
+inline QJsonObject execute(int mode, QString a, QString b, QString dest,
+                           QString param, int sign, QString region,
+                           QString window) {
+  if (mode == 0)
+    return Reader(a).inventory();
+  QTemporaryDir dir(QDir(dest).absoluteFilePath("NISAR_XXXXXX"));
+  auto check = Reader::require;
+  check(dir.isValid(), "输出目录不可写");
+  QString out = dir.path();
+  QJsonObject result;
+  if (mode == 3)
+    result = compare(a, b, out);
+  else {
+    Reader r(a);
+    check(r.root.startsWith("/science/LSAR/"), "当前仅处理 LSAR");
+    auto fields = param.simplified().toUpper().split(' ');
+    check(fields.size() == 3, "请输入 A HH 0.30");
+    QString f = fields[0], pol = fields[1];
+    check((f == "A" || f == "B") &&
+              QStringList{"HH", "VV", "HV", "VH", "RH", "RV", "LH", "LV"}
+                  .contains(pol),
+          "频率或极化错误");
+    auto nums = [&](QString val, int count) {
+      auto parts = val.simplified().split(' ');
+      check(parts.size() == count, "参数个数错误");
+      QVector<int> v;
+      for (auto t : parts) {
+        bool ok;
+        int x = t.toInt(&ok);
+        check(ok && x >= 0 && x < 100000000, "无效行列参数");
+        v << x;
+      }
+      return v;
+    };
+    if (mode == 1) {
+      bool ok;
+      double t = fields[2].toDouble(&ok);
+      check(ok, "相干阈值无效");
+      QRect roi;
+      if (!region.trimmed().isEmpty()) {
+        auto v = nums(region, 4);
+        check(v[2] > 0 && v[3] > 0 && qint64(v[2]) * v[3] <= 4000000,
+              "参考区大小无效");
+        roi = QRect(v[0], v[1], v[2], v[3]);
+      }
+      result = products(r, out, f, pol, t, sign, roi);
+    } else {
+      Reader s(b);
+      check(r.kind == "RSLC" && s.root == r.root, "请选择两景 LSAR RSLC");
+      for (auto k : {"trackNumber", "frameNumber", "lookDirection",
+                     "orbitPassDirection"})
+        check(r.text(r.id + k) == s.text(s.id + k), k);
+      auto date = [](Reader &d) {
+        return QDate::fromString(d.text(d.id + "zeroDopplerStartTime").left(10),
+                                 Qt::ISODate);
+      };
+      check(date(r).isValid() && date(s).isValid() && date(r) < date(s),
+            "A 必须早于 B");
+      QString base = r.root + "/swaths/frequency" + f + "/";
+      for (auto k : {"processedCenterFrequency", "processedRangeBandwidth",
+                     "slantRangeSpacing"}) {
+        double u = r.scalar(base + k), v = s.scalar(base + k);
+        check(u > 0 && std::abs(u - v) <= u * 1e-7, k);
+      }
+      auto w = nums(window, 3);
+      int n = w[2];
+      check(n >= 64 && n <= 2048, "窗口边长 64–2048");
+      auto load = [&](Reader &d) {
+        return d.complexData(base + pol, w[1], w[0], n, n);
+      };
+      result = pairWindow(load(r), load(s), n, out);
+      result["secondary"] = s.inventory();
+    }
+    result["source"] = r.inventory();
+  }
+  result["output"] = out;
+  result["A"] = a;
+  result["B"] = b;
+  result["parameters"] = param;
+  result["reference"] = region;
+  result["window"] = window;
+  QSaveFile report(out + "/report.json");
+  auto bytes = QJsonDocument(result).toJson();
+  check(report.open(QIODevice::WriteOnly) &&
+            report.write(bytes) == bytes.size() && report.commit(),
+        "报告保存失败");
+  dir.setAutoRemove(false);
+  return result;
+}
+} // namespace nisar68

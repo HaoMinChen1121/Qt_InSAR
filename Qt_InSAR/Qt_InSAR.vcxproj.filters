@@ -87,6 +87,11 @@
     <ClInclude Include="algorithms\LosImport.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\AsfDiagnostics.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\AsfReview.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\NisarCompare.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\NisarPair.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\NisarProducts.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\NisarReader.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\NisarRun.h"><Filter>algorithms</Filter></ClInclude>
   </ItemGroup>
   <!-- controllers -->
   <ItemGroup>
@@ -423,6 +428,7 @@
     <ClInclude Include="ui\SarAnalysis.inc"><Filter>ui</Filter></ClInclude>
     <ClInclude Include="ui\Audit75.h"><Filter>ui</Filter></ClInclude>
     <ClInclude Include="ui\InSARCompare75.h"><Filter>ui</Filter></ClInclude>
+    <ClInclude Include="ui\Nisar68.h"><Filter>ui</Filter></ClInclude>
   </ItemGroup>
   <!-- ui\BurstExtract -->
   <ItemGroup>

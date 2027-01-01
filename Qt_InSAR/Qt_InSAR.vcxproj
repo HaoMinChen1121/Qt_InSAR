@@ -73,14 +73,14 @@
       <LanguageStandard>stdcpp17</LanguageStandard>
       <EnableEnhancedInstructionSet>AdvancedVectorExtensions2</EnableEnhancedInstructionSet>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
-      <PreprocessorDefinitions>SIMD_AVX2;_USE_MATH_DEFINES;_SILENCE_STDEXT_ARR_ITERS_DEPRECATION_WARNING;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>$(ProjectDir)..\InSAR_AuxData\include;$(InsarQgis)\include;$(INSAR_GIS)\include;$(INSAR_RIBBON)\..\include;$(INSAR_RIBBON)\..\include\SARibbonBar;$(INSAR_RIBBON)\..\include\QWindowKit;$(INSAR_VCPKG)\..\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>H5_BUILT_AS_DYNAMIC_LIB;SIMD_AVX2;_USE_MATH_DEFINES;_SILENCE_STDEXT_ARR_ITERS_DEPRECATION_WARNING;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\InSAR_AuxData\include;$(InsarQgis)\include;$(INSAR_GIS)\include;$(INSAR_RIBBON)\..\include;$(INSAR_RIBBON)\..\include\SARibbonBar;$(INSAR_RIBBON)\..\include\QWindowKit;$(INSAR_VCPKG)\..\include;$(INSAR_HDF5)\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <AdditionalLibraryDirectories>$(InsarQgis)\lib;$(INSAR_GIS)\lib;$(INSAR_RIBBON)\..\lib;$(INSAR_VCPKG)\..\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>fftw3f.lib;gdal_i.lib;qgis_core.lib;qgis_gui.lib;qgis_analysis.lib;SARibbonBar.lib;QWKCore.lib;QWKWidgets.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>$(INSAR_HDF5)\lib\hdf5.lib;fftw3f.lib;gdal_i.lib;qgis_core.lib;qgis_gui.lib;qgis_analysis.lib;SARibbonBar.lib;QWKCore.lib;QWKWidgets.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)' == 'Release|x64'" Label="Configuration">
@@ -94,8 +94,8 @@
       <IntrinsicFunctions>true</IntrinsicFunctions>
       <EnableEnhancedInstructionSet>AdvancedVectorExtensions2</EnableEnhancedInstructionSet>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
-      <PreprocessorDefinitions>SIMD_AVX2;_USE_MATH_DEFINES;_SILENCE_STDEXT_ARR_ITERS_DEPRECATION_WARNING;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>$(ProjectDir)..\InSAR_AuxData\include;$(InsarQgis)\include;$(INSAR_GIS)\include;$(INSAR_RIBBON)\..\include;$(INSAR_RIBBON)\..\include\SARibbonBar;$(INSAR_RIBBON)\..\include\QWindowKit;$(INSAR_VCPKG)\..\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>H5_BUILT_AS_DYNAMIC_LIB;SIMD_AVX2;_USE_MATH_DEFINES;_SILENCE_STDEXT_ARR_ITERS_DEPRECATION_WARNING;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\InSAR_AuxData\include;$(InsarQgis)\include;$(INSAR_GIS)\include;$(INSAR_RIBBON)\..\include;$(INSAR_RIBBON)\..\include\SARibbonBar;$(INSAR_RIBBON)\..\include\QWindowKit;$(INSAR_VCPKG)\..\include;$(INSAR_HDF5)\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
@@ -104,7 +104,7 @@
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
       <AdditionalLibraryDirectories>$(InsarQgis)\lib;$(INSAR_GIS)\lib;$(INSAR_RIBBON)\..\lib;$(INSAR_VCPKG)\..\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>fftw3f.lib;gdal_i.lib;qgis_core.lib;qgis_gui.lib;qgis_analysis.lib;SARibbonBar.lib;QWKCore.lib;QWKWidgets.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>$(INSAR_HDF5)\lib\hdf5.lib;fftw3f.lib;gdal_i.lib;qgis_core.lib;qgis_gui.lib;qgis_analysis.lib;SARibbonBar.lib;QWKCore.lib;QWKWidgets.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
@@ -215,6 +215,11 @@
     <ClInclude Include="algorithms\LosImport.h" />
     <ClInclude Include="algorithms\AsfDiagnostics.h" />
     <ClInclude Include="algorithms\AsfReview.h" />
+    <ClInclude Include="algorithms\NisarCompare.h" />
+    <ClInclude Include="algorithms\NisarPair.h" />
+    <ClInclude Include="algorithms\NisarProducts.h" />
+    <ClInclude Include="algorithms\NisarReader.h" />
+    <ClInclude Include="algorithms\NisarRun.h" />
     <ClInclude Include="ui\Deformation\LosDialog.h" />
     <ClInclude Include="ui\Deformation\LosOpen.h" />
     <ClInclude Include="ui\Deformation\PointDock.h" />
@@ -290,6 +295,7 @@
     <ClInclude Include="ui\SarAnalysis.inc" />
     <ClInclude Include="ui\Audit75.h" />
     <ClInclude Include="ui\InSARCompare75.h" />
+    <ClInclude Include="ui\Nisar68.h" />
     <ClInclude Include="IconManager.h" />
     <ClInclude Include="icons6528\InsarIcon.h" />
     <ClInclude Include="algorithms\RadarGeocode.h" />

@@ -1,6 +1,8 @@
 #pragma once
 #include "domain/spatial/CoordinateService.h"
 #include "LosProbe.h"
+#include "domain/spatial/PixelGrid.h"
+#include "Los76.h"
 #include <QDebug>
 #include <QPointF>
 #include <QRect>
@@ -52,16 +54,7 @@ inline Grid read(GDALDataset *d) {
                 x = NAN;
     return v;
 }
-inline Grid aligned(QString path, const Result &r, bool los = false) {
-    File d(static_cast<GDALDataset *>(GDALOpen(path.toUtf8(), GA_ReadOnly)));
-    OGRSpatialReference crs;
-    double gt[6];
-    ensure(d && d->GetRasterCount() == 1 && d->GetRasterXSize() == r.w && d->GetRasterYSize() == r.h &&
-               d->GetGeoTransform(gt) == CE_None && crs.SetFromUserInput(r.wkt.toUtf8()) == OGRERR_NONE &&
-               d->GetSpatialRef() && crs.IsSame(d->GetSpatialRef()),
-           "栅格尺寸或坐标系不一致 " + path);
-    for (int i = 0; i < 6; i++)
-        ensure(std::abs(gt[i] - r.gt[i]) < 1e-7, "栅格原点或分辨率不一致");
+inline void validateBand(GDALDataset *d, bool los) {
     auto b = d->GetRasterBand(1);
     ensure(!GDALDataTypeIsComplex(b->GetRasterDataType()) && b->GetScale() == 1 && b->GetOffset() == 0,
            "仅支持未缩放的实数栅格");
@@ -72,6 +65,19 @@ inline Grid aligned(QString path, const Result &r, bool los = false) {
                    (b->GetRasterDataType() == GDT_Float32 || b->GetRasterDataType() == GDT_Float64),
                "ASF LOS 需要浮点米单位");
     }
+}
+inline Grid aligned(QString path, const Result &r, bool los = false) {
+    File d(static_cast<GDALDataset *>(GDALOpen(path.toUtf8(), GA_ReadOnly)));
+    OGRSpatialReference crs;
+    double gt[6];
+    ensure(d && d->GetRasterCount() == 1 && d->GetRasterXSize() == r.w && d->GetRasterYSize() == r.h &&
+               d->GetGeoTransform(gt) == CE_None && crs.SetFromUserInput(r.wkt.toUtf8()) == OGRERR_NONE &&
+               d->GetSpatialRef() && crs.IsSame(d->GetSpatialRef()),
+           "栅格尺寸或坐标系不一致 " + path);
+    for (int i = 0; i < 6; i++)
+        ensure(std::abs(gt[i] - r.gt[i]) < 1e-7, "栅格原点或分辨率不一致");
+    validateBand(d.get(), los);
+    auto b = d->GetRasterBand(1);
     auto a = read(d.get());
     if (!(b->GetMaskFlags() & (GMF_ALL_VALID | GMF_NODATA))) {
         QVector<uchar> mask(a.size());
@@ -342,11 +348,29 @@ inline void run(Result &r, const std::atomic_bool &cancel) {
     r.period = 500 * q["observation"].toObject()["wavelengthM"].toDouble();
     ensure(r.period > 0 && r.period < 1000, "波长无效");
     auto layer = [&](QString name) { return read(p.layers.at(name).get()); };
-    r.external = aligned(c.input, r, true);
+    auto target = p.layers.at("displacement").get();
+    auto registration = QString::fromUtf8(target->GetMetadataItem("AREA_OR_POINT")) == "Point" ? "Point" : "Area";
+    QTemporaryDir cache;
+    ensure(cache.isValid(), "无法创建临时对齐目录");
+    QJsonObject alignment;
+    auto external = [&](QString file, QString key, bool los = false) {
+        ensure(!cancel, "已取消");
+        // Warp output is Float64 and omits source metadata. Check the original first.
+        File source(static_cast<GDALDataset *>(GDALOpen(file.toUtf8(), GA_ReadOnly)));
+        ensure(source && source->GetRasterCount() == 1, "外部栅格必须为单波段 " + file);
+        validateBand(source.get(), los);
+        source.reset();
+        QJsonObject info;
+        auto path = los76::align(file, target, cache.filePath(key + ".tif"), info);
+        alignment[key] = info;
+        ensure(!cancel, "已取消");
+        return aligned(path, r, los);
+    };
+    r.external = external(c.input, "asfLos", true);
     r.local = layer("displacement");
     Grid grade = layer("grade");
     double la = 0, ea = 0;
-    int refs = 0;
+    int refs = 0, localRefs = 0;
     {
         auto mask = layer("mask"), reason = layer("reason"), ref = layer("reference");
         Grid x, y;
@@ -354,7 +378,13 @@ inline void run(Result &r, const std::atomic_bool &cancel) {
             if (i % p.w == 0)
                 ensure(!cancel, "已取消");
             if (mask[i] != 1 || reason[i] != 5 || !(grade[i] > 0 && grade[i] <= 5) ||
-                !std::isfinite(r.external[i]) || !std::isfinite(r.local[i])) {
+                !std::isfinite(r.local[i])) {
+                r.local[i] = r.external[i] = NAN;
+                continue;
+            }
+            if (ref[i] == 1)
+                ++localRefs;
+            if (!std::isfinite(r.external[i])) {
                 r.local[i] = r.external[i] = NAN;
                 continue;
             }
@@ -363,7 +393,8 @@ inline void run(Result &r, const std::atomic_bool &cancel) {
                 y << r.external[i];
             }
         }
-        ensure(!x.isEmpty(), "共同参考区为空");
+        ensure(localRefs > 0, "本地参考区没有合格像元");
+        ensure(!x.isEmpty(), "共同参考区为空，请检查 ASF 覆盖范围、NoData 和本地参考区");
         la = quant(x);
         ea = 1000 * quant(y);
         refs = x.size();
@@ -377,9 +408,9 @@ inline void run(Result &r, const std::atomic_bool &cancel) {
     }
     Grid dem, coh;
     if (!c.dem.isEmpty())
-        dem = aligned(c.dem, r);
+        dem = external(c.dem, "heightM");
     if (!c.coh.isEmpty()) {
-        coh = aligned(c.coh, r);
+        coh = external(c.coh, "coherence");
         for (auto v : coh)
             ensure(!std::isfinite(v) || (v >= 0 && v <= 1), "相干性越界");
     }
@@ -394,7 +425,8 @@ inline void run(Result &r, const std::atomic_bool &cancel) {
         auto drv = GetGDALDriverManager()->GetDriverByName("GTiff");
         ensure(drv, "GTiff 驱动缺失");
         File d(drv->Create(out.filePath(file).toUtf8(), p.w, p.h, 1, type, nullptr));
-        ensure(d && d->SetGeoTransform(p.gt) == CE_None && d->SetSpatialRef(srs) == CE_None,
+        ensure(d && d->SetGeoTransform(p.gt) == CE_None && d->SetSpatialRef(srs) == CE_None &&
+                   d->SetMetadataItem("AREA_OR_POINT", registration) == CE_None,
                "无法创建 " + file);
         auto b = d->GetRasterBand(1);
         if (type == GDT_Float32)
@@ -449,6 +481,12 @@ inline void run(Result &r, const std::atomic_bool &cancel) {
                      {"timeOrder", "earlier_to_later"},
                      {"observation", q["observation"]},
                      {"polarization", q["polarization"]},
+                     {"alignment76", alignment},
+                     {"targetWkt", r.wkt},
+                     {"targetTransform", QJsonArray{p.gt[0], p.gt[1], p.gt[2], p.gt[3], p.gt[4], p.gt[5]}},
+                     {"targetRegistration", QString::fromLatin1(registration)},
+                     {"referenceMethod", "independent medians on common valid reference pixels"},
+                     {"localReferencePixels", localRefs},
                      {"commonReferencePixels", refs},
                      {"localReferenceMm", la},
                      {"asfReferenceMm", ea},

@@ -1,3 +1,4 @@
+#include "ui/Nisar68.h"
 #include "ui/Audit75.h"
 #include "ui/InSARCompare75.h"
 #include "ui/RdRgb.h"
@@ -891,8 +892,7 @@ void MainWindow::createCategoryFile(SARibbonCategory* page)
                                           ":/icon/icon/folder-checkmark.svg", "actOpenNisar");
     pnlSensor->addLargeAction(actOpenNisar);
     connect(actOpenNisar, &QAction::triggered, this, [this]() {
-        QString file = QFileDialog::getOpenFileName(this, QStringLiteral("选择 NISAR 产品"),
-            QString(), QStringLiteral("NISAR 产品 (*.h5 *.nc);;所有文件 (*.*)"));
+        QString file = nisar68::open(this);
         if (!file.isEmpty() && mLayerPanel)
             emit mLayerPanel->layerAddRequested({file});
     });

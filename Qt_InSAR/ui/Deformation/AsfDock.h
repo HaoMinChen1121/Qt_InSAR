@@ -168,7 +168,7 @@ class AsfDock : public QDockWidget {
             row->addWidget(b);
             connect(b, &QPushButton::clicked, &dlg, [edit, folder, &dlg] {
                 auto f = folder ? QFileDialog::getExistingDirectory(&dlg, "输出目录", edit->text())
-                                : QFileDialog::getOpenFileName(&dlg, "同网格栅格", edit->text(),
+                                : QFileDialog::getOpenFileName(&dlg, "带空间定位的单波段栅格", edit->text(),
                                                                "GeoTIFF (*.tif *.tiff)");
                 if (!f.isEmpty())
                     edit->setText(f);
@@ -194,7 +194,8 @@ class AsfDock : public QDockWidget {
         minimum->setRange(1, 10000000);
         minimum->setValue(3);
         form->addRow("候选最少像元 (支持率 ≥80%)", minimum);
-        auto confirm = new QCheckBox("已核实 ASF 原始 LOS 为米、早至晚、朝向卫星为正，辅助栅格已对齐");
+        auto confirm = new QCheckBox("已核实 ASF 原始 LOS 为米、早至晚、朝向卫星为正");
+        form->addRow(new QLabel("外部栅格按本地 LOS 网格最近邻对齐；共同有效参考像元分别取中位数归零。"));
         form->addRow(confirm);
         auto buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
         form->addRow(buttons);
