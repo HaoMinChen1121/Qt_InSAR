@@ -215,6 +215,7 @@
     <ClInclude Include="algorithms\LosImport.h" />
     <ClInclude Include="algorithms\AsfDiagnostics.h" />
     <ClInclude Include="algorithms\AsfReview.h" />
+    <ClInclude Include="algorithms\NisarCatalog.h" />
     <ClInclude Include="algorithms\NisarCompare.h" />
     <ClInclude Include="algorithms\NisarPair.h" />
     <ClInclude Include="algorithms\NisarProducts.h" />
@@ -296,6 +297,7 @@
     <ClInclude Include="ui\Audit75.h" />
     <ClInclude Include="ui\InSARCompare75.h" />
     <ClInclude Include="ui\Nisar68.h" />
+    <ClInclude Include="ui\NisarDisplay.h" />
     <ClInclude Include="IconManager.h" />
     <ClInclude Include="icons6528\InsarIcon.h" />
     <ClInclude Include="algorithms\RadarGeocode.h" />

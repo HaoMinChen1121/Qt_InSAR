@@ -1,3 +1,4 @@
+#include "ui/NisarDisplay.h"
 #include "ui/Nisar68.h"
 #include "ui/Audit75.h"
 #include "ui/InSARCompare75.h"
@@ -544,6 +545,11 @@ bool MainWindow::eventFilter(QObject* obj,QEvent* event){
 bool MainWindow::showPhaseMetadata(const QString& path,const QString& manifest){
     bool hadFrames=!burstFrames.isEmpty();
     resetLosView();
+    double nisarLimit=0;
+    if(nisarView::show(mPhaseInfo,path,nisarLimit)){
+        if(losLegend){losLegend->limit=nisarLimit;losLegend->update();}
+        showOutputGrid({},{});mPhaseDock->show();mPhaseDock->raise();return true;
+    }
     if(rdDisplay::show(mPhaseInfo,path,manifest)||registrationMetadata::show(mPhaseInfo,path,manifest)){
         showOutputGrid({},{});mPhaseDock->show();mPhaseDock->raise();return true;
     }
@@ -893,6 +899,10 @@ void MainWindow::createCategoryFile(SARibbonCategory* page)
     pnlSensor->addLargeAction(actOpenNisar);
     connect(actOpenNisar, &QAction::triggered, this, [this]() {
         QString file = nisar68::open(this);
+        if(QFileInfo(file).fileName().compare("report.json",Qt::CaseInsensitive)==0){
+            try{file=nisar68::catalog(file);}
+            catch(const std::exception& e){QMessageBox::warning(this,"NISAR",QString::fromUtf8(e.what()));return;}
+        }
         if (!file.isEmpty() && mLayerPanel)
             emit mLayerPanel->layerAddRequested({file});
     });

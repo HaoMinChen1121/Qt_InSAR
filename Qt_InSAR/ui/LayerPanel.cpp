@@ -1,3 +1,4 @@
+#include "ui/NisarDisplay.h"
 #include "domain/Stage.h"
 #include "../IconManager.h"
 #include <QMessageBox>
@@ -260,6 +261,9 @@ void LayerPanel::registerRadar(QString product,QStringList paths,bool activate){
         productName=="filtered.qsar" ? "process/filter" :
         productName=="unwrapped.qsar" ? "process/timeline" : "process/ripple"));
     group->setText(1,(productName=="burst.qsar"?tr("Burst 提取"):productName=="filtered.qsar"?tr("滤波"):productName=="unwrapped.qsar"?tr("解缠"):tr("干涉图"))+" · "+QFileInfo(product).dir().dirName().right(6));group->setText(2,tr("雷达"));
+    auto manifest=stage::read(product);
+    const bool nisar=manifest["productType"].toString().startsWith("NISAR_");
+    if(nisar)group->setText(1,nisarView::group(manifest)+" · "+QFileInfo(product).dir().dirName().right(6));
     group->setToolTip(1,product);group->setData(0,RadarRole,product);
     group->setFlags(Qt::ItemIsEnabled|Qt::ItemIsSelectable);
     group->setBackground(1,QColor("#d9efed"));
@@ -302,6 +306,11 @@ void LayerPanel::registerRadar(QString product,QStringList paths,bool activate){
     for(int i=0;i<group->childCount();++i){
         auto b=group->child(i);
         if(productName=="burst.qsar"){auto file=QFileInfo(b->toolTip(1)).completeBaseName();b->setText(1,file.section('_',-4,-2).replace("_"," "));b->setText(2,file.endsWith("_amplitude")?tr("幅度"):tr("掩膜"));continue;}
+        if(nisar){
+            auto data=nisarView::band(manifest,b->toolTip(1));
+            b->setText(1,nisarView::title(data));b->setText(2,data["unit"].toString());
+            continue;
+        }
         b->setText(1,b->text(1).section('_',1,1)+" "+(b->text(1).contains("filtered")?tr("滤波"):QString())+b->text(2));
     }
     group->setExpanded(activate);

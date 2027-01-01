@@ -57,9 +57,12 @@ class Dock:public QDockWidget {
         ensure(lyr&&canvas->layers().contains(lyr),"请先在图层树中选择可见的 LOS 产品波段");
         QFileInfo file(lyr->source().section('|',0,0));
         auto dir=file.dir();
-        for(auto v:stage::read(dir.filePath("displacement.qsar"))["bands"].toArray())
+        const bool nisar=!dir.exists("displacement.qsar")&&dir.exists("nisar.qsar");
+        auto catalog=stage::read(dir.filePath(nisar?"nisar.qsar":"displacement.qsar"));
+        if(nisar)ensure(gunwCatalog(catalog)&&file.fileName()=="los_mm.tif","请选择可见的 GUNW LOS 毫米位移图层");
+        for(auto v:catalog["bands"].toArray())
             if(v.toObject()["file"].toString()==file.fileName())return dir;
-        throw std::runtime_error("请选中 displacement.qsar 下的波段");
+        throw std::runtime_error("请选择 LOS 位移产品或 GUNW 的 los_mm.tif");
     }
     void position(){
         for(auto& m:marks){

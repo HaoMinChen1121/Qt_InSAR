@@ -51,7 +51,7 @@ inline Entry inspect(QString file){
         {"GRDTerrainCorrected","RD 地形校正"},{"Terrain","地形"},{"GRDBackscatter","GRD 定标"},{"RegisteredSLC","配准 SLC"},
         {"BurstSLC","Burst 子集"},{"FilteredPhase","滤波相位"},
         {"Interferogram","干涉图"},{"UnwrappedPhase","解缠相位"},{"GeocodedPhase","地理编码"},
-        {"LOSDisplacement","LOS 位移"},{"ASFDiagnostics","ASF 差异诊断"}};
+        {"NISAR_GUNW","NISAR GUNW"},{"NISAR_RUNW","NISAR RUNW"},{"NISAR_RIFG","NISAR RIFG"},{"LOSDisplacement","LOS 位移"},{"ASFDiagnostics","ASF 差异诊断"}};
     e.label=names.value(e.type,e.type);
     if(!names.contains(e.type))e.notes<<"未支持的类型";
     bool grd=e.type=="GRDBackscatter",terrain=e.type=="Terrain";

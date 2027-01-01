@@ -1,3 +1,4 @@
+#include "ui/NisarDisplay.h"
 #include "ui/RdMetadata.h"
 #include "ui/SarMapMarks.h"
 #include <QTreeWidgetItemIterator>
@@ -521,7 +522,7 @@ void ApplicationController::wireConnections()
                     }
                     layerPanel->registerRadar(f,radar,false);
                 }
-                bool maps=qsar.productType=="GRDTerrainCorrected"||qsar.productType=="ASFDiagnostics"||qsar.productType=="LOSDisplacement"||qsar.productType=="Interferogram"||qsar.productType=="UnwrappedPhase"||qsar.productType=="GeocodedPhase";
+                bool maps=qsar.productType=="NISAR_GUNW"||qsar.productType=="GRDTerrainCorrected"||qsar.productType=="ASFDiagnostics"||qsar.productType=="LOSDisplacement"||qsar.productType=="Interferogram"||qsar.productType=="UnwrappedPhase"||qsar.productType=="GeocodedPhase";
                 if (!qsar.bands.isEmpty()) {
                     // 设置分组名
                     if(qsar.productType=="GRDTerrainCorrected"){
@@ -536,6 +537,12 @@ void ApplicationController::wireConnections()
                         auto method=report["method"].toString(root["method"].toString());
                         auto label=method.startsWith("component")?tr("同域双线性"):method=="nearest"?tr("最近邻"):tr("方法未知");
                         mPendingGroupName=tr("地理编码 · ")+label+" · "+QFileInfo(f).dir().dirName();
+                    }
+                    if(qsar.productType=="NISAR_GUNW"){
+                        const QString base=nisarView::group(root)+" · "+QFileInfo(f).dir().dirName().right(6);
+                        mPendingGroupName=base;
+                        for(int n=2;QgsProject::instance()->layerTreeRoot()->findGroup(mPendingGroupName);++n)
+                            mPendingGroupName=base+" ("+QString::number(n)+")";
                     }
                     groupName = mPendingGroupName;
                     QgsProject::instance()->layerTreeRoot()->insertGroup(0, groupName);
@@ -588,6 +595,9 @@ void ApplicationController::wireConnections()
             QString providerKey;
             TerrainProfile profile;
             const auto stem=fi.completeBaseName().toLower();
+            const auto nisarBand=QFileInfo(manifests.value(path)).fileName()=="nisar.qsar"
+                ? nisarView::band(stage::read(manifests.value(path)),path):QJsonObject{};
+            const bool nisar=!nisarBand.isEmpty();
             auto rd=rdDisplay::read(path,manifests.value(path));
             const bool configured=QFileInfo(path).isFile() && TerrainProfile::load(path,profile);
             const bool isTerrain=QFileInfo(path).isFile() && !terrain::TerrainProductNode::quality(path) && (configured
@@ -602,7 +612,7 @@ void ApplicationController::wireConnections()
                     providerKey = QStringLiteral("sentinel1zip");
                 }
             } else {
-                QString converted = (isTerrain||!rd.isEmpty()||stem.startsWith("rd_rgb_")||stem.contains("_los_"))?QString():toInSarTiffUri(path);
+                QString converted = (nisar||isTerrain||!rd.isEmpty()||stem.startsWith("rd_rgb_")||stem.contains("_los_"))?QString():toInSarTiffUri(path);
                 if (!converted.isEmpty()) {
                     uri = converted;
                     providerKey = QStringLiteral("insartiff");
@@ -637,7 +647,32 @@ void ApplicationController::wireConnections()
                 }
                 if(!assignedSample&&!hidden647.contains(path)){canvas->setProperty("sampleId",layer->id());assignedSample=true;}
                 newLayers.append(layer);
-                if(isTerrain){
+                if(nisar){
+                    layer->setName(nisarView::title(nisarBand));
+                    if(stem=="connected_components"){
+                        QgsPalettedRasterRenderer::ClassData palette;
+                        for(auto id:nisarBand["classes"].toArray()){
+                            const int code=id.toInt();
+                            if(code>0)palette.append(QgsPalettedRasterRenderer::Class(code,QColor::fromHsv(int(std::fmod(code*137.507764,360.)),180,214),QString::number(code)));
+                        }
+                        layer->setRenderer(new QgsPalettedRasterRenderer(layer->dataProvider(),1,palette));
+                    }else{
+                        const bool coh=stem=="coherence",los=stem=="los_mm";
+                        const double limit=nisarView::limit(nisarBand);
+                        double lo=coh?0.:los?-limit:nisarBand["p02"].toDouble(-1);
+                        double hi=coh?1.:los?limit:nisarBand["p98"].toDouble(1);
+                        if(hi<=lo){lo-=1;hi+=1;}
+                        auto ramp=new QgsColorRampShader(lo,hi);
+                        ramp->setColorRampType(Qgis::ShaderInterpolationMethod::Linear);
+                        using Stop=QgsColorRampShader::ColorRampItem;
+                        ramp->setColorRampItemList({Stop(lo,QColor(coh?"#17203b":"#2166ac")),
+                          Stop((lo+hi)/2,QColor(coh?"#218f86":"#ffffff")),Stop(hi,QColor(coh?"#fde725":"#b2182b"))});
+                        auto shader=new QgsRasterShader(lo,hi);
+                        shader->setRasterShaderFunction(ramp);
+                        layer->setRenderer(new QgsSingleBandPseudoColorRenderer(layer->dataProvider(),1,shader));
+                    }
+                }
+                else if(isTerrain){
                     // Keep the native QGIS raster style independent of elevation metadata.
                     layer->setCustomProperty("isTerrain",true);
                     layer->setCustomProperty("terrainKind",profile.kind);
@@ -723,6 +758,7 @@ void ApplicationController::wireConnections()
                 if(!visible)if(auto node=QgsProject::instance()->layerTreeRoot()->findLayer(layer->id()))
                     node->setItemVisibilityChecked(false);
                 QString displayName=name;
+                if(nisar){displayName=nisarView::title(nisarBand);layerType=nisarBand["unit"].toString();}
                 if(!rd.isEmpty())displayName=rdDisplay::shortBand(rd);
  if(fi.dir().exists("asfdiagnostic.qsar")){
  QMap<QString,QString> titles={{"difference_mm","本地 − ASF (mm)"},{"pairedlocal_mm","共同基准本地 (mm)"},{"pairedasf_mm","共同基准 ASF (mm)"},{"patchid","异常斑块编号"},{"differencelevel","绝对差等级"},{"candidatecycle","疑似整周异常"}};
@@ -906,7 +942,7 @@ void ApplicationController::wireConnections()
                     msg+=tr("   显示采样 %1 · 原始行列不可用   %2")
                          .arg(numeric?QString::number(val,'g',10):QStringLiteral("NoData"),lyr->name());
                 }
-                if(numeric&&source.contains("_los_")&&source.endsWith("_mm.tif"))msg+=" mm";
+                if(numeric&&((source.contains("_los_")&&source.endsWith("_mm.tif"))||QFileInfo(source).fileName()=="los_mm.tif"))msg+=" mm";
             }
         }
         mMainWindow->statusBar()->showMessage(msg,1200);

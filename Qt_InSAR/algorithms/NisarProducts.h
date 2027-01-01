@@ -26,15 +26,15 @@ inline QJsonObject products(Reader &r, QString out, QString freq, QString pol,
   };
   const bool mapped = r.kind == "GUNW", wrapped = r.kind == "RIFG",
              reference = !roi.isNull();
-  check(mapped || wrapped || r.kind == "RUNW", "Expected GUNW, RUNW or RIFG");
-  check(threshold >= 0 && threshold <= 1 &&
-            (wrapped || sign == 1 || sign == -1),
-        "Invalid threshold or LOS sign");
+  check(mapped || wrapped || r.kind == "RUNW", "请选择 GUNW、RUNW 或 RIFG 产品");
+  check(threshold >= 0 && threshold <= 1, "相干阈值必须在 0 到 1 之间");
+  check(wrapped || sign == 1 || sign == -1,
+        "GUNW / RUNW 需要根据产品相位约定选择 LOS 转换符号");
   check(!wrapped || !reference,
-        "RIFG has no unwrapped phase for LOS referencing");
+        "RIFG 仅提供缠绕相位，请清空 LOS 参考区");
   check((freq == "A" || freq == "B") && pol.size() == 2 && !pol.contains('/') &&
             !pol.contains('.'),
-        "Invalid frequency or polarization");
+        "频率或极化无效");
   const QString grid =
       r.root + (mapped ? "/grids/frequency" : "/swaths/frequency") + freq;
   const QString base =
@@ -45,15 +45,15 @@ inline QJsonObject products(Reader &r, QString out, QString freq, QString pol,
   const QString coh = layer + "/coherenceMagnitude",
                 cc = layer + "/connectedComponents";
   const bool components = !wrapped && r.has(cc);
-  check(!reference || components, "Reference requires connectedComponents");
+  check(!reference || components, "缺少 connectedComponents，无法设置参考区");
   const auto dims = r.shape(phase);
   const int height = dims.first, width = dims.second;
   check(width > 0 && height > 0 && r.shape(coh) == dims &&
             (!components || r.shape(cc) == dims),
-        "Phase, coherence and component dimensions do not match");
+        "相位、相干性或连通分量栅格尺寸不一致");
   const QRect extent(0, 0, width, height);
   check(!reference || (roi.isValid() && extent.contains(roi)),
-        "Invalid reference rectangle");
+        "参考区超出影像范围或尺寸无效");
   GDALAllRegister();
   OGRSpatialReference crs;
   double gt[6] = {};
@@ -62,17 +62,17 @@ inline QJsonObject products(Reader &r, QString out, QString freq, QString pol,
       for (const auto &group : {layer, base, grid})
         if (r.has(group + "/" + name))
           return group + "/" + name;
-      throw std::runtime_error(("Missing grid field " + name).toStdString());
+      throw std::runtime_error(("缺少格网字段 " + name).toStdString());
     };
     auto axis = [&](QString name, int size, double &origin, double &step) {
       auto v = r.axis(field(name + "Coordinates"));
-      check(v.size() == size_t(size), "Invalid GUNW coordinate count");
+      check(v.size() == size_t(size), "GUNW 坐标数量与影像尺寸不一致");
       step = size == 1 ? r.scalar(field(name + "CoordinateSpacing"))
                        : (v.back() - v.front()) / (size - 1);
-      check(std::isfinite(step) && step != 0, "Invalid GUNW pixel spacing");
+      check(std::isfinite(step) && step != 0, "GUNW 像元间距无效");
       for (int i = 0; i < size; ++i)
         check(std::abs(v[i] - (v.front() + i * step)) <= std::abs(step) * 1e-4,
-              "Irregular GUNW grid");
+              "GUNW 格网间距不规则");
       origin = v.front() - step / 2;
     };
     axis("x", width, gt[0], gt[1]);
@@ -80,7 +80,7 @@ inline QJsonObject products(Reader &r, QString out, QString freq, QString pol,
     double epsg = r.scalar(field("projection"));
     check(epsg > 0 && epsg < 1000000 && epsg == std::floor(epsg) &&
               crs.importFromEPSG(int(epsg)) == OGRERR_NONE,
-          "Invalid GUNW EPSG");
+          "GUNW 的 EPSG 坐标系代码无效");
     crs.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
   }
   double wavelength = 0;
@@ -91,7 +91,7 @@ inline QJsonObject products(Reader &r, QString out, QString freq, QString pol,
         if (!hz && r.has(group + key))
           hz = r.scalar(group + key);
     check(hz > 0 && std::isfinite(hz),
-          "Missing or invalid center frequency (Hz)");
+          "中心频率缺失或无效（Hz）");
     wavelength = 299792458.0 / hz;
   }
   const double factor = sign * 1000.0 * wavelength / (4 * 3.141592653589793);
@@ -140,12 +140,12 @@ inline QJsonObject products(Reader &r, QString out, QString freq, QString pol,
         if (c[i]) {
           if (component && component != c[i])
             throw std::runtime_error(
-                "Select a reference within one connected component");
+                "请在同一个连通分量内选取参考区");
           component = c[i];
           samples.push_back(p[i]);
         }
     });
-    check(!samples.empty(), "No valid reference pixels");
+    check(!samples.empty(), "参考区没有有效像元，请检查范围和相干阈值");
     referenceCount = qint64(samples.size());
     auto mid = samples.begin() + samples.size() / 2;
     std::nth_element(samples.begin(), mid, samples.end());
@@ -154,14 +154,14 @@ inline QJsonObject products(Reader &r, QString out, QString freq, QString pol,
       median = (median + *std::max_element(samples.begin(), mid)) / 2;
   }
   QTemporaryDir stage(QDir(out).absoluteFilePath(".nisar-XXXXXX"));
-  check(stage.isValid(), "Cannot create temporary product directory");
+  check(stage.isValid(), "无法创建产品临时目录");
   QJsonObject files;
   auto driver = GetGDALDriverManager()->GetDriverByName("GTiff");
-  check(driver != nullptr, "GTiff driver unavailable");
+  check(driver != nullptr, "GDAL 的 GTiff 驱动不可用");
   using DS = std::unique_ptr<GDALDataset, decltype(&GDALClose)>;
   auto create = [&](QString name, const char *unit, bool label = false) -> DS {
     QString target = QDir(out).absoluteFilePath(name + ".tif");
-    check(!QFileInfo::exists(target), "Output already exists: " + target);
+    check(!QFileInfo::exists(target), "输出文件已存在：" + target);
     CPLStringList opts;
     opts.AddString("TILED=YES");
     opts.AddString("COMPRESS=DEFLATE");
@@ -170,13 +170,13 @@ inline QJsonObject products(Reader &r, QString out, QString freq, QString pol,
                          width, height, 1, label ? GDT_UInt16 : GDT_Float32,
                          opts.List()),
           GDALClose);
-    check(bool(ds), "Cannot create " + target);
+    check(bool(ds), "无法创建文件：" + target);
     if (mapped)
       check(ds->SetGeoTransform(gt) == CE_None &&
                 ds->SetSpatialRef(&crs) == CE_None,
-            "Cannot assign GUNW grid");
+            "无法写入 GUNW 格网坐标");
     auto b = ds->GetRasterBand(1);
-    check(b->SetNoDataValue(label ? 0 : NAN) == CE_None, "Cannot set NoData");
+    check(b->SetNoDataValue(label ? 0 : NAN) == CE_None, "无法设置无效值");
     b->SetUnitType(unit);
     b->SetDescription(name.toUtf8().constData());
     ds->SetMetadataItem("SOURCE_PHASE", phase.toUtf8().constData());
@@ -202,7 +202,7 @@ inline QJsonObject products(Reader &r, QString out, QString freq, QString pol,
     auto write = [&](DS &ds, V &v) {
       check(ds->GetRasterBand(1)->RasterIO(GF_Write, x, y, w, h, v.data(), w, h,
                                            GDT_Float32, 0, 0) == CE_None,
-            "GeoTIFF write failed");
+            "写入 GeoTIFF 失败");
     };
     write(radians, p);
     write(quality, q);
@@ -220,7 +220,7 @@ inline QJsonObject products(Reader &r, QString out, QString freq, QString pol,
     if (los)
       write(los, p);
   });
-  check(count > 0, "No valid samples at selected coherence threshold");
+  check(count > 0, "当前相干阈值下没有有效像元");
   QJsonObject result{
       {"product", r.kind},
       {"frequency", freq},
@@ -250,14 +250,14 @@ inline QJsonObject products(Reader &r, QString out, QString freq, QString pol,
   quality.reset();
   labels.reset();
   los.reset();
-  check(CPLGetLastErrorType() < CE_Failure, "GeoTIFF close failed");
+  check(CPLGetLastErrorType() < CE_Failure, "关闭 GeoTIFF 失败");
   QStringList committed;
   for (auto it = files.constBegin(); it != files.constEnd(); ++it) {
     const QString target = it.value().toString();
     if (!QFile::rename(stage.filePath(it.key() + ".tif"), target)) {
       for (const auto &file : committed)
         QFile::remove(file);
-      throw std::runtime_error("Cannot publish GeoTIFF outputs");
+      throw std::runtime_error("无法将 GeoTIFF 移至输出目录");
     }
     committed.append(target);
   }

@@ -393,6 +393,7 @@ class Regions : public QDockWidget {
         QFileInfo target(file);
         ensure(target.suffix().toLower() == suffix, "请使用 ." + suffix + " 扩展名");
         ensure(!target.isSymLink() &&
+                   target.fileName().compare("report.json", Qt::CaseInsensitive) != 0 &&
                    target.fileName().compare("displacement_quality.json", Qt::CaseInsensitive) != 0,
                "不能覆盖产品元数据或链接");
     }

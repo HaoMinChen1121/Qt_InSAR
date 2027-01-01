@@ -1,4 +1,5 @@
 #pragma once
+#include "NisarCatalog.h"
 #include "NisarCompare.h"
 #include "NisarPair.h"
 #include "NisarProducts.h"
@@ -89,11 +90,15 @@ inline QJsonObject execute(int mode, QString a, QString b, QString dest,
   result["parameters"] = param;
   result["reference"] = region;
   result["window"] = window;
+  if (mode == 1)
+    result["qsar"] = QDir(out).absoluteFilePath("nisar.qsar");
   QSaveFile report(out + "/report.json");
   auto bytes = QJsonDocument(result).toJson();
   check(report.open(QIODevice::WriteOnly) &&
             report.write(bytes) == bytes.size() && report.commit(),
         "报告保存失败");
+  if (mode == 1)
+    result["qsar"] = catalog(report.fileName());
   dir.setAutoRemove(false);
   return result;
 }
