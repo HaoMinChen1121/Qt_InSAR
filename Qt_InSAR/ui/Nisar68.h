@@ -1,3 +1,4 @@
+#include <memory>
 #include "../algorithms/NisarRunwCompare.h"
 #pragma once
 #include "../algorithms/NisarRun.h"
@@ -127,12 +128,8 @@ inline QString open(QWidget *parent) {
   form->addRow(log);
   QString result, kind;
   QFutureWatcher<QJsonObject> watcher;
-  QProgressDialog comparing("按斜距和零多普勒时刻匹配 RUNW…","取消对比",0,0,&d);
-  comparing.setWindowModality(Qt::WindowModal);
-  comparing.setAutoClose(false);
-  comparing.setMinimumDuration(2147483647);
+  std::unique_ptr<QProgressDialog> comparing;
   auto stopCompare=std::make_shared<std::atomic_bool>(false);
-  QObject::connect(&comparing,&QProgressDialog::canceled,&d,[&]{stopCompare->store(true);});
   QObject::connect(history, &QPushButton::clicked, &d, [&] {
     const QString path = QFileDialog::getOpenFileName(
         &d, "打开历史结果", dest->text(), "NISAR 项目 (report.json *.qsar)");
@@ -235,7 +232,10 @@ inline QString open(QWidget *parent) {
     log->setPlainText("处理中，请等待完成…");
     if(i==5){
       stopCompare->store(false);
-      comparing.show();
+      comparing.reset(new QProgressDialog("按斜距和零多普勒时刻匹配 RUNW…","取消对比",0,0,&d));
+      comparing->setWindowModality(Qt::WindowModal);
+      QObject::connect(comparing.get(),&QProgressDialog::canceled,&d,[stopCompare]{stopCompare->store(true);});
+      comparing->show();
       run->setEnabled(false);history->setEnabled(false);
     }else d.setEnabled(false);
     watcher.setFuture(QtConcurrent::run([=]() -> QJsonObject {
@@ -250,7 +250,8 @@ inline QString open(QWidget *parent) {
     }));
   });
   QObject::connect(&watcher, &QFutureWatcher<QJsonObject>::finished, &d, [&] {
-    comparing.hide();run->setEnabled(true);history->setEnabled(true);
+    comparing.reset();
+    run->setEnabled(true);history->setEnabled(true);
     d.setEnabled(true);
     auto info = watcher.result();
     log->setPlainText(QString::fromUtf8(QJsonDocument(info).toJson()));
