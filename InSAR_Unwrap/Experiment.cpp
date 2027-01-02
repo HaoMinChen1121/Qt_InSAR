@@ -191,6 +191,10 @@ static QString one(const Options& o,const std::atomic_bool& stop,bool radar=fals
     QByteArray cfg="STATCOSTMODE DEFO\nINFILEFORMAT FLOAT_DATA\nCORRFILEFORMAT FLOAT_DATA\nOUTFILEFORMAT FLOAT_DATA\n"
         "BYTEMASKFILE mask.bin\nCONNCOMPFILE cc.bin\nCONNCOMPOUTTYPE UINT\nINITMETHOD ";
     cfg+=o.mcf?"MCF\n":"MST\n";
+    if(o.tileOnly&&o.absoluteComponents){
+        // Keep the same minimum irrespective of tile area. Post-check after masking.
+        cfg+="MINCONNCOMPFRAC "+QByteArray::number(std::min(1.,double(o.minimumPixels)/n),'g',15)+"\nMAXNCOMPS 256\n";
+    }
     require(o.looks>0&&std::isfinite(o.looks),"Invalid NCORRLOOKS");
     cfg+="NCORRLOOKS "+QByteArray::number(o.looks,'g',10)+"\n";
     writeFile(file("run.conf"),cfg.data(),cfg.size());
@@ -277,7 +281,7 @@ static QString one(const Options& o,const std::atomic_bool& stop,bool radar=fals
         grid.save(file(name+".tif"),data.data(),type);
     };
     if(!production)save("raw",raw,GDT_Float32);
-    std::vector<unsigned char> grade(n);
+    std::vector<unsigned char> grade(n,o.absoluteComponents?1:0);
     QSet<unsigned> ids;
     Vec residue(n,-9999);
     int pos=0,neg=0;

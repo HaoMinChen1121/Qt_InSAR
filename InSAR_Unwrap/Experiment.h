@@ -11,7 +11,7 @@ struct Options {
     bool mcf=false;
     double looks=23.8;
     bool sweep=false;
-    bool tileOnly=false;
+    bool tileOnly=false,absoluteComponents=false;
     int parallelLimit=16;
     QString mapValidity,productPol, source,filterHistory;
     bool nativeRadar=false,diagnostics=false;

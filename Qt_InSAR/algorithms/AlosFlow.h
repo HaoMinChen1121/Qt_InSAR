@@ -12,6 +12,7 @@ struct Job {
   QString geoid, basePath;
   QString a, b, parent, dem, pol = "HH";
   QRect roi;
+  int filterGrid = 0; // 0 inherit IFG looks, 1 native, 2 1x5, 3 2x10
   bool manual = false, fullScene = false;
   int radius = 48;
   QPoint seed;
@@ -209,17 +210,53 @@ inline QString run(Job j, std::atomic_bool &stop,
         ensure(!j.dem.isEmpty() && m.contains("geometry"),
                "地理编码需要轨道模型与椭球高 DEM");
         path = dir.filePath("ALOS1_" + j.pol + "_unwrapped_rad.tif");
-        report = alosgeo::geocode(alosgeo::fromJson(m["geometry"].toObject()),
-                                  p, j.dem, path, m["col"].toInt(),
-                                  m["row"].toInt(), 1, 1, &stop);
+        report = alosgeo::geocode(
+            alosgeo::fromJson(m["geometry"].toObject()), p, j.dem, path,
+            m["col"].toInt(), m["row"].toInt(), m["gridRangeLooks"].toInt(1),
+            m["gridAzLooks"].toInt(1), &stop);
         report["dem"] = j.dem;
         kind = "GEO";
       } else {
         auto c = member(j.a, "coherence", j.pol);
         if (j.task == 2) {
           kind = "FILTERED";
+          int rx = m["rangeLooks"].toInt(1), ay = m["azLooks"].toInt(1);
+          if (j.filterGrid == 1)
+            rx = ay = 1;
+          if (j.filterGrid == 2) {
+            rx = 1;
+            ay = 5;
+          }
+          if (j.filterGrid == 3) {
+            rx = 2;
+            ay = 10;
+          }
+          ensure(rx >= 1 && rx <= 32 && ay >= 1 && ay <= 32,
+                 "输入多视参数不合法");
+          std::unique_ptr<QTemporaryDir> work;
+          if (rx * ay > 1) {
+            work.reset(
+                new QTemporaryDir(alosproc::detail::stagePath(tmp.path())));
+            ensure(work->isValid(), "无法创建多视缓存");
+            alos::looks(QDir(work->path()), rx, ay, stop,
+                        local(j.a, "wrapped_complex.tif"), c);
+            p = work->filePath("ml_phase.tif");
+            c = work->filePath("ml_coherence.tif");
+          }
+          m["gridRangeLooks"] = rx;
+          m["gridAzLooks"] = ay;
           report = alosproc::filter(p, c, tmp.path(), j.alpha, j.patch, stop,
                                     progress);
+          m["width"] = report["width"];
+          m["height"] = report["height"];
+          report["gridRangeLooks"] = rx;
+          report["gridAzLooks"] = ay;
+          report["coherenceSource"] =
+              rx * ay > 1
+                  ? "mean of native 7x7 coherence over valid complex samples"
+                  : "native";
+          report["phaseSource"] =
+              rx * ay > 1 ? "arg(sum(complex IFG)), >=50% support" : "native";
         } else {
           kind = "UNW";
           report = alosproc::unwrap(p, c, tmp.path(), j.a, j.pol, j.threshold,

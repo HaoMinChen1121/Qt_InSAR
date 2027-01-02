@@ -52,6 +52,14 @@ bool metadata(QTreeWidget *tree, QString path) {
     add("轨道向量数", QString::number(geo["orbit"].toArray().size()));
   }
   auto report = stage::read(QFileInfo(path).dir().filePath("report.json"));
+  if (report.contains("gridCoverage")) {
+    add("整幅解缠有效率",
+        QString::number(report["gridCoverage"].toDouble() * 100, 'f', 2) + "%");
+    add("相干阈值未通过", QString::number(report["belowThreshold"].toInt()));
+    add("无可靠域分块", QString::number(report["noComponentTiles"].toInt()));
+    add("候选不足分块", QString::number(report["fewEligibleTiles"].toInt()));
+    add("整周冲突", QString::number(report["cycleConflicts"].toInt()));
+  }
   if (report["baseFitReused"].toBool()) {
     add("DEM 预检覆盖率",
         QString::number(100 * report["preflightFraction"].toDouble(), 'f', 2) +
@@ -157,6 +165,10 @@ QString open(QWidget *owner, bool process) {
     l.addRow("列 行 宽 高", &roi);
     height.setValue(1500);
     l.addRow("基础配准参考椭球高（米）", &height);
+    QComboBox gridMode;
+    gridMode.addItems({"沿用干涉图多视参数", "原始分辨率 1 × 1",
+                       "复数多视 1 × 5", "复数多视 2 × 10"});
+    l.addRow("滤波输入格网", &gridMode);
     QSpinBox rx, ay;
     for (auto box : {&rx, &ay})
       box->setRange(1, 32);
@@ -220,6 +232,7 @@ QString open(QWidget *owner, bool process) {
           (t == 4 || (!t && !manual.isChecked())) && !dem->text().isEmpty());
       rx.setEnabled(!t || t == 4);
       ay.setEnabled(!t || t == 4);
+      gridMode.setEnabled(t == 1);
       alpha.setEnabled(t == 1);
       patch.setEnabled(t == 1);
       tile.setEnabled(t == 2);
@@ -295,6 +308,7 @@ QString open(QWidget *owner, bool process) {
       };
       j.task = task.currentIndex() == 4 ? 6 : task.currentIndex() + 1;
       j.geoid = geoid->isEnabled() ? geoid->text().trimmed() : QString();
+      j.filterGrid = gridMode.currentIndex();
       j.rangeLooks = rx.value();
       j.azLooks = ay.value();
       j.a = a->text().trimmed();

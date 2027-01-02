@@ -53,8 +53,9 @@ using nisarView::NisarStyle;
 inline NisarStyle nisarStyle(const QFileInfo &info,QJsonObject* entry=nullptr){
     const QString n=info.fileName();
     if(info.dir().exists("alos.qsar")){
-        if(n.endsWith("_phase.tif")||n=="wrapped_phase_rad.tif"||n=="filtered_phase.tif")return NisarStyle::Wrapped;
         if(n=="unw_phase.tif")return NisarStyle::Unwrapped;
+        if(n.endsWith("_phase.tif")||n=="wrapped_phase_rad.tif"||n=="filtered_phase.tif")return NisarStyle::Wrapped;
+
         if(n=="conncomp.tif")return NisarStyle::Components;
         if(n=="coherence.tif")return NisarStyle::Coherence;
     }

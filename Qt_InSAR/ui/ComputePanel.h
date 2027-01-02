@@ -256,9 +256,10 @@ public:
     lock.unlock();
     title.setText(header);
     bar.setValue(j.percent);
-    QStringList names{"等待", "计算", "完成", "失败", "重试", "无数据", "复用"},
+    QStringList names{"等待", "计算",     "完成", "失败",
+                      "重试", "候选不足", "复用", "无可靠域"},
         colors{"#edf1f6", "#1861ba", "#14764e", "#c43030",
-               "#ffd24a", "#323845", "#00766f"};
+               "#ffd24a", "#323845", "#00766f", "#784b96"};
     if (grid.rowCount() != ny) {
       grid.setColumnCount(nx);
       grid.setRowCount(ny);
@@ -269,11 +270,11 @@ public:
         grid.setVerticalHeaderItem(i, new QTableWidgetItem(QString("R%1").arg(
                                           i + 1, 2, 10, QChar('0'))));
       QString text;
-      for (int k = 0; k < 7; k++)
+      for (int k = 0; k < names.size(); k++)
         text += "<font color='" + colors[k] + "'>■</font> " + names[k] + "　";
       legend.setText(text);
     }
-    int counts[7] = {};
+    int counts[8] = {};
     for (int i = 0; i < n; i++) {
       int k = cells[i];
       counts[k]++;
@@ -313,14 +314,14 @@ public:
                               0, 'f', 1)
                    : QString("—");
     summary.setText(QString("完成 %1 / %2（复用 %3）   运行 %4   等待 %5   "
-                            "失败 %6   无数据 %7\n调度目标 %8    分块剩余 %9")
+                            "失败 %6   跳过 %7\n调度目标 %8    分块剩余 %9")
                         .arg(done)
                         .arg(n)
                         .arg(counts[Reused])
                         .arg(active)
                         .arg(counts[Waiting])
                         .arg(counts[Failed])
-                        .arg(counts[Empty])
+                        .arg(counts[Empty] + counts[NoComponent])
                         .arg(j.target.load())
                         .arg(eta));
     auto coreText = cores.sample();

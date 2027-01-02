@@ -295,6 +295,8 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
   };
   std::vector<Block> blocks(n);
   struct Info {
+    QString skip;
+    int kept = 0;
     qint64 peakBytes = 0;
     QJsonObject scope;
     bool reused = false;
@@ -338,6 +340,7 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
         auto local = o;
         local.output = tmp.path();
         local.tileOnly = true;
+        local.absoluteComponents = sensor == "ALOS1";
         qint64 last = 0;
         local.processMemory = [&](qint64 bytes, qint64 high) {
           stats.observe(last, bytes, high);
@@ -386,8 +389,11 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
       } catch (const std::exception &e) {
         QString msg = QString::fromUtf8(e.what());
         if (msg == "Too few eligible pixels" ||
-            msg.startsWith("No reliable components:"))
+            msg.startsWith("No reliable components:")) {
+          info[i].skip =
+              msg.startsWith("Too few") ? "fewEligible" : "noReliableComponent";
           return;
+        }
         if (attempt || abort || stop)
           throw;
         ++info[i].retries;
@@ -407,9 +413,12 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
       solve(i, abort);
       info[i].totalMs = elapsed.elapsed();
       if (live)
-        live->set(i, info[i].reused             ? compute::Reused
-                     : blocks[i].base.isEmpty() ? compute::Empty
-                                                : compute::Done);
+        live->set(i, info[i].reused ? compute::Reused
+                     : blocks[i].base.isEmpty()
+                         ? (info[i].skip == "noReliableComponent"
+                                ? compute::NoComponent
+                                : compute::Empty)
+                         : compute::Done);
     } catch (...) {
       if (live)
         live->set(i, compute::Failed);
@@ -536,6 +545,7 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
         p[j] = float(double(p[j]) + tau * m.second);
         double err = std::remainder(double(p[j]) - src[j], tau);
         squares += err * err;
+        ++info[i].kept;
         ++kept;
       }
     auto inspect = [&](Boundary before, int j, int x, int y, bool vertical) {
@@ -572,8 +582,27 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
     }
     io(phase, r, p, GF_Write);
     io(cc, r, c, GF_Write);
+    std::vector<unsigned char> skippedReason;
+    if (sensor == "ALOS1" && b.base.isEmpty() && o.water.isEmpty() &&
+        o.validity.isEmpty()) {
+      std::vector<float> co;
+      crop(o.coherence, b.core, co);
+      skippedReason.resize(src.size());
+      for (size_t j = 0; j < src.size(); j++) {
+        bool valid = std::abs(src[j]) <= 3.141594 && co[j] >= 0 && co[j] <= 1;
+        skippedReason[j] = !valid                              ? 1
+                           : co[j] <= 0 || co[j] < o.threshold ? 4
+                                                               : 5;
+      }
+    }
     auto copy = [&](QString key, DS &d) {
       auto v = b.read(key, b.core, static_cast<unsigned char>(0));
+      if (!skippedReason.empty()) {
+        if (key == "reason")
+          v = skippedReason;
+        if (key == "reliability")
+          std::fill(v.begin(), v.end(), 1);
+      }
       if (key == "reason")
         for (auto value : v)
           if (value < 7)
@@ -640,6 +669,19 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
   for (int count : reasonCounts)
     hist.append(count);
   qa["reasonCounts"] = hist;
+  qa["gridCoverage"] = double(kept) / (double(w) * h);
+  qa["belowThreshold"] = reasonCounts[4];
+  int few = 0, none = 0;
+  for (const auto &s : info) {
+    few += s.skip == "fewEligible";
+    none += s.skip == "noReliableComponent";
+  }
+  qa["fewEligibleTiles"] = few;
+  qa["noComponentTiles"] = none;
+  if (sensor == "ALOS1")
+    qa["componentPolicy"] =
+        "minimumPixels per tile, max 256 independent regions";
+
   qa["commonScope"] = QJsonObject{{"pixels", scopedPixels},
                                   {"cells", scopedCells},
                                   {"residues", scopedResidues},
@@ -670,6 +712,9 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
                     {"solverStageMs", double(info[i].solverMs)},
                     {"reused", info[i].reused},
                     {"retries", info[i].retries},
+                    {"skipReason", info[i].skip},
+                    {"coreScope", info[i].scope},
+                    {"kept", info[i].kept},
                     {"empty", blocks[i].base.isEmpty()}});
   qa["tileTiming"] = timing;
   qa["dispatchChanges"] = stats.decisions;

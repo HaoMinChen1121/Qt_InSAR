@@ -98,7 +98,7 @@ struct Cpu {
     return last;
   }
 };
-enum State { Waiting, Running, Done, Failed, Retry, Empty, Reused };
+enum State { Waiting, Running, Done, Failed, Retry, Empty, Reused, NoComponent };
 struct CoreLoad {
   QVector<QPair<quint64, quint64>> previous;
   QString sample() {
