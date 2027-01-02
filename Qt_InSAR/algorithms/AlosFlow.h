@@ -1,0 +1,192 @@
+#pragma once
+#include "../domain/Stage.h"
+#include "../domain/Version.h"
+#include "AlosCeos.h"
+#include "AlosFilter.h"
+#include "AlosPair.h"
+namespace alosflow {
+using stage::ensure;
+struct Job {
+  int task = 0;
+  QString a, b, parent, dem, pol = "HH";
+  QRect roi;
+  bool manual = false;
+  QPoint seed;
+  double height = 0, alpha = .6, threshold = .30, looks = 10;
+  int patch = 32;
+};
+inline QString local(QString manifest, QString name) {
+  ensure(!name.isEmpty() && name == QFileInfo(name).fileName() &&
+             !name.contains(':') && !name.contains('\\'),
+         "产品成员路径无效");
+  QFileInfo f(QFileInfo(manifest).dir(), name);
+  ensure(f.isFile() && !f.isSymLink(), "产品成员缺失 " + name);
+  return f.absoluteFilePath();
+}
+inline QString member(QString path, QString type, QString pol) {
+  for (auto v : stage::read(path)["bands"].toArray()) {
+    auto b = v.toObject();
+    if (b["polarization"].toString() == pol &&
+        b["layerType"].toString() == type)
+      return local(path, b[type == "amplitude" ? "iq" : "file"].toString());
+  }
+  throw std::runtime_error("缺少所选极化或波段，请核对产品阶段");
+}
+inline QString run(Job j, std::atomic_bool &stop,
+                   std::function<void(int)> progress) {
+  ensure(j.task >= 0 && j.task <= 4 && !j.parent.isEmpty() &&
+             QDir().mkpath(j.parent),
+         "请选择可写输出目录");
+  QTemporaryDir tmp(QDir(j.parent).filePath("ALOS1_XXXXXX"));
+  ensure(tmp.isValid(), "无法创建成果目录");
+  QDir dir(tmp.path());
+  QString path = dir.filePath("alos.qsar");
+  auto root = j.task == 0 ? QJsonObject{} : stage::read(j.a);
+  auto m = root["alos"].toObject();
+  QJsonObject report;
+  QJsonArray bands;
+  QString kind;
+  auto add = [&](QString file, QString type, QString label, QString unit,
+                 QString iq = QString()) {
+    QString name = QFileInfo(file).fileName();
+    local(path, name);
+    bands.append(QJsonObject{{"file", name},
+                             {"layerType", type},
+                             {"label", j.pol + " " + label},
+                             {"unit", unit},
+                             {"polarization", j.pol},
+                             {"width", m["width"]},
+                             {"height", m["height"]},
+                             {"iq", iq}});
+  };
+  if (j.task == 0) {
+    auto s = alos::inspect(j.a);
+    kind = "SLC";
+    m = {{"sceneId", s.id},  {"level", s.level},
+         {"mode", s.mode},   {"direction", s.direction},
+         {"width", s.width}, {"height", s.height},
+         {"archive", j.a}};
+    try {
+      m["geometry"] = alosgeo::read(s.leader, s.images.first()).json();
+    } catch (const std::exception &e) {
+      m["geometryWarning"] = QString::fromUtf8(e.what());
+    }
+    auto files = alos::cache(s, tmp.path(), progress, &stop);
+    for (auto it = files.begin(); it != files.end(); ++it) {
+      j.pol = it.key();
+      QString iq = QFileInfo(it.value()).fileName();
+      QString vrt = dir.filePath("ALOS1_" + j.pol + "_amplitude.vrt");
+      QByteArray xml =
+          QString(
+              R"(<VRTDataset rasterXSize="%1" rasterYSize="%2"><VRTRasterBand dataType="Float32" band="1" subClass="VRTDerivedRasterBand"><PixelFunctionType>mod</PixelFunctionType><SourceTransferType>CFloat32</SourceTransferType><SimpleSource><SourceFilename relativeToVRT="1">%3</SourceFilename><SourceBand>1</SourceBand></SimpleSource></VRTRasterBand></VRTDataset>)")
+              .arg(s.width)
+              .arg(s.height)
+              .arg(iq.toHtmlEscaped())
+              .toUtf8();
+      QSaveFile f(vrt);
+      ensure(f.open(QIODevice::WriteOnly) && f.write(xml) == xml.size() &&
+                 f.commit(),
+             "写入振幅视图失败");
+      add(vrt, "amplitude", "振幅 / I Q", "DN", iq);
+    }
+  } else {
+    QStringList input = {"", "SLC", "IFG", "FILTERED", "UNW"};
+    ensure(root["productType"].toString() == "ALOS1_" + input[j.task] &&
+               !m.isEmpty(),
+           "输入应为 ALOS-1 " + input[j.task] + " 的 alos.qsar");
+    if (j.task == 1) {
+      kind = "IFG";
+      auto other = stage::read(j.b);
+      auto n = other["alos"].toObject();
+      auto a = m["sceneId"].toString(), b = n["sceneId"].toString();
+      ensure(other["productType"].toString() == "ALOS1_SLC" && a != b &&
+                 a.right(4) == b.right(4) &&
+                 (a.mid(6, 5).toInt() - b.mid(6, 5).toInt()) % 671 == 0 &&
+                 m["mode"] == n["mode"] && m["direction"] == n["direction"],
+             "请选择不同日期、同轨同帧、同方向同模式的 ALOS-1 SLC");
+      int w = m["width"].toInt(), h = m["height"].toInt();
+      if (j.roi.isNull())
+        j.roi = QRect((w - 2048) / 2, (h - 2048) / 2, 2048, 2048);
+      ensure(QRect(0, 0, w, h).contains(j.roi) && j.roi.width() >= 128 &&
+                 j.roi.height() >= 128 && j.roi.width() <= 4096 &&
+                 j.roi.height() <= 4096,
+             "选区超界或边长不在 128 至 4096 之间");
+      alosgeo::Model ref, sec;
+      if (!j.manual) {
+        ensure(m.contains("geometry") && n.contains("geometry"),
+               "缺少有效轨道，请检查 LED 或显式选择仅配准模式");
+        ref = alosgeo::fromJson(m["geometry"].toObject());
+        sec = alosgeo::fromJson(n["geometry"].toObject());
+      } else
+        ensure(j.dem.isEmpty(), "仅配准模式不能使用 DEM");
+      report =
+          alos::pair(member(j.a, "amplitude", j.pol),
+                     member(j.b, "amplitude", j.pol), j.roi, tmp.path(), &stop,
+                     progress, j.seed, 48, j.manual ? nullptr : &ref,
+                     j.manual ? nullptr : &sec, j.height, j.dem);
+      m["secondary"] = b;
+      m["secondarySource"] = j.b;
+      m["manual"] = j.manual;
+      m["dem"] = j.dem;
+      m["heightM"] = j.height;
+      m["width"] = j.roi.width();
+      m["height"] = j.roi.height();
+      m["col"] = j.roi.x();
+      m["row"] = j.roi.y();
+    } else {
+      auto p = member(j.a, "phase", j.pol);
+      if (j.task == 4) {
+        ensure(!j.dem.isEmpty() && m.contains("geometry"),
+               "地理编码需要轨道模型与椭球高 DEM");
+        path = dir.filePath("ALOS1_" + j.pol + "_unwrapped_rad.tif");
+        report = alosgeo::geocode(alosgeo::fromJson(m["geometry"].toObject()),
+                                  p, j.dem, path, m["col"].toInt(),
+                                  m["row"].toInt(), 1, 1, &stop);
+        report["dem"] = j.dem;
+        kind = "GEO";
+      } else {
+        auto c = member(j.a, "coherence", j.pol);
+        if (j.task == 2) {
+          kind = "FILTERED";
+          report = alosproc::filter(p, c, tmp.path(), j.alpha, j.patch, stop,
+                                    progress);
+        } else {
+          kind = "UNW";
+          report = alosproc::unwrap(p, c, tmp.path(), j.a, j.pol, j.threshold,
+                                    j.looks, stop);
+        }
+      }
+    }
+    if (j.task != 4) {
+      add(report["phase"].toString(), "phase",
+          j.task == 3   ? "解缠相位"
+          : j.task == 2 ? "滤波相位"
+                        : "缠绕相位",
+          "rad");
+      if (j.task == 3)
+        add(report["components"].toString(), "components", "连通域", "ID");
+      else
+        add(report["coherence"].toString(), "coherence", "相干性", "1");
+    }
+  }
+  ensure(!stop.load(), "已取消");
+  m["title"] =
+      "ALOS-1 " + kind + " · " + m["sceneId"].toString() +
+      (m.contains("secondary") ? " / " + m["secondary"].toString() : QString());
+  QJsonObject result{{"format", "QSAR-1.0"},
+                     {"productType", "ALOS1_" + kind},
+                     {"softwareVersion", INSAR_VERSION},
+                     {"source", j.a},
+                     {"radar", j.task != 4},
+                     {"coordinateDomain", j.task == 4 ? "map" : "radar"},
+                     {"alos", m},
+                     {"bands", bands},
+                     {"report", "report.json"}};
+  report["product"] = result;
+  stage::save(dir.filePath("report.json"), report);
+  if (j.task != 4)
+    stage::save(path, result);
+  tmp.setAutoRemove(false);
+  return path;
+}
+} // namespace alosflow

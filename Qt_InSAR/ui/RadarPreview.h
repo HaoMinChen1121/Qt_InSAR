@@ -49,6 +49,12 @@ inline QColor color(int k){
 using nisarView::NisarStyle;
 inline NisarStyle nisarStyle(const QFileInfo &info,QJsonObject* entry=nullptr){
     const QString n=info.fileName();
+    if(info.dir().exists("alos.qsar")){
+        if(n=="wrapped_phase_rad.tif"||n=="filtered_phase.tif")return NisarStyle::Wrapped;
+        if(n=="unw_phase.tif")return NisarStyle::Unwrapped;
+        if(n=="conncomp.tif")return NisarStyle::Components;
+        if(n=="coherence.tif")return NisarStyle::Coherence;
+    }
     if(n.startsWith("NISAR_")){
         if(n.endsWith("_ifg_filtered_phase.tif"))return NisarStyle::Wrapped;
         if(n.endsWith("_coh.tif"))return NisarStyle::Coherence;
@@ -320,6 +326,7 @@ public:
         setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         if(e)e->go=[this](QPointF p){centerOn(p.x()*w,p.y()*h);};
     }
+    QString radarSensor()const{return QFileInfo(current).dir().exists("alos.qsar")?"ALOS-1":"NISAR";}
     QString nisarLegend()const{
         if(nisarMode==NisarStyle::None)return {};
         QString title;
@@ -337,13 +344,13 @@ public:
                 text+=QString("<span style='color:%1'>■</span> %2　")
                     .arg(nisarView::classColor(id).name()).arg(id,0,'f',0);
             }
-            return "NISAR · "+text+(ids.size()>8?"…":"");
+            return radarSensor()+" · "+text+(ids.size()>8?"…":"");
         }
         case NisarStyle::Los:title="LOS (mm) · P2–P98 对称拉伸";b=std::max(std::abs(lo),std::abs(hi));a=-b;break;
         case NisarStyle::Unwrapped:title="解缠相位 (rad) · P2–P98";break;
         default:return {};
         }
-        QString html="NISAR · "+title+"　";
+        QString html=radarSensor()+" · "+title+"　";
         for(int i=0;i<stops;++i){
             double v=a+(b-a)*i/(stops-1);
             html+=QString("<span style='color:%1'>■</span> %2　")
@@ -396,6 +403,13 @@ public:
             auto dx=sensor["rangeSpacing"].toDouble(),dy=sensor["azimuthSpacing"].toDouble();
             if(dx>0&&dy>0)ratio=dy/dx;
             if(info.completeBaseName().endsWith("_amplitude"))iq=read(folder.filePath(stem+"."+info.suffix()));
+        }
+        if(!power&&folder.exists("alos.qsar")&&info.completeBaseName().endsWith("_amplitude")){
+            for(auto item:stage::read(folder.filePath("alos.qsar"))["bands"].toArray()){
+                auto b=item.toObject();auto name=b["iq"].toString();
+                if(info.fileName()==b["file"].toString()&&name==QFileInfo(name).fileName()&&name.endsWith(".tif"))
+                    iq=read(folder.filePath(name));
+            }
         }
         if(aspect){aspect->setVisible(burst);aspect->setEnabled(ratio!=1);modes->setVisible(bool(iq));overlap->setVisible(!stackRows.isEmpty());}
         auto next=read(path);
@@ -559,7 +573,7 @@ protected:
         if(nisarMode!=NisarStyle::None){
             const QString unit=nisarMode==NisarStyle::Los?" mm":
                 nisarMode==NisarStyle::Wrapped||nisarMode==NisarStyle::Unwrapped?" rad":"";
-            text=QString("NISAR  行 %1  列 %2    值 %3    %4%").arg(y+1).arg(x+1)
+            text=radarSensor()+QString("  行 %1  列 %2    值 %3    %4%").arg(y+1).arg(x+1)
                 .arg(ok&&good(v)?QString::number(v,'g',10)+unit:"NoData").arg(std::abs(transform().m11())*100,0,'f',1);
             status->setText(text);return;
         }

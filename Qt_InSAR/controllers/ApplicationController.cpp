@@ -482,6 +482,18 @@ void ApplicationController::wireConnections()
         for (const QString& f : files) {
             if (f.endsWith(".qsar", Qt::CaseInsensitive)) {
                 auto root=stage::read(f);
+                if(root["productType"].toString().startsWith("ALOS1_")&&root["radar"].toBool()){
+                    QStringList paths;
+                    for(auto band:root["bands"].toArray()){
+                        auto name=band.toObject()["file"].toString();
+                        QFileInfo item(QFileInfo(f).dir(),name);
+                        if(name!=item.fileName()||!item.isFile()||item.isSymLink()){paths.clear();break;}
+                        paths.append(item.absoluteFilePath());
+                    }
+                    if(paths.isEmpty())QMessageBox::warning(mMainWindow,"ALOS-1","波段缺失，请保留完整成果目录");
+                    else layerPanel->registerRadar(f,paths,true);
+                    continue;
+                }
                 if(root["productType"].toString()=="Terrain" ||
                    (root.isEmpty() && QFileInfo(f).fileName().compare("terrain.qsar",Qt::CaseInsensitive)==0)){
                     const auto path=mMainWindow->terrainPanel()->products.restore(mMainWindow,f);

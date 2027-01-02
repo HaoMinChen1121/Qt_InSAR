@@ -263,6 +263,7 @@ void LayerPanel::registerRadar(QString product,QStringList paths,bool activate){
     group->setText(1,(productName=="burst.qsar"?tr("Burst 提取"):productName=="filtered.qsar"?tr("滤波"):productName=="unwrapped.qsar"?tr("解缠"):tr("干涉图"))+" · "+QFileInfo(product).dir().dirName().right(6));group->setText(2,tr("雷达"));
     auto manifest=stage::read(product);
     const bool nisar=manifest["nisar"].isObject()||manifest["productType"].toString().startsWith("NISAR_");
+    if(manifest["alos"].isObject())group->setText(1,manifest["alos"].toObject()["title"].toString());
     if(nisar)group->setText(1,nisarView::group(manifest)+" · "+QFileInfo(product).dir().dirName().right(6));
     group->setToolTip(1,product);group->setData(0,RadarRole,product);
     group->setFlags(Qt::ItemIsEnabled|Qt::ItemIsSelectable);
@@ -306,6 +307,10 @@ void LayerPanel::registerRadar(QString product,QStringList paths,bool activate){
     for(int i=0;i<group->childCount();++i){
         auto b=group->child(i);
         if(productName=="burst.qsar"){auto file=QFileInfo(b->toolTip(1)).completeBaseName();b->setText(1,file.section('_',-4,-2).replace("_"," "));b->setText(2,file.endsWith("_amplitude")?tr("幅度"):tr("掩膜"));continue;}
+        if(manifest["alos"].isObject()){
+            auto data=manifest["bands"].toArray().at(i).toObject();
+            b->setText(1,data["label"].toString());b->setText(2,data["unit"].toString());continue;
+        }
         if(nisar){
             auto data=nisarView::band(manifest,b->toolTip(1));
             b->setText(1,nisarView::title(data));b->setText(2,data["unit"].toString());

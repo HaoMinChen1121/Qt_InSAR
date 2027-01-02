@@ -196,6 +196,7 @@
     <ClCompile Include="ui\Deformation\DeformationDialog.cpp" />
     <ClCompile Include="ui\OverviewWidget.cpp" />
     <ClCompile Include="ui\SarMetadataPanel.cpp" />
+    <ClCompile Include="ui\Alos69.cpp" />
     <!-- QtMoc (headers with Q_OBJECT) -->
     <QtMoc Include="mainwindow.h" />
     <QtMoc Include="ApplicationWidget.h" />
@@ -231,6 +232,12 @@
     <ClInclude Include="algorithms\NisarTiles.h" />
     <ClInclude Include="algorithms\RifgBaseline.h" />
     <ClInclude Include="algorithms\RifgInput.h" />
+    <ClInclude Include="algorithms\AlosAudit.h" />
+    <ClInclude Include="algorithms\AlosCeos.h" />
+    <ClInclude Include="algorithms\AlosFilter.h" />
+    <ClInclude Include="algorithms\AlosFlow.h" />
+    <ClInclude Include="algorithms\AlosGeometry.h" />
+    <ClInclude Include="algorithms\AlosPair.h" />
     <ClInclude Include="ui\Deformation\LosDialog.h" />
     <ClInclude Include="ui\Deformation\LosOpen.h" />
     <ClInclude Include="ui\Deformation\PointDock.h" />
@@ -310,6 +317,7 @@
     <ClInclude Include="ui\NisarDisplay.h" />
     <ClInclude Include="ui\NisarSwipe.h" />
     <ClInclude Include="ui\NisarWindow.h" />
+    <ClInclude Include="ui\Alos69.h" />
     <ClInclude Include="IconManager.h" />
     <ClInclude Include="icons6528\InsarIcon.h" />
     <ClInclude Include="algorithms\RadarGeocode.h" />

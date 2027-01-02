@@ -1,3 +1,4 @@
+#include "ui/Alos69.h"
 #include "ui/NisarWindow.h"
 #include "ui/NisarSwipe.h"
 #include "ui/NisarDisplay.h"
@@ -547,6 +548,9 @@ bool MainWindow::eventFilter(QObject* obj,QEvent* event){
 bool MainWindow::showPhaseMetadata(const QString& path,const QString& manifest){
     bool hadFrames=!burstFrames.isEmpty();
     resetLosView();
+    if(alosui::metadata(mPhaseInfo,path)){
+        showOutputGrid({},{});mPhaseDock->show();mPhaseDock->raise();return true;
+    }
     double nisarLimit=0;
     if(nisarView::show(mPhaseInfo,path,nisarLimit)){
         if(losLegend){losLegend->limit=nisarLimit;losLegend->update();}
@@ -909,6 +913,15 @@ void MainWindow::createCategoryFile(SARibbonCategory* page)
             emit mLayerPanel->layerAddRequested({file});
     });
 
+    for(bool process:{false,true}){
+        auto act=createAction(process?QStringLiteral("ALOS-1\\nInSAR"):QStringLiteral("ALOS-1\\nPALSAR ZIP"),
+                              ":/icon/icon/folder-table.svg",process?"actAlos1Process":"actAlos1Zip");
+        pnlSensor->addLargeAction(act);
+        connect(act,&QAction::triggered,this,[this,process]{
+            auto f=alosui::open(this,process);
+            if(!f.isEmpty()&&mLayerPanel)emit mLayerPanel->layerAddRequested({f});
+        });
+    }
     QAction* actOpenAlos = createAction(QStringLiteral("ALOS-2/4\n(PALSAR)"),
                                          ":/icon/icon/folder-table.svg", "actOpenAlos");
     pnlSensor->addLargeAction(actOpenAlos);

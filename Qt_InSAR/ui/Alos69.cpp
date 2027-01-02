@@ -1,0 +1,274 @@
+#include "Alos69.h"
+#include "../algorithms/AlosAudit.h"
+#include "../algorithms/AlosFlow.h"
+#include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDoubleSpinBox>
+#include <QFileDialog>
+#include <QFormLayout>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QProgressDialog>
+#include <QPushButton>
+#include <QSettings>
+#include <QThread>
+#include <QTreeWidget>
+#include <QtConcurrent/QtConcurrentRun>
+namespace alosui {
+bool metadata(QTreeWidget *tree, QString path) {
+  auto root = stage::read(QFileInfo(path).dir().filePath("alos.qsar"));
+  auto m = root["alos"].toObject();
+  if (!tree || m.isEmpty())
+    return false;
+  tree->clear();
+  auto add = [&](QString k, QString t) {
+    auto item = new QTreeWidgetItem(tree, QStringList{k, t});
+    item->setToolTip(1, t);
+  };
+  add("产品", m["title"].toString());
+  add("坐标", "雷达行列");
+  add("文件", path);
+  add("轨道模型", m.contains("geometry") ? "右视 · 零多普勒近似"
+                                         : m["geometryWarning"].toString());
+  auto geo = m["geometry"].toObject();
+  if (!geo.isEmpty()) {
+    add("首行 UTC", geo["firstLineUTC"].toString());
+    add("波长 (m)", QString::number(geo["wavelength"].toDouble(), 'g', 10));
+    add("斜距采样 (m)", QString::number(geo["dr"].toDouble()));
+    add("轨道向量数", QString::number(geo["orbit"].toArray().size()));
+  }
+  auto report = stage::read(QFileInfo(path).dir().filePath("report.json"));
+  for (auto key : {"validPixels", "meanCoherence", "fitRmsPx", "inliers",
+                   "phaseReference", "snaphuRewrapRMSE", "looksAssumed"})
+    if (report.contains(key))
+      add(key, report[key].toVariant().toString());
+  add("质量报告", QFileInfo(path).dir().filePath("report.json"));
+  for (auto i = m.begin(); i != m.end(); ++i)
+    if (!i.value().isObject())
+      add(i.key(), i.value().toVariant().toString());
+  return true;
+}
+QString open(QWidget *owner, bool process) {
+  alosflow::Job j;
+  QSettings settings;
+  auto last = settings.value("alos1/last").toString();
+  if (!process) {
+    j.a = QFileDialog::getOpenFileName(owner, "初代 ALOS PALSAR L1.1",
+                                       settings.value("alos1/input").toString(),
+                                       "ALOS-1 (*.zip *.ZIP)");
+    if (j.a.isEmpty())
+      return {};
+    settings.setValue("alos1/input", QFileInfo(j.a).absolutePath());
+    j.parent = QFileDialog::getExistingDirectory(
+        owner, "选择复数缓存与产品输出父目录",
+        settings.value("alos1/out", QFileInfo(j.a).absolutePath()).toString());
+    if (j.parent.isEmpty())
+      return {};
+  } else {
+    QDialog d(owner);
+    d.setWindowTitle("ALOS-1 PALSAR · InSAR 试验");
+    d.resize(640, 320);
+    QFormLayout l(&d);
+    QComboBox task, pol;
+    task.addItems({"双景配准与干涉图 · 两份 SLC", "Goldstein 滤波 · IFG",
+                   "SNAPHU 解缠 · FILTERED", "地理编码 · UNW"});
+    pol.addItems({"HH", "HV"});
+    l.addRow("处理阶段", &task);
+    auto path = [&](QString title, QString initial, int mode) {
+      auto w = new QWidget(&d);
+      auto row = new QHBoxLayout(w);
+      row->setContentsMargins(0, 0, 0, 0);
+      auto e = new QLineEdit(initial, w);
+      auto button = new QPushButton("浏览", w);
+      row->addWidget(e);
+      row->addWidget(button);
+      QObject::connect(button, &QPushButton::clicked, &d, [=, &d] {
+        auto f = mode == 2
+                     ? QFileDialog::getExistingDirectory(&d, title, e->text())
+                     : QFileDialog::getOpenFileName(
+                           &d, title, e->text(),
+                           mode ? "DEM (*.tif *.tiff)" : "ALOS-1 (alos.qsar)");
+        if (!f.isEmpty())
+          e->setText(f);
+      });
+      l.addRow(title, w);
+      return e;
+    };
+    auto a = path("输入 / 主景", last, 0), b = path("辅景", "", 0),
+         dem = path("椭球高 DEM（米）", "", 1),
+         out = path("输出父目录", settings.value("alos1/out").toString(), 2);
+    l.addRow("极化", &pol);
+    QLineEdit roi, seed("0 0");
+    roi.setPlaceholderText("从 0 起算，空白取中心 2048 × 2048");
+    QCheckBox manual("手动初值，仅配准与干涉，保留平地和地形相位");
+    QDoubleSpinBox height, alpha, threshold, looks;
+    height.setRange(-500, 9000);
+    alpha.setRange(0, 1);
+    alpha.setValue(.6);
+    threshold.setRange(0, 1);
+    threshold.setValue(.3);
+    looks.setRange(1, 1000);
+    looks.setValue(10);
+    QComboBox patch;
+    patch.addItems({"32", "64", "128"});
+    l.addRow("列 行 宽 高", &roi);
+    l.addRow("无 DEM 时参考高（米）", &height);
+    l.addRow(&manual);
+    l.addRow("辅减主 Δ列 Δ行", &seed);
+    l.addRow("滤波强度", &alpha);
+    l.addRow("FFT 边长", &patch);
+    l.addRow("相干阈值", &threshold);
+    l.addRow("有效视数（假设值）", &looks);
+    auto update = [&] {
+      int t = task.currentIndex();
+      b->parentWidget()->setEnabled(!t);
+      roi.setEnabled(!t);
+      manual.setEnabled(!t);
+      seed.setEnabled(!t && manual.isChecked());
+      dem->parentWidget()->setEnabled(t == 3 || (!t && !manual.isChecked()));
+      height.setEnabled(!t && !manual.isChecked() && dem->text().isEmpty());
+      alpha.setEnabled(t == 1);
+      patch.setEnabled(t == 1);
+      looks.setEnabled(t == 2);
+      threshold.setEnabled(t == 2);
+    };
+    QObject::connect(&task, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     &d, update);
+    QObject::connect(&manual, &QCheckBox::toggled, &d, update);
+    QObject::connect(dem, &QLineEdit::textChanged, &d, update);
+    task.setCurrentIndex(std::max(
+        0, QStringList{"ALOS1_SLC", "ALOS1_IFG", "ALOS1_FILTERED", "ALOS1_UNW"}
+               .indexOf(stage::read(last)["productType"].toString())));
+    update();
+    QPushButton audit("按 ALOS_7.csv 核验七景 ZIP 与轨道（只读）");
+    l.addRow(&audit);
+    QObject::connect(&audit, &QPushButton::clicked, &d, [&] {
+      auto csv = QFileDialog::getOpenFileName(&d, "选择随包 tests/ALOS_7.csv",
+                                              {}, "CSV (*.csv)");
+      if (csv.isEmpty())
+        return;
+      auto folder = QFileDialog::getExistingDirectory(
+          &d, "选择七个原始 ZIP 所在目录",
+          settings.value("alos1/input").toString());
+      if (folder.isEmpty())
+        return;
+      auto dest = QFileDialog::getSaveFileName(
+          &d, "保存核验报告", QDir(folder).filePath("alos7_check.json"),
+          "JSON (*.json)");
+      if (dest.isEmpty())
+        return;
+      if (!dest.endsWith(".json", Qt::CaseInsensitive)) {
+        QMessageBox::warning(&d, "核验", "请选择 JSON 文件名");
+        return;
+      }
+      j.task = 5;
+      j.a = csv;
+      j.b = folder;
+      j.parent = dest;
+      d.accept();
+    });
+    QDialogButtonBox buttons(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    l.addRow(&buttons);
+    QObject::connect(&buttons, &QDialogButtonBox::rejected, &d,
+                     &QDialog::reject);
+    QObject::connect(&buttons, &QDialogButtonBox::accepted, &d, [&] {
+      auto parse = [](QString s, int n) {
+        QVector<int> v;
+        for (auto x : s.simplified().split(' ')) {
+          bool ok;
+          int z = x.toInt(&ok);
+          if (ok)
+            v.append(z);
+          else
+            return QVector<int>();
+        }
+        return v.size() == n ? v : QVector<int>();
+      };
+      j.task = task.currentIndex() + 1;
+      j.a = a->text().trimmed();
+      j.b = b->text().trimmed();
+      j.parent = out->text().trimmed();
+      j.pol = pol.currentText();
+      j.dem = dem->isEnabled() ? dem->text().trimmed() : QString();
+      j.manual = manual.isChecked();
+      j.height = height.value();
+      j.alpha = alpha.value();
+      j.patch = patch.currentText().toInt();
+      j.threshold = threshold.value();
+      j.looks = looks.value();
+      if (j.task == 1) {
+        if (!roi.text().trimmed().isEmpty()) {
+          auto v = parse(roi.text(), 4);
+          if (v.isEmpty() || v[2] < 128 || v[3] < 128) {
+            QMessageBox::warning(&d, "选区", "请输入列 行 宽 高，边长至少 128");
+            return;
+          }
+          j.roi = QRect(v[0], v[1], v[2], v[3]);
+        }
+        if (j.manual) {
+          auto v = parse(seed.text(), 2);
+          if (v.isEmpty()) {
+            QMessageBox::warning(&d, "偏移", "请输入两个整数");
+            return;
+          }
+          j.seed = QPoint(v[0], v[1]);
+        }
+      }
+      d.accept();
+    });
+    if (!d.exec())
+      return {};
+  }
+  if (j.task != 5)
+    settings.setValue("alos1/out", j.parent);
+  QProgressDialog bar("ALOS-1 · 正在处理", "取消", 0, 0, owner);
+  bar.setWindowModality(Qt::ApplicationModal);
+  bar.setAutoClose(false);
+  bar.show();
+  std::atomic_bool stop{false};
+  std::atomic_int pct{-1};
+  QString err;
+  QObject::connect(&bar, &QProgressDialog::canceled, &bar,
+                   [&] { stop = true; });
+  auto future = QtConcurrent::run([&]() -> QString {
+    try {
+      if (j.task == 5) {
+        auto report = alosaudit::check(j.a, j.b, stop, [&](int n) { pct = n; });
+        if (!stop)
+          stage::save(j.parent, report);
+        return {};
+      }
+      return alosflow::run(j, stop, [&](int n) { pct = n; });
+    } catch (const std::exception &e) {
+      err = QString::fromUtf8(e.what());
+      return {};
+    }
+  });
+  while (!future.isFinished()) {
+    QApplication::processEvents();
+    if (pct >= 0 && !stop) {
+      bar.setMaximum(100);
+      bar.setValue(std::min(99, pct.load()));
+    }
+    QThread::msleep(30);
+  }
+  auto result = future.result();
+  bar.close();
+  if (!err.isEmpty() && !stop)
+    QMessageBox::warning(owner, "ALOS-1", err);
+  if (j.task == 5 && err.isEmpty() && !stop) {
+    auto r = stage::read(j.parent);
+    QMessageBox::information(owner, "七景核验",
+                             QString("通过 %1 / 7，缺失 %2。详见 %3")
+                                 .arg(r["passed"].toInt())
+                                 .arg(r["missing"].toInt())
+                                 .arg(j.parent));
+  }
+  if (!result.isEmpty() && j.task != 4)
+    settings.setValue("alos1/last", result);
+  return result;
+}
+} // namespace alosui
