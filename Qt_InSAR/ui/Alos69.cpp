@@ -205,13 +205,45 @@ bool metadata(QTreeWidget *tree, QString path) {
     add("初始高程 (m)", QString::number(report["initialDEM"].toDouble()));
     add("高程基准", report["datum"].toString());
   }
-  for (auto key : {"validFraction",  "overlapPixels",    "localAnchors",
-                   "rootFailures",   "bracketRoots",     "validPixels",
-                   "meanCoherence",  "fitRmsPx",         "inliers",
-                   "phaseReference", "snaphuRewrapRMSE", "looksAssumed",
-                   "tileCount",      "peakWorkers",      "resumedTiles",
-                   "retries",        "tileRows",         "tileColumns",
-                   "halo",           "regions",          "weakPairs",
+  if (!report["datumWarning"].toString().isEmpty())
+    add("高程核查", report["datumWarning"].toString());
+  if (report.contains("registrationCheck")) {
+    auto a = report["registrationCheck"].toObject()["adaptive"].toObject();
+    add("增补锚点提议 / 采用",
+        QString::number(a["newAnchors"].toInt()) +
+            (a["accepted"].toBool() ? " / 是" : " / 否"));
+  }
+  for (auto entry : report["coherenceBins"].toArray()) {
+    auto b = entry.toObject();
+    add(QString("相干档下界 %1 保留/输入")
+            .arg(b["lower"].toDouble(), 0, 'f', 2),
+        QString("%1 / %2").arg(b["kept"].toInt()).arg(b["finite"].toInt()));
+  }
+  for (auto key : {"reviewCount",
+                   "secondSplitCount",
+                   "estimatedLooks",
+                   "looksSource",
+                   "validFraction",
+                   "overlapPixels",
+                   "localAnchors",
+                   "rootFailures",
+                   "bracketRoots",
+                   "validPixels",
+                   "meanCoherence",
+                   "fitRmsPx",
+                   "inliers",
+                   "phaseReference",
+                   "snaphuRewrapRMSE",
+                   "looksAssumed",
+                   "tileCount",
+                   "peakWorkers",
+                   "resumedTiles",
+                   "retries",
+                   "tileRows",
+                   "tileColumns",
+                   "halo",
+                   "regions",
+                   "weakPairs",
                    "cycleConflicts"})
     if (report.contains(key))
       add(key, report[key].toVariant().toString());
@@ -289,6 +321,7 @@ QString open(QWidget *owner, bool process) {
     l.addRow("搜索半径（像元）", &search);
     QLineEdit roi, seed("0 0");
     roi.setPlaceholderText("从 0 起算，输入列 行 宽 高");
+    QCheckBox autoLooks("按双景相关估算有效视数（试验，缺失时用下方值）");
     QCheckBox manual("手动初值，仅配准与干涉，保留平地和地形相位");
     QDoubleSpinBox height, alpha, threshold, looks;
     height.setRange(-500, 9000);
@@ -331,6 +364,7 @@ QString open(QWidget *owner, bool process) {
     l.addRow("滤波强度", &alpha);
     l.addRow("FFT 边长", &patch);
     l.addRow("相干阈值", &threshold);
+    l.addRow(&autoLooks);
     l.addRow("有效视数（假设值）", &looks);
     QComboBox tile, halo, workers;
     workers.addItem("自动（最多 16）", 16);
@@ -411,6 +445,7 @@ QString open(QWidget *owner, bool process) {
       area.setEnabled(t == 2);
       workers.setEnabled(t == 2);
       halo.setEnabled(t == 2);
+      autoLooks.setEnabled(t == 2);
       looks.setEnabled(t == 2);
       threshold.setEnabled(t == 2);
     };
@@ -500,6 +535,7 @@ QString open(QWidget *owner, bool process) {
       j.alpha = alpha.value();
       j.patch = patch.currentText().toInt();
       j.threshold = threshold.value();
+      j.autoLooks = autoLooks.isChecked();
       j.looks = looks.value();
       j.workers = workers.currentData().toInt();
       j.tile = tile.currentData().toInt();

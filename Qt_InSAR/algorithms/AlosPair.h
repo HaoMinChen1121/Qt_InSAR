@@ -485,25 +485,95 @@ inline QJsonObject pair(QString reference, QString secondary, QRect roi,
         anchors.push_back(t);
       }
     }
-  if (anchors.size() >= 5)
-    for (int j = 0; j <= ny; j++)
-      for (int i = 0; i <= nx; i++) {
-        double weight = 0;
-        QPointF sum;
-        int count = 0;
-        for (auto t : anchors) {
-          double dist =
-              std::hypot(t.u + .5 - double(i) / nx, t.v + .5 - double(j) / ny);
-          if (dist >= .34)
-            continue;
-          double a = (.34 - dist) * (.34 - dist) / (.0025 + dist * dist);
-          sum += a * QPointF(t.x, t.y);
-          weight += a;
-          count++;
+  auto buildLocal = [&] {
+    if (anchors.size() >= 5)
+      for (int j = 0; j <= ny; j++)
+        for (int i = 0; i <= nx; i++) {
+          double weight = 0;
+          QPointF sum;
+          int count = 0;
+          for (auto t : anchors) {
+            double dist = std::hypot(t.u + .5 - double(i) / nx,
+                                     t.v + .5 - double(j) / ny);
+            if (dist >= .34)
+              continue;
+            double a = (.34 - dist) * (.34 - dist) / (.0025 + dist * dist);
+            sum += a * QPointF(t.x, t.y);
+            weight += a;
+            count++;
+          }
+          if (count >= 3)
+            localOffset[j * (nx + 1) + i] = sum / (weight + 1.);
         }
-        if (count >= 3)
-          localOffset[j * (nx + 1) + i] = sum / (weight + 1.);
+  };
+  buildLocal();
+  auto original = localOffset;
+  size_t initial = anchors.size();
+  int trials = 0, proposed = 0;
+  double beforeX = 0, beforeY = 0, afterX = 0, afterY = 0;
+  bool accepted = false;
+  if (terrainMode && initial >= 5 && w - n >= 4 * cols && h - n >= 4 * rows) {
+    // Quarter-cell training and three-quarter selection centres. The integer
+    // grid below remains independent of both stages.
+    for (int pass = 0; pass < 2; pass++) {
+      for (int j = 0; j < rows; j++)
+        for (int i = 0; i < cols; i++) {
+          require(!cancel || !cancel->load(), "已取消");
+          double f = pass ? .75 : .25;
+          int x = n / 2 + int((w - n) * (i + f) / cols),
+              y = n / 2 + int((h - n) * (j + f) / rows);
+          double u = x / (w - 1.) - .5, v = y / (h - 1.) - .5;
+          auto old = interpolate(original, u, v);
+          if (!pass) {
+            int close = 0;
+            double err = 0;
+            for (size_t k = 0; k < initial; k++) {
+              auto a0 = anchors[k];
+              if (std::hypot(a0.u - u, a0.v - v) < .19) {
+                ++close;
+                err += std::hypot(a0.x - old.x(), a0.y - old.y());
+              }
+            }
+            if (close >= 3 && err < .12 * close)
+              continue;
+          }
+          auto pred = predict(u, v) + fit.at(u, v);
+          Tie t{u, v, 0, 0, 0};
+          if (!std::isfinite(pred.x() + pred.y()) ||
+              !match(a.get(), b.get(), x + roi.x(), y + roi.y(),
+                     qRound(pred.x() + old.x()), qRound(pred.y() + old.y()), n,
+                     6, t) ||
+              t.peak < .15)
+            continue;
+          t.x -= pred.x();
+          t.y -= pred.y();
+          if (std::hypot(t.x, t.y) > .5)
+            continue;
+          if (!pass) {
+            anchors.push_back(t);
+            continue;
+          }
+          auto now = interpolate(localOffset, u, v);
+          ++trials;
+          beforeX += std::pow(t.x - old.x(), 2);
+          beforeY += std::pow(t.y - old.y(), 2);
+          afterX += std::pow(t.x - now.x(), 2);
+          afterY += std::pow(t.y - now.y(), 2);
+        }
+      if (!pass) {
+        proposed = int(anchors.size() - initial);
+        if (!proposed)
+          break;
+        buildLocal();
       }
+    }
+    accepted = trials >= 8 && afterX <= beforeX && afterY <= beforeY &&
+               afterX + afterY < .98 * (beforeX + beforeY);
+    if (!accepted) {
+      anchors.resize(initial);
+      localOffset = original;
+    }
+  }
   // Separate check centres, never fitted back into the warp.
   QJsonArray checks, terrainChecks;
   double x2 = 0, y2 = 0;
@@ -538,6 +608,32 @@ inline QJsonObject pair(QString reference, QString secondary, QRect roi,
     validation["rangeRmsPx"] = std::sqrt(x2 / checked);
     validation["azimuthRmsPx"] = std::sqrt(y2 / checked);
   }
+  validation["adaptive"] =
+      QJsonObject{{"newAnchors", proposed},
+                  {"accepted", accepted},
+                  {"selectionCount", trials},
+                  {"beforeSSE", QJsonArray{beforeX, beforeY}},
+                  {"afterSSE", QJsonArray{afterX, afterY}}};
+  struct PairLag {
+    std::complex<double> m{}, s{};
+    double a = 0, b = 0, c = 0, d = 0;
+    int count = 0;
+    void add(C x, C y, C u, C v) {
+      m += std::complex<double>(x) * std::conj(std::complex<double>(y));
+      s += std::complex<double>(u) * std::conj(std::complex<double>(v));
+      a += std::norm(x);
+      b += std::norm(y);
+      c += std::norm(u);
+      d += std::norm(v);
+      ++count;
+    }
+    double rho() const {
+      return count >= 1024 && a * b * c * d > 0
+                 ? std::min(1., std::abs(m) * std::abs(s) /
+                                    std::sqrt(a * b * c * d))
+                 : -1.;
+    }
+  } lagX, lagY;
   QDir dir(outputDir);
   require(!outputDir.isEmpty() && dir.mkpath("."), "ALOS 输出目录创建失败");
   const qint64 outputBytes = qint64((w + 255) / 256) * ((h + 255) / 256) * 256 *
@@ -670,7 +766,7 @@ inline QJsonObject pair(QString reference, QString secondary, QRect roi,
                             master->wavelength;
         }
       Data secondaryData = box.isEmpty() ? Data{} : pair690::read(b.get(), box);
-      Data cross(tw * th), ifg(count);
+      Data registered(tw * th), cross(tw * th), ifg(count);
       std::vector<float> p(tw * th), q(p), phase(count, NAN), coh(phase),
           masterPower(phase), secondaryPower(phase);
       for (int k = 0; k < tw * th; ++k)
@@ -682,6 +778,7 @@ inline QJsonObject pair(QString reference, QString secondary, QRect roi,
                    std::polar(1.f, float(std::remainder(correction[k],
                                                         6.283185307179586)));
           if (good(c)) {
+            registered[k] = z;
             cross[k] = c;
             p[k] = std::norm(ref[k]);
             q[k] = std::norm(z);
@@ -692,6 +789,12 @@ inline QJsonObject pair(QString reference, QString secondary, QRect roi,
           int k = (y - tile.y()) * tw + x - tile.x();
           if (!good(cross[k]))
             continue;
+          if (x % 8 == 3 && y % 8 == 3) {
+            if (k % tw && good(cross[k - 1]))
+              lagX.add(ref[k], ref[k - 1], registered[k], registered[k - 1]);
+            if (k >= tw && good(cross[k - tw]))
+              lagY.add(ref[k], ref[k - tw], registered[k], registered[k - tw]);
+          }
           std::complex<double> sum{};
           double aa = 0, bb = 0;
           int support = 0;
@@ -817,6 +920,9 @@ inline QJsonObject pair(QString reference, QString secondary, QRect roi,
       {"validPixels", double(valid)},
       {"overlapPixels", overlap},
       {"registrationCheck", validation},
+      {"slcCorrelation", QJsonArray{lagX.rho(), lagY.rho()}},
+      {"lagSamples", QJsonArray{lagX.count, lagY.count}},
+      {"datumWarning", surface.warning},
       {"terrainGradientChecks", terrainChecks},
       {"terrainEvaluated", measured},
       {"terrainCorrelationFlags", flagged},

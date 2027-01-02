@@ -1,6 +1,7 @@
 #pragma once
 #include "AlosGeometry.h"
 #include "TerrainRaster.h"
+#include <QFileInfo>
 #include <QPointF>
 #include <QRect>
 namespace alos698 {
@@ -78,7 +79,7 @@ struct Surface {
   bool orth = false;
   double initial = 0;
   int samples = 0, success = 0, bracket = 0, failed = 0;
-  QString datum;
+  QString datum, warning;
   bool elevation(double x, double y, double &h) {
     double n = 0;
     if (!dem.sample(true, x, y, 0, h) ||
@@ -95,6 +96,15 @@ struct Surface {
                      "无法打开 DEM 或转换水平坐标");
     auto ev = dem.m.evidence;
     orth = !grid.isEmpty();
+    alosgeo::require(!(ev.ellipsoid && ev.orthometric) &&
+                         (!orth || QFileInfo(path).canonicalFilePath() !=
+                                       QFileInfo(grid).canonicalFilePath()),
+                     "DEM 高程声明冲突或起伏格网与 DEM 相同");
+    warning = ev.ellipsoid || ev.orthometric
+                  ? QString()
+                  : QString("垂直基准未声明，请核实原始高程及起伏改正记录");
+    if (orth)
+      warning += " 请核对起伏模型与正高基准及符号 H+N";
     alosgeo::require(
         !ev.bad && !(ev.ellipsoid && orth) && (!ev.orthometric || orth),
         "高程基准冲突，正高需匹配的大地水准面起伏格网，椭球高请留空");

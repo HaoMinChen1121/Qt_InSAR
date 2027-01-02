@@ -238,7 +238,7 @@ static QString one(const Options& o,const std::atomic_bool& stop,bool radar=fals
             for(int k=0;k<n;++k)if(use[k]&&cc[k])++support[cc[k]];
             int recovered=0;
             for(int k=grid.w+1;k<n-grid.w-1;++k){
-                if(k%grid.w==0||k%grid.w==grid.w-1||!use[k]||cc[k]||c[k]<.4||
+                if(k%grid.w==0||k%grid.w==grid.w-1||!use[k]||cc[k]||c[k]<.30||
                    std::abs(std::remainder(double(sn[k])-p[k],6.283185307179586))>.001)continue;
                 unsigned id=0;int votes=0;bool reject=false;
                 for(int j:{k-1,k+1,k-grid.w,k+grid.w}){
@@ -246,7 +246,15 @@ static QString one(const Options& o,const std::atomic_bool& stop,bool radar=fals
                     if((id&&id!=cc[j])||std::abs(sn[k]-sn[j])>1.2){reject=true;break;}
                     id=cc[j];++votes;
                 }
-                if(!reject && votes>=3 && support.value(id)>=o.minimumPixels){
+                if(reject||votes<3||support.value(id)<o.minimumPixels)continue;
+                if(c[k]<.4){
+                    // Only enclosed, smooth holes. Reject high phase uncertainty.
+                    double g=c[k], variance=(1-g*g)/(2*o.looks*g*g);
+                    if(votes!=4||variance>.55||
+                       std::abs(sn[k-1]+sn[k+1]-2*sn[k])>.6||
+                       std::abs(sn[k-grid.w]+sn[k+grid.w]-2*sn[k])>.6)continue;
+                }
+                {
                     added[k]=1;cc[k]=id;
                     recovered+=o.ownedCore.contains(k%grid.w,k/grid.w);
                 }

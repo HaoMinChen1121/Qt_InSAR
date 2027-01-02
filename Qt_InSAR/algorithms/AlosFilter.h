@@ -20,6 +20,11 @@ inline bool difficult(int pixels, int cells, int residues) {
   double d = double(residues) / cells;
   return d >= .009 || (d >= .005 && cells < .85 * pixels);
 }
+inline bool reviewedHard(double score, int pixels, int cells, int residues) {
+  return difficult(pixels, cells, residues) ||
+         (cells >= 2048 &&
+          (score >= 1500000. || (pixels >= 600000 && residues >= 1000)));
+}
 namespace detail {
 inline void ensure(bool valid, const char *msg) {
   if (!valid)
@@ -179,7 +184,8 @@ inline QJsonObject unwrap(QString phase, QString coherence, QString outDir,
                         halo);
   QJsonObject report;
   QJsonObject plan{{"extraTileRows", 0}, {"componentCost", componentCost}};
-  QJsonArray probes;
+  QJsonArray probes, second;
+  int reviewed = 0;
   // Probe each parent independently, retaining large easy cores.
   int w = p->GetRasterXSize(), h = p->GetRasterYSize();
   if (automatic && workerBudget >= 4 && tile >= 768 && halo <= tile / 4) {
@@ -216,15 +222,64 @@ inline QJsonObject unwrap(QString phase, QString coherence, QString outDir,
               (end - top) / 64.;
           bool costly = cells >= 2048 && score >= 1650000.;
           bool hard = difficult(pixels, cells, residues) || costly;
-          if (hard && right - x >= std::max(512, 4 * halo) &&
-              nx * ny + 3 * (int(o.splitParents.size()) + 1) <= 4096)
-            o.splitParents.push_back(row * nx + col);
+          auto full = [&](QRect r) {
+            ensure(!cancel, "已取消");
+            auto ph =
+                sceneFilter::read(p->GetRasterBand(1), r, GDT_Float32, -9999.f);
+            auto co =
+                sceneFilter::read(c->GetRasterBand(1), r, GDT_Float32, -9999.f);
+            QJsonObject s =
+                phaseScope::measure(ph.data(), co.data(), nullptr, r.width(),
+                                    r.height(), threshold);
+            s["work"] = sceneUnwrap::mosaic::workScore(
+                s["pixels"].toDouble(), s["cells"].toDouble(),
+                s["residues"].toDouble());
+            return s;
+          };
+          QJsonObject check;
+          if (!hard && score >= 1350000.) {
+            ++reviewed;
+            check = full(QRect(x, top, right - x, end - top));
+            hard =
+                reviewedHard(check["work"].toDouble(), check["pixels"].toInt(),
+                             check["cells"].toInt(), check["residues"].toInt());
+          }
+          auto budget = [&] {
+            return nx * ny + 3 * (int(o.splitParents.size() +
+                                      o.splitChildren.size()) +
+                                  1) <=
+                   4096;
+          };
+          if (hard && right - x >= std::max(512, 4 * halo) && budget()) {
+            int id = row * nx + col;
+            o.splitParents.push_back(id);
+            for (int k = 0; k < 4; k++) {
+              int l = x + (k % 2) * (right - x) / 2,
+                  t = top + (k / 2) * (end - top) / 2;
+              QRect r(l, t, (k % 2 ? right : x + (right - x) / 2) - l,
+                      (k / 2 ? end : top + (end - top) / 2) - t);
+              if (std::min(r.width(), r.height()) < std::max(384, 3 * halo))
+                continue;
+              auto s = full(r);
+              bool split =
+                  budget() && s["cells"].toInt() >= 8192 &&
+                  (s["work"].toDouble() >= 550000. ||
+                   s["residues"].toDouble() >= .018 * s["cells"].toDouble());
+              if (split)
+                o.splitChildren.push_back(4 * id + k);
+              s["parent"] = id + 1;
+              s["quadrant"] = k + 1;
+              s["split"] = split;
+              second.append(s);
+            }
+          }
           probes.append(QJsonObject{{"row", row + 1},
                                     {"column", col + 1},
                                     {"pixels", pixels},
                                     {"cells", cells},
                                     {"residues", residues},
                                     {"estimatedWork", score},
+                                    {"fullReview", check},
                                     {"costly", costly},
                                     {"hard", hard}});
           if (cells >= 2048)
@@ -240,6 +295,9 @@ inline QJsonObject unwrap(QString phase, QString coherence, QString outDir,
   sceneUnwrap::unwrap(o, {}, cancel, tile, halo, "ALOS1", false, &report);
   for (auto k : plan.keys())
     report[k] = plan.value(k);
+  report["reviewCount"] = reviewed;
+  report["secondSplitCount"] = int(o.splitChildren.size());
+  report["quadrantReviews"] = second;
   report["difficultySamples"] = probes;
   std::vector<double> times;
   QJsonObject slow;

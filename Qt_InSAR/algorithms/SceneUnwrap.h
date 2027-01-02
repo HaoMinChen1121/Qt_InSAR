@@ -277,7 +277,8 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
   const int nx = (w + tile - 1) / tile,
             ny = o.rowCuts.empty() ? (h + tile - 1) / tile
                                    : int(o.rowCuts.size()),
-            n = nx * ny + 3 * int(o.splitParents.size());
+            n = nx * ny +
+                3 * int(o.splitParents.size() + o.splitChildren.size());
   const bool irregular = !o.splitParents.empty();
   ensure(!irregular || (sensor == "ALOS1" && o.rowCuts.empty()),
          "非法二维分块");
@@ -297,10 +298,23 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
       ensure(dx >= m && dy >= m, "分块过小");
       for (int v = 0; v < m; v++)
         for (int u = 0; u < m; u++) {
-          layout.emplace_back(
-              roi.x() + x0 + dx * u / m, roi.y() + y0 + dy * v / m,
-              dx * (u + 1) / m - dx * u / m, dy * (v + 1) / m - dy * v / m);
-          parent.push_back(i);
+          QRect sub(roi.x() + x0 + dx * u / m, roi.y() + y0 + dy * v / m,
+                    dx * (u + 1) / m - dx * u / m,
+                    dy * (v + 1) / m - dy * v / m);
+          int div =
+              split && std::find(o.splitChildren.begin(), o.splitChildren.end(),
+                                 4 * i + 2 * v + u) != o.splitChildren.end()
+                  ? 2
+                  : 1;
+          ensure(sub.width() >= div && sub.height() >= div, "子块过小");
+          for (int a = 0; a < div; a++)
+            for (int b = 0; b < div; b++) {
+              int l = b * sub.width() / div, t = a * sub.height() / div;
+              layout.emplace_back(sub.left() + l, sub.top() + t,
+                                  (b + 1) * sub.width() / div - l,
+                                  (a + 1) * sub.height() / div - t);
+              parent.push_back(i);
+            }
         }
     }
     ensure(int(layout.size()) == n, "二维分块索引无效");
@@ -612,7 +626,7 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
                    [](const Edge &a, const Edge &b) {
                      return a.vote.priority() > b.vote.priority();
                    });
-  QJsonArray seam, conflictDetails;
+  QJsonArray seam, conflictDetails, weakDetails, tileBands;
   int reconciled = 0;
   int weak = 0, conflicts = 0;
   double disagreement = 0, samples = 0;
@@ -642,6 +656,19 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
                                          {"pathVotes", support},
                                          {"samples", v.n},
                                          {"resolved", consistent}});
+    }
+    if (!ok && sensor == "ALOS1") {
+      int a = labels[e.a].first, b = labels[e.b].first;
+      auto r = blocks[a].extent.intersected(blocks[b].extent);
+      weakDetails.append(QJsonObject{
+          {"taskA", a + 1},
+          {"taskB", b + 1},
+          {"labelA", double(labels[e.a].second)},
+          {"labelB", double(labels[e.b].second)},
+          {"samples", e.vote.n},
+          {"agree", e.vote.agree},
+          {"reason", e.vote.n < 16 ? "fewSamples" : "mixedCycles"},
+          {"intersection", QJsonArray{r.x(), r.y(), r.width(), r.height()}}});
     }
     weak += !ok;
     conflicts += ok && !linked;
@@ -707,6 +734,8 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
   double maxStep = 0;
   QJsonArray jumpExamples;
   auto wrapped = openRaster(o.phase, mapGrid);
+  int totalBin[8]{}, keptBin[8]{};
+  float cuts[] = {.1f, .2f, .25f, .3f, .4f, .6f, .8f};
   int reasonCounts[7]{};
   for (int i = 0; i < n; ++i) {
     tick(82 + 17 * i / n);
@@ -717,6 +746,28 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
     std::map<unsigned, std::pair<unsigned, qint64>> lookup;
     std::vector<float> src;
     io(wrapped, b.core, src, GF_Read);
+    if (sensor == "ALOS1" && !o.coherence.isEmpty()) {
+      std::vector<float> co;
+      crop(o.coherence, b.core, co);
+      int cnt[8]{}, out[8]{};
+      for (size_t k = 0; k < src.size(); ++k)
+        if (std::abs(src[k]) <= 3.141594 && co[k] >= 0 && co[k] <= 1) {
+          int bin = std::upper_bound(cuts, cuts + 7, co[k]) - cuts;
+          ++cnt[bin];
+          ++totalBin[bin];
+          if (c[k]) {
+            ++out[bin];
+            ++keptBin[bin];
+          }
+        }
+      QJsonArray all, ret;
+      for (int k = 0; k < 8; k++) {
+        all.append(cnt[k]);
+        ret.append(out[k]);
+      }
+      tileBands.append(
+          QJsonObject{{"task", i + 1}, {"finite", all}, {"kept", ret}});
+    }
     for (size_t j = 0; j < c.size(); ++j)
       if (c[j]) {
         auto &m = lookup[c[j]];
@@ -994,6 +1045,16 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
   qa["sumSolveMs"] = sumSolve;
   qa["timedBlocks"] = measuredBlocks;
   qa["taskGridOnly"] = irregular;
+  if (sensor == "ALOS1") {
+    QJsonArray bins;
+    for (int k = 0; k < 8; k++)
+      bins.append(QJsonObject{{"lower", k ? double(cuts[k - 1]) : 0.},
+                              {"finite", totalBin[k]},
+                              {"kept", keptBin[k]}});
+    qa["coherenceBins"] = bins;
+    qa["tileBins"] = tileBands;
+    qa["weakDiagnostics"] = weakDetails;
+  }
   qa["tileTiming"] = timing;
   qa["dispatchChanges"] = stats.decisions;
   qa["workerLimit"] = stats.allowed;

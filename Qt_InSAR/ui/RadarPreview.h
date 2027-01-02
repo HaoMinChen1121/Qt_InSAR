@@ -60,6 +60,8 @@ inline NisarStyle nisarStyle(const QFileInfo &info,QJsonObject* entry=nullptr){
         if(n=="conncomp.tif")return NisarStyle::Components;
         if(n=="coherence.tif"||n=="coherence_raw.tif")return NisarStyle::Coherence;
     }
+    if(n.startsWith("S1_",Qt::CaseInsensitive)&&n.endsWith("_unw_phase.tif",Qt::CaseInsensitive))
+        return NisarStyle::Unwrapped;
     if(n.startsWith("NISAR_")){
         if(n.endsWith("_ifg_filtered_phase.tif"))return NisarStyle::Wrapped;
         if(n.endsWith("_coh.tif"))return NisarStyle::Coherence;
@@ -331,7 +333,7 @@ public:
         setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         if(e)e->go=[this](QPointF p){centerOn(p.x()*w,p.y()*h);};
     }
-    QString radarSensor()const{return QFileInfo(current).dir().exists("alos.qsar")?"ALOS-1":"NISAR";}
+    QString radarSensor()const{if(QFileInfo(current).fileName().startsWith("S1_",Qt::CaseInsensitive))return "Sentinel-1";return QFileInfo(current).dir().exists("alos.qsar")?"ALOS-1":"NISAR";}
     QString nisarLegend()const{
         if(nisarMode==NisarStyle::None)return {};
         QString title;
@@ -589,7 +591,7 @@ protected:
                 nisarMode==NisarStyle::Wrapped||nisarMode==NisarStyle::Unwrapped?" rad":"";
             text=radarSensor()+QString("  行 %1  列 %2    值 %3    %4%").arg(y+1).arg(x+1)
                 .arg(ok&&good(v)?QString::number(v,'g',10)+unit:"NoData").arg(std::abs(transform().m11())*100,0,'f',1);
-            status->setText(text);return;
+            if(radarSensor()!="Sentinel-1"){status->setText(text);return;}
         }
         auto segment=single;int local=y;
         for(auto row:stackRows){

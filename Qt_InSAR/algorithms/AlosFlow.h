@@ -7,7 +7,21 @@
 #include "AlosLooks.h"
 namespace alosflow {
 using stage::ensure;
+inline double effectiveLooks(int x, int y, QJsonArray lag) {
+  if (lag.size() != 2 || x < 1 || y < 1)
+    return 0;
+  auto count = [](int n, double r) {
+    if (!(r >= 0 && r <= 1))
+      return 0.;
+    double f = 1, p = r;
+    for (int k = 1; k < n; k++, p *= r)
+      f += 2 * (1. - double(k) / n) * p;
+    return std::max(1., n / f);
+  };
+  return count(x, lag[0].toDouble(-1)) * count(y, lag[1].toDouble(-1));
+}
 struct Job {
+  bool autoLooks = false;
   int task = 0, rangeLooks = 1, azLooks = 1;
   QString geoid, basePath;
   QString a, b, parent, dem, pol = "HH";
@@ -283,6 +297,13 @@ inline QString run(Job j, std::atomic_bool &stop,
             report["multilookQuality"] = looksQuality;
           m["width"] = report["width"];
           m["height"] = report["height"];
+          if (power && rx * ay > 1) {
+            auto lag = stage::read(QFileInfo(j.a).dir().filePath(
+                "report.json"))["slcCorrelation"]
+                           .toArray();
+            report["slcCorrelation"] = lag;
+            report["estimatedLooks"] = effectiveLooks(3 * rx, 3 * ay, lag);
+          }
           report["gridRangeLooks"] = rx;
           report["gridAzLooks"] = ay;
           report["powerSource"] =
@@ -303,22 +324,28 @@ inline QString run(Job j, std::atomic_bool &stop,
               rx * ay > 1 ? "arg(sum(complex IFG)), >=50% support" : "native";
         } else {
           kind = "UNW";
-          report = alosproc::unwrap(p, c, tmp.path(), j.a, j.pol, j.threshold,
-                                    j.looks, stop, progress, j.tile, j.halo,
-                                    j.workers, j.minArea, j.maxRegions,
-                                    j.componentCost);
           auto prior =
               stage::read(QFileInfo(j.a).dir().filePath("report.json"));
+          double estimate = prior["estimatedLooks"].toDouble();
+          bool useEstimate = j.autoLooks && estimate >= 1 && estimate <= 1000;
+          report = alosproc::unwrap(p, c, tmp.path(), j.a, j.pol, j.threshold,
+                                    useEstimate ? estimate : j.looks, stop,
+                                    progress, j.tile, j.halo, j.workers,
+                                    j.minArea, j.maxRegions, j.componentCost);
+
           for (auto key :
-               {"filterCandidateScope", "adaptiveGoldstein",
-                "spectralSmoothing", "powerFallback", "powerSource",
-                "localCarrierEnabled", "filterQuality", "multilookQuality",
-                "gridRangeLooks", "gridAzLooks", "phaseSource",
-                "coherenceSource", "filterAlpha", "filterWindow"})
+               {"estimatedLooks", "slcCorrelation", "filterCandidateScope",
+                "adaptiveGoldstein", "spectralSmoothing", "powerFallback",
+                "powerSource", "localCarrierEnabled", "filterQuality",
+                "multilookQuality", "gridRangeLooks", "gridAzLooks",
+                "phaseSource", "coherenceSource", "filterAlpha",
+                "filterWindow"})
             if (prior.contains(key))
               report[key] = prior.value(key);
           report["looksSource"] =
-              "user NCORRLOOKS, independent of grid decimation";
+              useEstimate   ? "SLC lag-1 separable AR approximation"
+              : j.autoLooks ? "manual fallback: no valid lag estimate"
+                            : "user NCORRLOOKS, independent of grid decimation";
         }
       }
     }

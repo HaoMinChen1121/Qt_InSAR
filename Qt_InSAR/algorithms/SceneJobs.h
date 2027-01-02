@@ -103,6 +103,9 @@ struct Cache {
     args.append(o.refineDomain);
     for (int i : o.splitParents)
       args.append(i);
+    args.append("nested20");
+    for (int child : o.splitChildren)
+      args.append(child);
     for (auto path : {o.phase, o.coherence, o.validity, o.water, o.exe}) {
       args.append(path);
       if (path.isEmpty())
