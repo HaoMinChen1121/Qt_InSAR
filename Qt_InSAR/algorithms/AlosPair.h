@@ -491,6 +491,8 @@ inline QJsonObject pair(QString reference, QString secondary, QRect roi,
                     "alos_reason.tif",       "raw_phase.tif"};
   if (terrainMode)
     names << "terrain_phase.tif" << "slope_risk.tif";
+  const int powerId = names.size();
+  names << "master_power.tif" << "secondary_power.tif";
   auto driver = GetGDALDriverManager()->GetDriverByName("GTiff");
   require(driver, "缺少 GTiff 驱动");
   std::vector<Dataset> ds;
@@ -604,7 +606,8 @@ inline QJsonObject pair(QString reference, QString secondary, QRect roi,
         }
       Data secondaryData = box.isEmpty() ? Data{} : pair690::read(b.get(), box);
       Data cross(tw * th), ifg(count);
-      std::vector<float> p(tw * th), q(p), phase(count, NAN), coh(phase);
+      std::vector<float> p(tw * th), q(p), phase(count, NAN), coh(phase),
+          masterPower(phase), secondaryPower(phase);
       for (int k = 0; k < tw * th; ++k)
         if (good(ref[k])) {
           auto z = sample(secondaryData, box, loc[k]);
@@ -652,6 +655,8 @@ inline QJsonObject pair(QString reference, QString secondary, QRect roi,
                 hazard[qRound((y - roi.y()) * double(ny) / (h - 1)) * (nx + 1) +
                        qRound((x - roi.x()) * double(nx) / (w - 1))];
           }
+          masterPower[idx] = p[k];
+          secondaryPower[idx] = q[k];
           ifg[idx] = cross[k];
           phase[idx] = std::arg(cross[k]);
           coh[idx] = float(std::min(1., std::abs(sum) / std::sqrt(aa * bb)));
@@ -668,6 +673,8 @@ inline QJsonObject pair(QString reference, QString secondary, QRect roi,
       save(0, phase.data());
       save(1, coh.data());
       save(2, ifg.data());
+      save(powerId, masterPower.data());
+      save(powerId + 1, secondaryPower.data());
       for (int j = 0; j < core.height(); ++j)
         for (int i = 0; i < core.width(); ++i) {
           int flag = int(
@@ -704,6 +711,7 @@ inline QJsonObject pair(QString reference, QString secondary, QRect roi,
       {"phase", dir.absoluteFilePath(names[0])},
       {"coherence", dir.absoluteFilePath(names[1])},
       {"complex", dir.absoluteFilePath(names[2])},
+      {"powerFiles", QJsonArray{names[powerId], names[powerId + 1]}},
       {"width", w},
       {"height", h},
       {"offsetX", d.x()},

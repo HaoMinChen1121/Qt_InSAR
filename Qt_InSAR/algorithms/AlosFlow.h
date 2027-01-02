@@ -12,6 +12,7 @@ struct Job {
   QString geoid, basePath;
   QString a, b, parent, dem, pol = "HH";
   QRect roi;
+  bool adaptiveFilter = true, powerCoherence = true;
   int filterGrid = 0; // 0 inherit IFG looks, 1 native, 2 1x5, 3 2x10
   bool manual = false, fullScene = false;
   int radius = 48;
@@ -236,27 +237,34 @@ inline QString run(Job j, std::atomic_bool &stop,
                  "输入多视参数不合法");
           QJsonObject looksQuality;
           std::unique_ptr<QTemporaryDir> work;
+          const auto inputDir = QFileInfo(j.a).dir();
+          bool power = j.powerCoherence && rx * ay > 1 &&
+                       inputDir.exists("master_power.tif") &&
+                       inputDir.exists("secondary_power.tif");
           if (rx * ay > 1) {
             work.reset(
                 new QTemporaryDir(alosproc::detail::stagePath(tmp.path())));
             ensure(work->isValid(), "无法创建多视缓存");
             alos::looks(QDir(work->path()), rx, ay, stop,
-                        local(j.a, "wrapped_complex.tif"), c, &looksQuality);
+                        local(j.a, "wrapped_complex.tif"), c, &looksQuality,
+                        power);
             p = work->filePath("ml_phase.tif");
             c = work->filePath("ml_coherence.tif");
           }
           m["gridRangeLooks"] = rx;
           m["gridAzLooks"] = ay;
           report = alosproc::filter(p, c, tmp.path(), j.alpha, j.patch, stop,
-                                    progress);
+                                    progress, j.adaptiveFilter, j.threshold);
           if (!looksQuality.isEmpty())
             report["multilookQuality"] = looksQuality;
           m["width"] = report["width"];
           m["height"] = report["height"];
           report["gridRangeLooks"] = rx;
           report["gridAzLooks"] = ay;
+          report["powerFallback"] = j.powerCoherence && rx * ay > 1 && !power;
           report["coherenceSource"] =
-              rx * ay > 1
+              power ? "normalized complex IFG / SLC powers, 3x3 multilook cells"
+              : rx * ay > 1
                   ? "mean of native 7x7 coherence over valid complex samples"
                   : "native";
           report["phaseSource"] =
@@ -268,7 +276,9 @@ inline QString run(Job j, std::atomic_bool &stop,
                                     j.workers, j.minArea, j.maxRegions);
           auto prior =
               stage::read(QFileInfo(j.a).dir().filePath("report.json"));
-          for (auto key : {"filterQuality", "multilookQuality",
+          for (auto key : {"filterCandidateScope", "adaptiveGoldstein",
+                           "spectralSmoothing", "powerFallback",
+                           "filterQuality", "multilookQuality",
                            "gridRangeLooks", "gridAzLooks", "phaseSource",
                            "coherenceSource", "filterAlpha", "filterWindow"})
             if (prior.contains(key))

@@ -89,7 +89,7 @@ bool ensurePlans(GoldFilterCtx& ctx, int patch)
 
 std::vector<std::complex<float>> goldsteinFilter(
     const std::complex<float>* ifg, int w, int h,
-    double alpha, int patch, int smoothWin, int tile, std::function<void(int)> progress, bool preserveSmall)
+    double alpha, int patch, int smoothWin, int tile, std::function<void(int)> progress, bool preserveSmall, const float *coherence)
 {
     std::vector<std::complex<float>> out;
     out.resize(static_cast<size_t>(w) * h);
@@ -148,6 +148,8 @@ std::vector<std::complex<float>> goldsteinFilter(
                 for (int c0 = tileC0; c0 < tileC1; c0 += step) {
                     // 镜像填充读取 patch
                     bool anyValid = false;
+                    double sumC=0;
+                    int samples=0;
                     for (int r = 0; r < patch; ++r) {
                         int gr = r0 + r;
                         if (gr >= h) gr = 2 * h - 2 - gr;   // 镜像
@@ -161,11 +163,20 @@ std::vector<std::complex<float>> goldsteinFilter(
                             const long gi = static_cast<long>(gr) * w + gc;
                             std::complex<float> v = invalid[gi] ? std::complex<float>(0, 0)
                                                                 : ifg[gi];
-                            if (v != std::complex<float>(0, 0)) anyValid = true;
+                            if (v != std::complex<float>(0, 0)) {
+                                anyValid=true;
+                                if(coherence && coherence[gi]>=0 && coherence[gi]<=1){
+                                    sumC+=coherence[gi];++samples;
+                                }
+                            }
                             patchBuf[static_cast<size_t>(r) * patch + c] = v;
                         }
                     }
                     if (!anyValid) continue;
+                    // Per-patch exponent. Keep alpha=0 as the identity.
+                    double exponent=alpha;
+                    if(samples)
+                        exponent=std::clamp(alpha*(1.+1.6*(.65-sumC/samples)),0.,1.);
 
                     // FFT → 谱幅度平滑^α 加权 → IFFT
                     std::memcpy(ctx.fftBuf.data(), patchBuf.data(),
@@ -183,7 +194,7 @@ std::vector<std::complex<float>> goldsteinFilter(
                     for (int i = 0; i < patch * patch; ++i) {
                         const float m = mag[i];
                         const float g = m > 1e-12f
-                            ? std::pow(m/peak, static_cast<float>(alpha)) : 0.0f;
+                            ? std::pow(m/peak, static_cast<float>(exponent)) : 0.0f;
                         ctx.fftBuf[i] *= g;
                     }
                     fftwf_execute_dft(ctx.inv,

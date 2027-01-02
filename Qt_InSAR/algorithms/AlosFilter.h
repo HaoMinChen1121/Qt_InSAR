@@ -45,7 +45,9 @@ inline QString stagePath(QString dir) {
 
 inline QJsonObject filter(QString phase, QString coherence, QString outDir,
                           double alpha, int patch, std::atomic_bool &cancel,
-                          std::function<void(int)> progress) {
+                          std::function<void(int)> progress,
+                          bool adaptive = false,
+                          double diagnosticThreshold = .3) {
   using detail::ensure;
   auto tick = [&](int n) {
     if (progress)
@@ -65,7 +67,8 @@ inline QJsonObject filter(QString phase, QString coherence, QString outDir,
   ensure(temp.isValid(), "无法创建滤波工作目录");
   QString a = "filtered_phase.tif", b = "coherence.tif";
   auto stats = sceneFilter::run(
-      {w, h}, alpha, patch, false, 0, temp.filePath(a), temp.filePath(b), {},
+      {w, h}, alpha, patch, false, diagnosticThreshold, temp.filePath(a),
+      temp.filePath(b), {},
       [&](QRect r, QRect) {
         sceneFilter::Input d;
         auto ph =
@@ -79,7 +82,7 @@ inline QJsonObject filter(QString phase, QString coherence, QString outDir,
             d.raw[i] = std::polar(1.f, ph[i]);
         return d;
       },
-      [&](int n) { tick(n * 99 / 100); });
+      [&](int n) { tick(n * 99 / 100); }, 1024, adaptive);
   int kept = stats.quality["commonPixels"].toInt();
   tick(99);
   QDir d(outDir);
@@ -92,6 +95,9 @@ inline QJsonObject filter(QString phase, QString coherence, QString outDir,
           {"filterWindow", patch},
           {"input", "unit phasor"},
           {"filterQuality", stats.quality},
+          {"adaptiveGoldstein", adaptive},
+          {"spectralSmoothing", adaptive ? 3 : 5},
+          {"filterCandidateScope", stats.scope},
           {"validPixels", kept},
           {"width", w},
           {"height", h},
@@ -148,6 +154,8 @@ inline QJsonObject unwrap(QString phase, QString coherence, QString outDir,
          "连通域参数超出范围");
   o.minimumPixels = minArea;
   o.maxComponents = maxRegions;
+  QElapsedTimer sampling;
+  sampling.start();
   const bool automatic = tile == 0;
   const auto cfg = compute::policy();
   const int workerBudget =
@@ -157,8 +165,53 @@ inline QJsonObject unwrap(QString phase, QString coherence, QString outDir,
     tile = adaptiveEdge(p->GetRasterXSize(), p->GetRasterYSize(), workerBudget,
                         halo);
   QJsonObject report;
+  // Split dense rows as a whole so the four-neighbour overlap graph stays
+  // rectangular.
+  int w = p->GetRasterXSize(), h = p->GetRasterYSize();
+  if (automatic && workerBudget >= 4 && tile >= 768 && halo <= tile / 4) {
+    int nx = (w + tile - 1) / tile, ny = (h + tile - 1) / tile;
+    QJsonArray samples;
+    if (qint64(nx) * ny <= 2048 && h / ny >= std::max(768, 6 * halo)) {
+      if (compute::current)
+        compute::current->label("抽样检查山区残差密度");
+      for (int row = 0; row < ny; ++row) {
+        int top = int(qint64(row) * h / ny),
+            end = int(qint64(row + 1) * h / ny);
+        double worst = 0;
+        for (int col = 0; col < nx; ++col) {
+          ensure(!cancel && (!compute::current || !compute::current->cancel),
+                 "已取消");
+          int x = int(qint64(col) * w / nx),
+              right = int(qint64(col + 1) * w / nx);
+          int cells = 0, residues = 0;
+          for (int k : {1, 3, 5, 7}) {
+            QRect r(x, top + (end - top) * k / 8 - 8, right - x, 16);
+            auto ph =
+                sceneFilter::read(p->GetRasterBand(1), r, GDT_Float32, -9999.f);
+            auto co =
+                sceneFilter::read(c->GetRasterBand(1), r, GDT_Float32, -9999.f);
+            auto s = phaseScope::measure(ph.data(), co.data(), nullptr,
+                                         r.width(), r.height(), threshold);
+            cells += s["cells"].toInt();
+            residues += s["residues"].toInt();
+          }
+          if (cells >= 2048)
+            worst = std::max(worst, double(residues) / cells);
+        }
+        samples.append(worst);
+        if (worst >= .04)
+          o.rowCuts.push_back(top + (end - top) / 2);
+        o.rowCuts.push_back(end);
+      }
+      report["sampledRowMaxResidueDensity"] = samples;
+      report["extraTileRows"] = int(o.rowCuts.size()) - ny;
+    }
+  }
+  auto sampleMs = sampling.elapsed();
   sceneUnwrap::unwrap(o, {}, cancel, tile, halo, "ALOS1", false, &report);
   QString a = "unw_phase.tif", b = "conncomp.tif";
+  report["residueSamplingMs"] = double(sampleMs);
+  report["elapsedMs"] = report["elapsedMs"].toDouble() + sampleMs;
   report["adaptiveGrid"] = automatic;
   report["planningWorkers"] = workerBudget;
   provenance::stamp(dst, report, "UnwrappedPhase", sourceQsar, true);

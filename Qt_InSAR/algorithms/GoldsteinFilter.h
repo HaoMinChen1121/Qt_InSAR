@@ -16,7 +16,7 @@ namespace sar {
 std::vector<std::complex<float>> goldsteinFilter(
     const std::complex<float>* ifg, int w, int h,
     double alpha, int patch, int smoothWin, int tile,
-    std::function<void(int)> progress = {}, bool preserveSmall = false);
+    std::function<void(int)> progress = {}, bool preserveSmall = false, const float *coherence = nullptr);
 
 } // namespace sar
 

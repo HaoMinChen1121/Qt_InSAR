@@ -58,6 +58,17 @@ bool metadata(QTreeWidget *tree, QString path) {
         QString::number(ml["meanCoherence"].toDouble(), 'f', 4));
     add("多视支撑不足", QString::number(ml["insufficientSupport"].toInt()));
   }
+  if (report.contains("adaptiveGoldstein"))
+    add("滤波模式", report["adaptiveGoldstein"].toBool() ? "自适应 Goldstein"
+                                                         : "固定 Goldstein");
+  if (report["powerFallback"].toBool())
+    add("相干性回退", "缺少功率栅格，使用原始相干性均值");
+  auto scopeQA = report["filterCandidateScope"].toObject();
+  if (!scopeQA.isEmpty())
+    add(QString("候选残差点 (≥%1)").arg(scopeQA["threshold"].toDouble()),
+        QString("%1 → %2")
+            .arg(scopeQA["residuesBefore"].toInt())
+            .arg(scopeQA["residues"].toInt()));
   auto fq = report["filterQuality"].toObject();
   if (fq.contains("residuesBefore"))
     add("滤波前后残差点", QString("%1 → %2")
@@ -65,6 +76,16 @@ bool metadata(QTreeWidget *tree, QString path) {
                               .arg(fq["residuesAfter"].toInt()));
   if (report.contains("coherenceSource"))
     add("相干性来源", report["coherenceSource"].toString());
+  if (report.contains("solverUnlabelledCore")) {
+    add("求解器未标记像元",
+        QString::number(report["solverUnlabelledCore"].toInt()));
+    add("小域剔除像元", QString::number(report["smallCoreRemoved"].toInt()));
+    add("其他排除像元",
+        QString::number(report["unclassifiedExcludedCore"].toInt()));
+    add("高残差加密行数", QString::number(report["extraTileRows"].toInt()));
+    if (!report["exclusionCountsMatch"].toBool())
+      add("统计警告", "排除原因合计不一致");
+  }
   if (report.contains("gridCoverage")) {
     auto reasons = report["reasonCounts"].toArray();
     if (reasons.size() == 7) {
@@ -236,6 +257,12 @@ QString open(QWidget *owner, bool process) {
     l.addRow("方位向多视", &ay);
     l.addRow(&manual);
     l.addRow("辅减主 Δ列 Δ行", &seed);
+    QCheckBox adaptiveFilter("按局部相干性调节 Goldstein 强度"),
+        powerCoherence("多视采用双景功率归一化（旧产品自动回退）");
+    adaptiveFilter.setChecked(true);
+    powerCoherence.setChecked(true);
+    l.addRow(&adaptiveFilter);
+    l.addRow(&powerCoherence);
     l.addRow("滤波强度", &alpha);
     l.addRow("FFT 边长", &patch);
     l.addRow("相干阈值", &threshold);
@@ -303,6 +330,8 @@ QString open(QWidget *owner, bool process) {
       rx.setEnabled(!t || t == 4);
       ay.setEnabled(!t || t == 4);
       gridMode.setEnabled(t == 1);
+      adaptiveFilter.setEnabled(t == 1);
+      powerCoherence.setEnabled(t == 1);
       alpha.setEnabled(t == 1);
       patch.setEnabled(t == 1);
       tile.setEnabled(t == 2);
@@ -390,6 +419,8 @@ QString open(QWidget *owner, bool process) {
       j.dem = dem->isEnabled() ? dem->text().trimmed() : QString();
       j.manual = j.task == 1 && manual.isChecked();
       j.height = height.value();
+      j.adaptiveFilter = adaptiveFilter.isChecked();
+      j.powerCoherence = powerCoherence.isChecked();
       j.alpha = alpha.value();
       j.patch = patch.currentText().toInt();
       j.threshold = threshold.value();

@@ -80,10 +80,24 @@ struct Cache {
   static QString path(const experiment::Options &o, QString sensor, QRect roi,
                       int tile, int halo, bool map,
                       const std::atomic_bool &stop) {
-    QJsonArray args{
-        INSAR_VERSION,   sensor,        o.productPol, o.threshold, o.looks,
-        o.minimumPixels, o.maxComponents, o.diagnostics, o.mcf,        map,         roi.x(),
-        roi.y(),         roi.width(),   roi.height(), tile,        halo};
+    QJsonArray args{INSAR_VERSION,
+                    sensor,
+                    o.productPol,
+                    o.threshold,
+                    o.looks,
+                    o.minimumPixels,
+                    o.maxComponents,
+                    o.diagnostics,
+                    o.mcf,
+                    map,
+                    roi.x(),
+                    roi.y(),
+                    roi.width(),
+                    roi.height(),
+                    tile,
+                    halo};
+    for (int cut : o.rowCuts)
+      args.append(cut);
     for (auto path : {o.phase, o.coherence, o.validity, o.water, o.exe}) {
       args.append(path);
       if (path.isEmpty())
@@ -243,7 +257,8 @@ void run(int n, int requested, int side, Stats &stats, Work work, Tick tick,
   const int cap = std::max(
       1, std::min({16, requested, cfg.budget(cfg.unwrap ? cfg.unwrap : 16),
                    cfg.maxJobs}));
-  const qint64 per = 256LL * 1024 * 1024 + qint64(side) * (rows > 0 ? rows : side) * 240;
+  const qint64 per =
+      256LL * 1024 * 1024 + qint64(side) * (rows > 0 ? rows : side) * 240;
   compute::Cpu cpu;
   QElapsedTimer sample;
   sample.start();

@@ -237,6 +237,17 @@ static QString one(const Options& o,const std::atomic_bool& stop,bool radar=fals
                 labelled+=area;
                 if(area<o.minimumPixels){++smallRegions; removed+=area;}
             }
+            const QRect core=o.ownedCore.intersected(QRect(0,0,grid.w,grid.h));
+            int unlabelledCore=0, smallCore=0;
+            for(int y=core.top();y<=core.bottom();++y)
+                for(int x=core.left();x<=core.right();++x){
+                    int k=y*grid.w+x;
+                    if(!use[k])continue;
+                    if(!cc[k])++unlabelledCore;
+                    else if(sizes.value(cc[k])<o.minimumPixels)++smallCore;
+                }
+            stats["unlabelledCore"]=unlabelledCore;
+            stats["smallCore"]=smallCore;
             stats["labelledRegions"]=sizes.size();
             stats["smallRegionsRemoved"]=smallRegions;
             stats["smallPixelsRemoved"]=removed;

@@ -229,7 +229,18 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
   }
   ensure(sensor == "ALOS1" || sensor == "NISAR" || sensor == "S1",
          "未知传感器");
-  const int nx = (w + tile - 1) / tile, ny = (h + tile - 1) / tile, n = nx * ny;
+  int tallest = 0;
+  for (int cut : o.rowCuts) {
+    ensure(sensor == "ALOS1" && cut > tallest && cut - tallest <= tile &&
+               cut <= h,
+           "分块行范围无效");
+    tallest = cut;
+  }
+  ensure(o.rowCuts.empty() || tallest == h, "分块行未覆盖全景");
+  const int nx = (w + tile - 1) / tile,
+            ny = o.rowCuts.empty() ? (h + tile - 1) / tile
+                                   : int(o.rowCuts.size()),
+            n = nx * ny;
   ensure(n <= 4096, "分块过多，请增大分块");
   if (live) {
     QMutexLocker lock(&live->mutex);
@@ -315,6 +326,10 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
     };
     int x0 = boundary(x, w, nx), x1 = boundary(x + 1, w, nx),
         y0 = boundary(y, h, ny), y1 = boundary(y + 1, h, ny);
+    if (!o.rowCuts.empty()) {
+      y0 = y ? o.rowCuts[y - 1] : 0;
+      y1 = o.rowCuts[y];
+    }
     return QRect(roi.x() + x0, roi.y() + y0, x1 - x0, y1 - y0);
   };
   std::vector<int> order;
@@ -380,6 +395,7 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
         auto local = o;
         local.output = tmp.path();
         local.tileOnly = true;
+        local.ownedCore = core.translated(-r.topLeft());
         local.absoluteComponents = sensor == "ALOS1";
         if (local.absoluteComponents)
           local.componentStats = &info[i].componentStats;
@@ -474,7 +490,8 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
   sceneJobs::run(n, o.parallelLimit,
                  (w + nx - 1) / nx + std::min(2, nx - 1) * overlap, stats,
                  worker, tick, stop,
-                 (h + ny - 1) / ny + std::min(2, ny - 1) * overlap);
+                 (o.rowCuts.empty() ? (h + ny - 1) / ny : tile) +
+                     std::min(2, ny - 1) * overlap);
   if (live) {
     live->target = 0;
     {
@@ -753,6 +770,18 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
       truncated += v.componentStats["truncatedRegions"].toInt();
       measured += v.componentStats.contains("formed");
     }
+    int smallCore = 0, missingCore = 0, otherCore = 0;
+    for (const auto &v : info) {
+      smallCore += v.componentStats["smallCore"].toInt();
+      missingCore += v.componentStats["unlabelledCore"].toInt();
+      if (!v.componentStats.contains("unlabelledCore"))
+        otherCore += v.excluded;
+    }
+    qa["smallCoreRemoved"] = smallCore;
+    qa["solverUnlabelledCore"] = missingCore;
+    qa["unclassifiedExcludedCore"] = otherCore;
+    qa["exclusionCountsMatch"] =
+        (smallCore + missingCore + otherCore == reasonCounts[5]);
     qa["atLimitTiles"] = saturated;
     qa["formationStatsTiles"] = measured;
     if (measured)
@@ -784,6 +813,8 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
     timing.append(
         QJsonObject{{"row", i / nx + 1},
                     {"column", i % nx + 1},
+                    {"coreY", blocks[i].core.y()},
+                    {"coreHeight", blocks[i].core.height()},
                     {"totalMs", double(info[i].totalMs)},
                     {"peakWorkingSetBytes", double(info[i].peakBytes)},
                     {"solverStageMs", double(info[i].solverMs)},

@@ -33,7 +33,7 @@ struct Stats {
 template <class Reader, class Tick>
 Stats run(QSize size, double alpha, int patch, bool preserve, double threshold,
           QString phaseFile, QString cohFile, QString complexFile,
-          Reader reader, Tick tick, int side = 1024) {
+          Reader reader, Tick tick, int side = 1024, bool adaptive = false) {
   const QRect bounds(QPoint(), size);
   ensure(patch >= 4 && patch <= 256 && !(patch & (patch - 1)) &&
              side >= patch && side % patch == 0 && size.width() >= patch &&
@@ -78,8 +78,9 @@ Stats run(QSize size, double alpha, int patch, bool preserve, double threshold,
                  (d.validity.empty() || d.validity.size() == raw.size()),
              "滤波输入尺寸不一致");
       auto filtered = sar::goldsteinFilter(
-          raw.data(), w, h, alpha, patch, 5, 4096,
-          [&](int p) { tick((100 * count + p) / total); }, preserve);
+          raw.data(), w, h, alpha, patch, adaptive ? 3 : 5, 4096,
+          [&](int p) { tick((100 * count + p) / total); }, preserve,
+          adaptive ? d.coherence.data() : nullptr);
       ensure(filtered.size() == raw.size(), "Goldstein 失败，请检查 FFTW");
       std::vector<float> phase(w * h, -9999);
       std::vector<float> original(w * h);

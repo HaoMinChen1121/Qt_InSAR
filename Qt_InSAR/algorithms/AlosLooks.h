@@ -3,7 +3,7 @@
 namespace alos {
 inline void looks(QDir dir, int rx, int ay, std::atomic_bool &stop,
                   QString source = {}, QString coherence = {},
-                  QJsonObject *qa = nullptr) {
+                  QJsonObject *qa = nullptr, bool usePower = false) {
   using namespace pair690;
   require(rx >= 1 && rx <= 32 && ay >= 1 && ay <= 32, "多视参数无效");
   auto src =
@@ -24,6 +24,31 @@ inline void looks(QDir dir, int rx, int ay, std::atomic_bool &stop,
     require(out && out->GetRasterBand(1)->SetNoDataValue(NAN) == CE_None,
             "创建多视相干性失败");
   }
+  // Retain the sufficient statistics, not the mean of normalized magnitudes.
+  struct Cell {
+    std::complex<double> z{};
+    double a = 0, b = 0;
+    int count = 0;
+  };
+  Dataset master(nullptr, GDALClose), secondary(nullptr, GDALClose);
+  std::vector<float> ma, mb;
+  std::vector<Cell> ring;
+  if (usePower) {
+    require(bool(co), "归一化相干性需要输入掩膜");
+    auto load = [&](Dataset &ds, QString name) {
+      ds.reset(static_cast<GDALDataset *>(GDALOpen(
+          QFileInfo(source).dir().filePath(name).toUtf8(), GA_ReadOnly)));
+      require(ds && ds->GetRasterCount() == 1 && ds->GetRasterXSize() == w &&
+                  ds->GetRasterYSize() == h &&
+                  ds->GetRasterBand(1)->GetRasterDataType() == GDT_Float32,
+              "功率栅格缺失或不匹配");
+    };
+    load(master, "master_power.tif");
+    load(secondary, "secondary_power.tif");
+    ma.resize(w * ay);
+    mb.resize(w * ay);
+    ring.resize(nx * 3);
+  }
   std::vector<float> quality(nx), values(w * ay);
   Dataset dst(GetGDALDriverManager()->GetDriverByName("GTiff")->Create(
                   dir.filePath("ml_phase.tif").toUtf8(), nx, ny, 1, GDT_Float32,
@@ -34,7 +59,46 @@ inline void looks(QDir dir, int rx, int ay, std::atomic_bool &stop,
   std::vector<float> line(nx);
   qint64 weak = 0, cancelled = 0, kept = 0;
   double coherenceSum = 0;
+  auto writePowerRow = [&](int y) {
+    for (int x = 0; x < nx; ++x) {
+      quality[x] = NAN;
+      if (!ring[(y % 3) * nx + x].count)
+        continue;
+      Cell sum;
+      int cells = 0;
+      for (int yy = std::max(0, y - 1); yy <= std::min(ny - 1, y + 1); ++yy)
+        for (int xx = std::max(0, x - 1); xx <= std::min(nx - 1, x + 1); ++xx) {
+          const auto &v = ring[(yy % 3) * nx + xx];
+          sum.z += v.z;
+          sum.a += v.a;
+          sum.b += v.b;
+          sum.count += v.count;
+          ++cells;
+        }
+      if (sum.count < 2 || 2 * sum.count < cells * rx * ay ||
+          !(sum.a * sum.b > 0))
+        continue;
+      quality[x] =
+          float(std::min(1., std::abs(sum.z) / std::sqrt(sum.a * sum.b)));
+      ++kept;
+      coherenceSum += quality[x];
+    }
+    require(out->GetRasterBand(1)->RasterIO(GF_Write, 0, y, nx, 1,
+                                            quality.data(), nx, 1, GDT_Float32,
+                                            0, 0) == CE_None,
+            "写入归一化相干性失败");
+  };
   for (int j = 0; j < ny; j++) {
+    if (usePower) {
+      auto readPower = [&](Dataset &ds, std::vector<float> &dst) {
+        require(ds->GetRasterBand(1)->RasterIO(GF_Read, 0, j * ay, w, ay,
+                                               dst.data(), w, ay, GDT_Float32,
+                                               0, 0) == CE_None,
+                "读取功率失败");
+      };
+      readPower(master, ma);
+      readPower(secondary, mb);
+    }
     require(!stop, "已取消");
     auto block = read(src.get(), QRect(0, j * ay, w, ay));
     if (co)
@@ -45,30 +109,42 @@ inline void looks(QDir dir, int rx, int ay, std::atomic_bool &stop,
     for (int i = 0; i < nx; i++) {
       std::complex<double> sum{};
       int support = 0;
-      double mean = 0;
+      double mean = 0, aa = 0, bb = 0;
       for (int y = 0; y < ay; y++)
         for (int x = 0; x < rx; x++) {
           auto c = block[y * w + i * rx + x];
           float v = values[y * w + i * rx + x];
           if (good(c) && (!co || (v >= 0 && v <= 1))) {
+            if (usePower) {
+              int k = y * w + i * rx + x;
+              if (!(ma[k] > 0 && mb[k] > 0 && std::isfinite(ma[k]) &&
+                    std::isfinite(mb[k])))
+                continue;
+              aa += ma[k];
+              bb += mb[k];
+            }
             sum += std::complex<double>(c);
             mean += v;
             ++support;
           }
         }
       bool reliable = std::abs(sum) > 0 && (!co || 2 * support >= rx * ay);
-      if (reliable) {
+      if (usePower)
+        ring[(j % 3) * nx + i] = reliable ? Cell{sum, aa, bb, support} : Cell{};
+      if (reliable && !usePower) {
         ++kept;
         coherenceSum += mean / support;
-      } else if (2 * support < rx * ay) {
+      } else if (!reliable && 2 * support < rx * ay) {
         ++weak;
-      } else {
+      } else if (!reliable) {
         ++cancelled;
       }
       quality[i] = reliable ? float(mean / support) : NAN;
       line[i] = reliable ? float(std::arg(sum)) : NAN;
     }
-    if (out)
+    if (usePower && j > 0)
+      writePowerRow(j - 1);
+    if (out && !usePower)
       require(out->GetRasterBand(1)->RasterIO(GF_Write, 0, j, nx, 1,
                                               quality.data(), nx, 1,
                                               GDT_Float32, 0, 0) == CE_None,
@@ -78,6 +154,8 @@ inline void looks(QDir dir, int rx, int ay, std::atomic_bool &stop,
                                             0) == CE_None,
             "多视输出失败");
   }
+  if (usePower)
+    writePowerRow(ny - 1);
   if (qa && co) {
     *qa = QJsonObject{{"insufficientSupport", double(weak)},
                       {"zeroComplexSum", double(cancelled)},
