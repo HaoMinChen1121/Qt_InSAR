@@ -211,7 +211,11 @@ inline QJsonObject unwrap(QString phase, QString coherence, QString outDir,
             cells += s["cells"].toInt();
             residues += s["residues"].toInt();
           }
-          bool hard = difficult(pixels, cells, residues);
+          double score =
+              sceneUnwrap::mosaic::workScore(pixels, cells, residues) *
+              (end - top) / 64.;
+          bool costly = cells >= 2048 && score >= 1650000.;
+          bool hard = difficult(pixels, cells, residues) || costly;
           if (hard && right - x >= std::max(512, 4 * halo) &&
               nx * ny + 3 * (int(o.splitParents.size()) + 1) <= 4096)
             o.splitParents.push_back(row * nx + col);
@@ -220,6 +224,8 @@ inline QJsonObject unwrap(QString phase, QString coherence, QString outDir,
                                     {"pixels", pixels},
                                     {"cells", cells},
                                     {"residues", residues},
+                                    {"estimatedWork", score},
+                                    {"costly", costly},
                                     {"hard", hard}});
           if (cells >= 2048)
             worst = std::max(worst, double(residues) / cells);

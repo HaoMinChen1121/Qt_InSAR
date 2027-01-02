@@ -172,6 +172,36 @@ inline bool match(GDALDataset *ref, GDALDataset *sec, int x, int y, int dx,
   tie.peak = best;
   return true;
 }
+inline QPointF anchorResidual(QPointF residual, QPointF dem, QPointF flat,
+                              bool inherited) {
+  return inherited ? residual + flat - dem : residual;
+}
+struct GradientQA {
+  double a = 0, b = 0, aa = 0, ab = 0, bb = 0;
+  int count = 0;
+  void add(double model, double residual) {
+    double x = std::remainder(model, 6.283185307179586),
+           y = std::remainder(residual, 6.283185307179586);
+    if (!std::isfinite(x + y) || std::abs(x) > 2.5 || std::abs(y) > 2.5)
+      return;
+    ++count;
+    a += x;
+    b += y;
+    aa += x * x;
+    bb += y * y;
+    ab += x * y;
+  }
+  QJsonObject report() const {
+    QJsonObject q{{"edges", count}};
+    double xx = count * aa - a * a, yy = count * bb - b * b,
+           xy = count * ab - a * b;
+    if (count >= 128 && xx > .0001 * count * count && yy > 0) {
+      q["correlation"] = xy / std::sqrt(xx * yy);
+      q["residualPerModel"] = xy / xx;
+    }
+    return q;
+  }
+};
 struct Affine {
   QPointF c, u, v;
   QPointF at(double a, double b) const { return c + a * u + b * v; }
@@ -446,8 +476,9 @@ inline QJsonObject pair(QString reference, QString secondary, QRect roi,
   std::vector<Tie> anchors;
   if (terrainMode)
     for (auto t : ties) {
-      auto e = QPointF(t.x, t.y) - fit.at(t.u, t.v) - predict(t.u, t.v) +
-               interpolate(flat, t.u, t.v);
+      auto e = anchorResidual(QPointF(t.x, t.y) - fit.at(t.u, t.v),
+                              predict(t.u, t.v), interpolate(flat, t.u, t.v),
+                              !base.isEmpty());
       if (error(fit, t) < .8 && std::hypot(e.x(), e.y()) < .5) {
         t.x = e.x();
         t.y = e.y();
@@ -473,6 +504,40 @@ inline QJsonObject pair(QString reference, QString secondary, QRect roi,
         if (count >= 3)
           localOffset[j * (nx + 1) + i] = sum / (weight + 1.);
       }
+  // Separate check centres, never fitted back into the warp.
+  QJsonArray checks, terrainChecks;
+  double x2 = 0, y2 = 0;
+  int checked = 0, attempted = 0;
+  for (int j = 1; j < rows; ++j)
+    for (int i = 1; i < cols; ++i) {
+      require(!cancel || !cancel->load(), "已取消");
+      int x = n / 2 + (w - n) * i / cols, y = n / 2 + (h - n) * j / rows;
+      double u = x / (w - 1.) - .5, v = y / (h - 1.) - .5;
+      auto predicted =
+          predict(u, v) + fit.at(u, v) + interpolate(localOffset, u, v);
+      if (!std::isfinite(predicted.x() + predicted.y()))
+        continue;
+      Tie t{};
+      ++attempted;
+      QJsonObject item{{"col", x}, {"row", y}};
+      if (match(a.get(), b.get(), x + roi.x(), y + roi.y(),
+                qRound(predicted.x()), qRound(predicted.y()), n, 6, t)) {
+        double dx = t.x - predicted.x(), dy = t.y - predicted.y();
+        item["dx"] = dx;
+        item["dy"] = dy;
+        item["peak"] = t.peak;
+        x2 += dx * dx;
+        y2 += dy * dy;
+        ++checked;
+      }
+      checks.append(item);
+    }
+  QJsonObject validation{
+      {"attempted", attempted}, {"matched", checked}, {"windows", checks}};
+  if (checked) {
+    validation["rangeRmsPx"] = std::sqrt(x2 / checked);
+    validation["azimuthRmsPx"] = std::sqrt(y2 / checked);
+  }
   QDir dir(outputDir);
   require(!outputDir.isEmpty() && dir.mkpath("."), "ALOS 输出目录创建失败");
   const qint64 outputBytes = qint64((w + 255) / 256) * ((h + 255) / 256) * 256 *
@@ -663,6 +728,25 @@ inline QJsonObject pair(QString reference, QString secondary, QRect roi,
           cohSum += coh[idx];
           ++valid;
         }
+      if (terrainMode) {
+        GradientQA gx, gy;
+        for (int j = 0; j < count; j++) {
+          if (!(coh[j] >= .4) || risk[j] != 0)
+            continue;
+          auto sampleEdge = [&](int k, GradientQA &g) {
+            if (coh[k] >= .4 && risk[k] == 0)
+              g.add(terrainBand[j] - terrainBand[k], phase[j] - phase[k]);
+          };
+          if (j % core.width())
+            sampleEdge(j - 1, gx);
+          if (j >= core.width())
+            sampleEdge(j - core.width(), gy);
+        }
+        terrainChecks.append(QJsonObject{{"x", left},
+                                         {"y", top},
+                                         {"range", gx.report()},
+                                         {"azimuth", gy.report()}});
+      }
       auto save = [&](int id, void *buf) {
         require(ds[id]->GetRasterBand(1)->RasterIO(
                     GF_Write, left, top, core.width(), core.height(), buf,
@@ -704,6 +788,20 @@ inline QJsonObject pair(QString reference, QString secondary, QRect roi,
   if (progress)
     progress(100);
   auto d = fit.c + predict(0, 0) + interpolate(localOffset, 0, 0);
+  int flagged = 0, measured = 0;
+  for (auto v : terrainChecks) {
+    auto q = v.toObject();
+    bool valid = false, high = false;
+    for (auto axis : {"range", "azimuth"}) {
+      auto item = q[axis].toObject();
+      if (!item.contains("correlation"))
+        continue;
+      valid = true;
+      high |= std::abs(item["correlation"].toDouble()) >= .35;
+    }
+    measured += valid;
+    flagged += high;
+  }
   QJsonArray controls;
   for (auto t : ties)
     controls.append(QJsonArray{t.u, t.v, t.x, t.y, t.peak, error(fit, t)});
@@ -718,6 +816,10 @@ inline QJsonObject pair(QString reference, QString secondary, QRect roi,
       {"offsetY", d.y()},
       {"validPixels", double(valid)},
       {"overlapPixels", overlap},
+      {"registrationCheck", validation},
+      {"terrainGradientChecks", terrainChecks},
+      {"terrainEvaluated", measured},
+      {"terrainCorrelationFlags", flagged},
       {"baseFitReused", !base.isEmpty()},
       {"reasonCounts",
        QJsonArray{reasons[0], reasons[1], reasons[2], reasons[3], reasons[4],

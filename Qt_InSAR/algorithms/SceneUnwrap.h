@@ -75,21 +75,47 @@ struct Block {
     return a;
   }
 };
+inline double workScore(double pixels, double cells, double residues) {
+  return pixels + 5. * std::max(0., pixels - cells) +
+         180. * residues * (1. + 50. * residues / std::max(1., cells));
+}
 struct Vote {
   int n = 0, agree = 0, cycles = 0;
   std::map<int, int> bins;
-  void add(double d) {
+  std::map<int, int> confidence;
+  int weight = 0;
+  double priority() const {
+    if (!weight)
+      return agree;
+    auto it = confidence.find(cycles);
+    if (it == confidence.end())
+      return 0;
+    return double(it->second) * it->second / weight;
+  }
+  void add(double d, int strength = 0) {
+    weight += strength;
     ++n;
     if (!std::isfinite(d) || std::abs(d) > 1e8)
       return;
     int k = int(std::round(d / tau));
     if (std::abs(d - tau * k) > .05)
       return;
+    if (strength)
+      confidence[k] += strength;
     int v = ++bins[k];
     if (v > agree) {
       agree = v;
       cycles = k;
     }
+  }
+  bool supportsPath(qint64 expected) const {
+    if (expected < -100000000 || expected > 100000000)
+      return false;
+    auto b = bins.find(int(expected)), w = confidence.find(int(expected)),
+         peak = confidence.find(cycles);
+    return b != bins.end() && b->second >= 16 && 10LL * b->second >= n &&
+           w != confidence.end() && peak != confidence.end() &&
+           w->second > peak->second;
   }
   bool strong() const { return n >= 16 && agree >= .8 * n; }
 };
@@ -139,17 +165,28 @@ struct Graph {
   }
 };
 inline void compare(const std::vector<Block> &blocks, int i, int j, Graph &g,
-                    std::vector<Edge> &edges) {
+                    std::vector<Edge> &edges, bool weighted = false) {
   const auto &a = blocks[i], &b = blocks[j];
   if (a.base.isEmpty() || b.base.isEmpty())
     return;
   auto r = a.extent.intersected(b.extent);
   auto x = a.read("unw_phase", r, -9999.f), y = b.read("unw_phase", r, -9999.f);
   auto u = a.read("conncomp", r, 0u), v = b.read("conncomp", r, 0u);
+  std::vector<unsigned char> ga, gb;
+  if (weighted) {
+    ga = a.read("reliability", r, static_cast<unsigned char>(0));
+    gb = b.read("reliability", r, static_cast<unsigned char>(0));
+  }
   std::map<std::pair<unsigned, unsigned>, Vote> votes;
   for (size_t k = 0; k < x.size(); ++k)
     if (u[k] && v[k])
-      votes[{u[k], v[k]}].add(double(x[k]) - y[k]);
+      votes[{u[k], v[k]}].add(
+          double(x[k]) - y[k],
+          weighted
+              ? ((ga[k] | gb[k]) & 128
+                     ? 1
+                     : (1 << std::clamp(int(std::min(ga[k], gb[k])) - 2, 0, 3)))
+              : 0);
   for (auto &p : votes)
     edges.push_back(
         {g.id(i, p.first.first), g.id(j, p.first.second), std::move(p.second)});
@@ -385,12 +422,14 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
         r.height(), o.threshold, core.translated(-r.topLeft()));
     // Prioritize many residues, with an extra penalty for dense residues.
     double residues = s["residues"].toDouble();
-    double fragmented =
-        std::max(0., s["pixels"].toDouble() - s["cells"].toDouble());
-    info[i].cost = (alosReport ? 5. * fragmented : 0.) +
-                   s["pixels"].toDouble() +
-                   (irregular ? 180 : 100) * residues *
-                       (1 + 50 * residues / std::max(1, s["cells"].toInt()));
+    if (alosReport) {
+      info[i].cost =
+          workScore(s["pixels"].toDouble(), s["cells"].toDouble(), residues);
+      continue;
+    }
+    info[i].cost =
+        s["pixels"].toDouble() +
+        100 * residues * (1 + 50 * residues / std::max(1, s["cells"].toInt()));
   }
   std::stable_sort(order.begin(), order.end(),
                    [&](int a, int b) { return info[a].cost > info[b].cost; });
@@ -404,8 +443,10 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
                                      .arg(x + 1, 3, 10, QChar('0'))));
     ensure(!QFileInfo(tmp.path()).isSymLink(), "缓存路径异常");
     QRect core = coreAt(i);
-    auto r =
-        core.adjusted(-overlap, -overlap, overlap, overlap).intersected(roi);
+    int pad = overlap;
+    if (irregular && core.height() <= ((h + ny - 1) / ny + 1) / 2)
+      pad = std::min(overlap, std::max(64, core.height() / 5));
+    auto r = core.adjusted(-pad, -pad, pad, pad).intersected(roi);
     auto &block = blocks[i];
     block = {core, r, {}};
     auto marker = tmp.filePath("complete.json");
@@ -557,20 +598,22 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
         bool horizontal = b.bottom() + 1 == a.top() && b.left() <= a.right() &&
                           a.left() <= b.right();
         if (vertical || horizontal)
-          compare(blocks, j, i, graph, edges);
+          compare(blocks, j, i, graph, edges, true);
       }
       continue;
     }
     if (x)
-      compare(blocks, i - 1, i, graph, edges);
+      compare(blocks, i - 1, i, graph, edges, sensor == "ALOS1");
     if (y)
-      compare(blocks, i - nx, i, graph, edges);
+      compare(blocks, i - nx, i, graph, edges, sensor == "ALOS1");
   }
   tick(81);
-  std::stable_sort(
-      edges.begin(), edges.end(),
-      [](const Edge &a, const Edge &b) { return a.vote.agree > b.vote.agree; });
-  QJsonArray seam;
+  std::stable_sort(edges.begin(), edges.end(),
+                   [](const Edge &a, const Edge &b) {
+                     return a.vote.priority() > b.vote.priority();
+                   });
+  QJsonArray seam, conflictDetails;
+  int reconciled = 0;
   int weak = 0, conflicts = 0;
   double disagreement = 0, samples = 0;
   std::vector<std::pair<int, unsigned>> labels(graph.ids.size());
@@ -579,18 +622,43 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
   for (auto &e : edges) {
     bool ok = e.vote.strong();
     bool linked = ok && graph.link(e.a, e.b, e.vote.cycles);
+    int applied = e.vote.cycles;
+    if (ok && !linked && sensor == "ALOS1") {
+      auto expected = graph.nodes[e.b].delta - graph.nodes[e.a].delta;
+      auto &v = e.vote;
+      bool consistent = v.supportsPath(expected);
+      int support = std::abs(expected) <= 100000000 ? v.bins[int(expected)] : 0;
+      if (consistent) {
+        applied = int(expected);
+        linked = true;
+        ++reconciled;
+      }
+      conflictDetails.append(QJsonObject{{"taskA", labels[e.a].first + 1},
+                                         {"taskB", labels[e.b].first + 1},
+                                         {"idA", double(labels[e.a].second)},
+                                         {"idB", double(labels[e.b].second)},
+                                         {"observed", v.cycles},
+                                         {"path", double(expected)},
+                                         {"pathVotes", support},
+                                         {"samples", v.n},
+                                         {"resolved", consistent}});
+    }
     weak += !ok;
     conflicts += ok && !linked;
     samples += e.vote.n;
-    disagreement += e.vote.n - e.vote.agree;
+    disagreement +=
+        e.vote.n -
+        (applied == e.vote.cycles ? e.vote.agree : e.vote.bins[applied]);
     if (seam.size() < 2048)
       seam.append(QJsonObject{{"a", labels[e.a].first},
                               {"b", labels[e.b].first},
                               {"componentA", double(labels[e.a].second)},
                               {"componentB", double(labels[e.b].second)},
                               {"samples", e.vote.n},
-                              {"agree", e.vote.agree},
-                              {"cycles", e.vote.cycles},
+                              {"agree", applied == e.vote.cycles
+                                            ? e.vote.agree
+                                            : e.vote.bins[applied]},
+                              {"cycles", applied},
                               {"accepted", linked}});
   }
   QJsonArray bands;
@@ -794,6 +862,8 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
                  {"skippedTiles", skipped},
                  {"weakPairs", weak},
                  {"cycleConflicts", conflicts},
+                 {"cycleAudit", conflictDetails},
+                 {"reconciledCycles", reconciled},
                  {"overlapSamples", samples},
                  {"overlapDisagreements", disagreement},
                  {"pairCount", int(edges.size())},
@@ -884,27 +954,28 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
   qa["snaphuRewrapRMSE"] = qa.value("rewrapRmseRad");
   QJsonArray timing;
   for (int i = 0; i < n; i++)
-    timing.append(
-        QJsonObject{{"taskIndex", i + 1},
-                    {"coreX", blocks[i].core.x()},
-                    {"coreWidth", blocks[i].core.width()},
-                    {"row", (irregular ? parent[i] : i) / nx + 1},
-                    {"column", (irregular ? parent[i] : i) % nx + 1},
-                    {"coreY", blocks[i].core.y()},
-                    {"coreHeight", blocks[i].core.height()},
-                    {"totalMs", double(info[i].totalMs)},
-                    {"peakWorkingSetBytes", double(info[i].peakBytes)},
-                    {"solverStageMs", double(info[i].solverMs)},
-                    {"reused", info[i].reused},
-                    {"retries", info[i].retries},
-                    {"skipReason", info[i].skip},
-                    {"coreScope", info[i].scope},
-                    {"dispatchRank", info[i].rank},
-                    {"estimatedCost", info[i].cost},
-                    {"componentStatsWithHalo", info[i].componentStats},
-                    {"excludedCorePixels", info[i].excluded},
-                    {"kept", info[i].kept},
-                    {"empty", blocks[i].base.isEmpty()}});
+    timing.append(QJsonObject{
+        {"taskIndex", i + 1},
+        {"readPixels", blocks[i].extent.width() * blocks[i].extent.height()},
+        {"coreX", blocks[i].core.x()},
+        {"coreWidth", blocks[i].core.width()},
+        {"row", (irregular ? parent[i] : i) / nx + 1},
+        {"column", (irregular ? parent[i] : i) % nx + 1},
+        {"coreY", blocks[i].core.y()},
+        {"coreHeight", blocks[i].core.height()},
+        {"totalMs", double(info[i].totalMs)},
+        {"peakWorkingSetBytes", double(info[i].peakBytes)},
+        {"solverStageMs", double(info[i].solverMs)},
+        {"reused", info[i].reused},
+        {"retries", info[i].retries},
+        {"skipReason", info[i].skip},
+        {"coreScope", info[i].scope},
+        {"dispatchRank", info[i].rank},
+        {"estimatedCost", info[i].cost},
+        {"componentStatsWithHalo", info[i].componentStats},
+        {"excludedCorePixels", info[i].excluded},
+        {"kept", info[i].kept},
+        {"empty", blocks[i].base.isEmpty()}});
   if (domain) {
     finish(domain);
     finish(runtime);

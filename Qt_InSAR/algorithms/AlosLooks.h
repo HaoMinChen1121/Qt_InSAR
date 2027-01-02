@@ -69,7 +69,7 @@ inline void looks(QDir dir, int rx, int ay, std::atomic_bool &stop,
   double coherenceSum = 0;
   Dataset baseline(nullptr, GDALClose);
   std::vector<float> uncorrected(nx);
-  int accepted = 0, crossings = 0;
+  int accepted = 0, crossings = 0, oneAxis = 0, axisCross = 0;
   if (mountain && usePower) {
     baseline.reset(GetGDALDriverManager()->GetDriverByName("GTiff")->Create(
         dir.filePath("coherence_raw.tif").toUtf8(), nx, ny, 1, GDT_Float32,
@@ -118,8 +118,29 @@ inline void looks(QDir dir, int rx, int ay, std::atomic_bool &stop,
             sx += unit(z(a + 1, b) * std::conj(z(a, b)));
             sy += unit(z(b, a + 1) * std::conj(z(b, a)));
           }
-        if (std::min(std::abs(sx), std::abs(sy)) >= 5.6 &&
-            std::hypot(std::arg(sx), std::arg(sy)) > .18) {
+        // For single-axis compensation require agreement on opposite sides.
+        bool both = std::min(std::abs(sx), std::abs(sy)) >= 5.6;
+        if (!both) {
+          bool horizontal = std::abs(sx) > std::abs(sy);
+          C first{}, last{};
+          for (int i = -2; i < 2; ++i) {
+            auto edge = [&](int j) {
+              return horizontal ? unit(z(i + 1, j) * std::conj(z(i, j)))
+                                : unit(z(j, i + 1) * std::conj(z(j, i)));
+            };
+            first += edge(-2);
+            last += edge(2);
+          }
+          if (std::min(std::abs(first), std::abs(last)) >= 3.0 &&
+              std::abs(std::arg(first * std::conj(last))) < .45) {
+            if (horizontal)
+              sy = C(1);
+            else
+              sx = C(1);
+          } else
+            sx = sy = C(1);
+        }
+        if (std::hypot(std::arg(sx), std::arg(sy)) > .18) {
           C u = unit(sx), v = unit(sy), flat{};
           for (int j = -1; j <= 1; ++j)
             for (int i = -1; i <= 1; ++i)
@@ -132,7 +153,13 @@ inline void looks(QDir dir, int rx, int ay, std::atomic_bool &stop,
                                : C(1));
           double corrected = std::abs(flat) / std::sqrt(sum.a * sum.b);
           if (corrected > quality[x] + .02) {
-            quality[x] = float(std::min(corrected, double(quality[x]) + .12));
+            quality[x] = float(
+                std::min(corrected, double(quality[x]) + (both ? .12 : .06)));
+            if (!both) {
+              ++oneAxis;
+              axisCross +=
+                  uncorrected[x] < threshold && quality[x] >= threshold;
+            }
             ++accepted;
             crossings += uncorrected[x] < threshold && quality[x] >= threshold;
           }
@@ -242,10 +269,13 @@ inline void looks(QDir dir, int rx, int ay, std::atomic_bool &stop,
                       {"discardedBottomRows", h % ay},
                       {"discardedRightColumns", w % rx}};
     if (baseline) {
+      (*qa)["oneAxisCorrected"] = oneAxis;
+      (*qa)["oneAxisCrossings"] = axisCross;
       (*qa)["slopeCorrected"] = accepted;
       (*qa)["thresholdCrossings"] = crossings;
       (*qa)["crossingThreshold"] = threshold;
       (*qa)["maxGain"] = .12;
+      (*qa)["oneAxisMaxGain"] = .06;
     }
     if (kept)
       (*qa)["meanCoherence"] = coherenceSum / kept;

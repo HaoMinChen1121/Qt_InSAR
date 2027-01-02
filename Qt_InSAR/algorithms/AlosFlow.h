@@ -293,7 +293,7 @@ inline QString run(Job j, std::atomic_bool &stop,
           report["powerFallback"] = j.powerCoherence && rx * ay > 1 && !power;
           report["coherenceSource"] =
               power && j.terrainSlope ? "normalized IFG powers, 3x3 with "
-                                        "independent 5x5 perimeter slope"
+                                        "directional 5x5 perimeter slope"
               : power
                   ? "normalized complex IFG / SLC powers, 3x3 multilook cells"
               : rx * ay > 1

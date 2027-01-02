@@ -52,6 +52,7 @@ Stats run(QSize size, double alpha, int patch, bool preserve, double threshold,
     scale = create(QFileInfo(phaseFile).dir().filePath("fine_weight.tif"), size,
                    GDT_Float32);
   double fineSum = 0;
+  int proposals = 0, rollback = 0;
   auto cfg = compute::policy();
   int threads = cfg.budget(cfg.filter), cudaTiles = 0;
   QLibrary cuda;
@@ -115,8 +116,39 @@ Stats run(QSize size, double alpha, int patch, bool preserve, double threshold,
               std::max(delta(filtered[i - 1]), delta(filtered[i - w]));
           float mix = .65f * std::clamp((slope - .18f) * 1.5f, 0.f, 1.f) *
                       std::clamp((d.coherence[i] - .3f) * 3.f, 0.f, 1.f);
+          if (mix <= 0 || i >= w * (h - 1) || i % w == w - 1)
+            continue;
+          bool owned = core.contains(r.x() + i % w, r.y() + i / w);
+          proposals += owned;
+          // Evaluate local curvature on both axes. Do not introduce a branch
+          // crossing on any incident edge, hence preserve all 2x2 windings.
+          Z next = (1.f - mix) * coarse + mix * fineUnit;
+          next /= std::abs(next);
+          Z centre{};
+          bool safe = true;
+          for (int k : {1, w}) {
+            Z a = filtered[i - k], b = filtered[i + k];
+            if (std::abs(a) <= 0 || std::abs(b) <= 0) {
+              safe = false;
+              break;
+            }
+            a /= std::abs(a);
+            b /= std::abs(b);
+            centre += a + b;
+            for (Z neighbor : {a, b}) {
+              auto oldDiff = coarse * std::conj(neighbor),
+                   newDiff = next * std::conj(neighbor);
+              if (oldDiff.real() < -.5f && newDiff.real() < -.5f &&
+                  oldDiff.imag() * newDiff.imag() <= 0)
+                safe = false;
+            }
+          }
+          if (!safe || ((next - coarse) * std::conj(centre)).real() <= 0) {
+            rollback += owned;
+            continue;
+          }
           weight[i] = mix;
-          filtered[i] = (1.f - mix) * coarse + mix * fineUnit;
+          filtered[i] = next;
         }
       }
       std::vector<float> phase(w * h, -9999);
@@ -221,6 +253,8 @@ Stats run(QSize size, double alpha, int patch, bool preserve, double threshold,
 
   if (scale) {
     finish(scale);
+    qa["fineProposed"] = proposals;
+    qa["fineRejected"] = rollback;
     qa["fineWindow"] = patch / 2;
     qa["meanFineWeight"] = fineSum / common;
   }

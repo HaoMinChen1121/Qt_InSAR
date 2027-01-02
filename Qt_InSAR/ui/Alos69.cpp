@@ -52,7 +52,29 @@ bool metadata(QTreeWidget *tree, QString path) {
     add("轨道向量数", QString::number(geo["orbit"].toArray().size()));
   }
   auto report = stage::read(QFileInfo(path).dir().filePath("report.json"));
+  if (report["terrainEvaluated"].toInt() > 0)
+    add("地形梯度关联提示 / 可评估块",
+        QString("%1 / %2")
+            .arg(report["terrainCorrelationFlags"].toInt())
+            .arg(report["terrainEvaluated"].toInt()));
+  auto reg = report["registrationCheck"].toObject();
+  if (!reg.isEmpty()) {
+    add("配准检查匹配数", QString("%1 / %2")
+                              .arg(reg["matched"].toInt())
+                              .arg(reg["attempted"].toInt()));
+    if (reg.contains("rangeRmsPx"))
+      add("距离 / 方位检查 RMS (px)",
+          QString("%1 / %2")
+              .arg(reg["rangeRmsPx"].toDouble(), 0, 'f', 3)
+              .arg(reg["azimuthRmsPx"].toDouble(), 0, 'f', 3));
+  }
+  if (report.contains("cycleAudit"))
+    add("闭合复核 / 未解决", QString("%1 / %2")
+                                 .arg(report["reconciledCycles"].toInt())
+                                 .arg(report["cycleConflicts"].toInt()));
   auto ml = report["multilookQuality"].toObject();
+  if (ml.contains("oneAxisCorrected"))
+    add("单方向补偿新增候选", QString::number(ml["oneAxisCrossings"].toInt()));
   if (ml.contains("slopeCorrected")) {
     add("趋势补偿像元", QString::number(ml["slopeCorrected"].toInt()));
     add("补偿后新增候选", QString::number(ml["thresholdCrossings"].toInt()));
@@ -89,6 +111,10 @@ bool metadata(QTreeWidget *tree, QString path) {
             .arg(scopeQA["residuesBefore"].toInt())
             .arg(scopeQA["residues"].toInt()));
   auto fq = report["filterQuality"].toObject();
+  if (fq.contains("fineRejected"))
+    add("细尺度回退 / 提议", QString("%1 / %2")
+                                 .arg(fq["fineRejected"].toInt())
+                                 .arg(fq["fineProposed"].toInt()));
   if (fq.contains("fineWindow"))
     add("细尺度边长 / 平均权重",
         QString("%1 / %2")
