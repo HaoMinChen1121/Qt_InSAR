@@ -39,7 +39,7 @@ inline void publish(QString a, QString b, QString toA, QString toB) {
 }
 inline QString stagePath(QString dir) {
   ensure(!dir.isEmpty() && QDir().mkpath(dir), "无法创建输出目录");
-  return QDir(dir).absoluteFilePath("alos_XXXXXX");
+  return QDir(sceneJobs::cacheRoot()).filePath("filter_XXXXXX");
 }
 } // namespace detail
 
@@ -103,19 +103,22 @@ inline QJsonObject unwrap(QString phase, QString coherence, QString outDir,
                           QString sourceQsar, QString pol, double threshold,
                           double looks, std::atomic_bool &cancel,
                           std::function<void(int)> progress = {},
-                          int tile = 2048, int halo = 128) {
+                          int tile = 2048, int halo = 128, int workers = 4) {
   using detail::ensure;
   GDALAllRegister();
   auto p = detail::openRadar(phase), c = detail::openRadar(coherence);
   ensure(p->GetRasterXSize() == c->GetRasterXSize() &&
              p->GetRasterYSize() == c->GetRasterYSize(),
          "相位与相干性尺寸不一致");
-  QTemporaryDir stage(detail::stagePath(outDir));
-  ensure(stage.isValid(), "无法创建解缠工作目录");
+  ensure(!outDir.isEmpty() && QDir().mkpath(outDir), "无法创建解缠目录");
+  QDir dst(outDir);
+  for (auto file : {"unw_phase.tif", "conncomp.tif", "unw_reason.tif",
+                    "unw_mask.tif", "unw_reliability.tif"})
+    ensure(!dst.exists(file), "成果已经存在");
   experiment::Options o;
   o.phase = phase;
   o.coherence = coherence;
-  o.output = stage.path();
+  o.output = outDir;
   o.threshold = threshold;
   o.looks = looks;
   o.nativeRadar = true;
@@ -128,31 +131,10 @@ inline QJsonObject unwrap(QString phase, QString coherence, QString outDir,
 #endif
   o.filterHistory = "Goldstein";
   o.progress = progress;
-  QDir src = QFileInfo(sceneUnwrap::unwrap(o, {}, cancel, tile, halo, "ALOS1"))
-                 .dir(),
-       dst(outDir);
-  QFile f(src.filePath("unwrap_quality.json"));
-  ensure(f.open(QIODevice::ReadOnly), "无法读取解缠报告");
-  auto report = QJsonDocument::fromJson(f.readAll()).object();
-  ensure(!report.isEmpty(), "解缠报告格式无效");
-  const QString prefix = "S1_" + pol + "_";
+  o.parallelLimit = workers;
+  QJsonObject report;
+  sceneUnwrap::unwrap(o, {}, cancel, tile, halo, "ALOS1", false, &report);
   QString a = "unw_phase.tif", b = "conncomp.tif";
-  ensure(!cancel.load(), "已取消");
-  detail::publish(src.filePath(prefix + a), src.filePath(prefix + b),
-                  dst.absoluteFilePath(a), dst.absoluteFilePath(b));
-  QStringList moved{dst.absoluteFilePath(a), dst.absoluteFilePath(b)};
-  for (QString key : {"mask", "reliability", "reason"}) {
-    auto file = key + ".tif";
-    auto target = dst.absoluteFilePath("unw_" + file);
-    if (!QFile::rename(src.filePath(prefix + file), target)) {
-      for (auto name : moved)
-        QFile::remove(name);
-      ensure(false, "无法保存解缠质量波段");
-    }
-    moved.append(target);
-  }
-  report["output"] = a;
-  report.remove("processingHistory");
   provenance::stamp(dst, report, "UnwrappedPhase", sourceQsar, true);
   report["validPixels"] = report.value("kept");
   report["phase"] = dst.absoluteFilePath(a);

@@ -9,6 +9,8 @@ struct Options {
     bool mcf=false;
     double looks=23.8;
     bool sweep=false;
+    bool tileOnly=false;
+    int parallelLimit=4;
     QString mapValidity,productPol, source,filterHistory;
     bool nativeRadar=false,diagnostics=false;
     int minimumPixels=100;

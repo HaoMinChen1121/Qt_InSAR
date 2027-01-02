@@ -1,3 +1,4 @@
+#include <QThreadPool>
 #include "domain/spatial/SpatialRuntime.h"
 #include "domain/Version.h"
 #include "mainwindow.h"
@@ -89,6 +90,8 @@ int main(int argc, char *argv[])
              << "(0=Scalar 1=SSE2 2=AVX2   max=" << static_cast<int>(sar::kMaxSimd) << ")";
     QCoreApplication::setAttribute(Qt::AA_UseHighDpiPixmaps);
     QgsApplication app(argc, argv, true);
+    auto pool=QThreadPool::globalInstance();
+    pool->setMaxThreadCount(qMin(12,pool->maxThreadCount()));
     QCoreApplication::setApplicationVersion(INSAR_VERSION);
     QgsApplication::setApplicationName("InSAR Processor");
     QgsApplication::setPrefixPath(prefix, true);

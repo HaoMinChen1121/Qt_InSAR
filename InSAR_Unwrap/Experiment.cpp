@@ -1,6 +1,7 @@
 #include "../Qt_InSAR/domain/ProductDirectory.h"
 #include "../Qt_InSAR/domain/PhaseScope.h"
 #include "Experiment.h"
+#include "../Qt_InSAR/algorithms/SceneJobs.h"
 #include "../Qt_InSAR/domain/Provenance.h"
 #include "../Qt_InSAR/algorithms/QualityUnwrap.h"
 #include <QtCore>
@@ -164,10 +165,22 @@ static QString one(const Options& o,const std::atomic_bool& stop,bool radar=fals
     Vec asf;
     if(!o.asf.isEmpty())asf=grid.load(o.asf);
     check();
-    productdir::Run dir(o.output,"S1",production?"05_UNWRAP":"05_UNWRAP_TEST",o.source.isEmpty()?o.phase:o.source,{},o.productPol);
-    require(dir.isValid(),"Cannot create run directory");
-    if(radar&&!production)dir.setAutoRemove(false);
-    auto file=[&](QString name){return dir.filePath(name);};
+    std::unique_ptr<productdir::Run> dir;
+    if(!o.tileOnly){
+        dir.reset(new productdir::Run(o.output,"S1",production?"05_UNWRAP":"05_UNWRAP_TEST",o.source.isEmpty()?o.phase:o.source,{},o.productPol));
+        require(dir->isValid(),"Cannot create run directory");
+        if(radar&&!production)dir->setAutoRemove(false);
+    }
+    const QDir work(dir?dir->path():o.output);
+    std::unique_ptr<QTemporaryDir> scratch;
+    if(production&&!o.tileOnly){
+        scratch.reset(new QTemporaryDir(QDir(sceneJobs::cacheRoot()).filePath("solver_XXXXXX")));
+        require(scratch->isValid(),"Cannot create SNAPHU cache");
+    }
+    auto file=[&](QString name){
+        if(scratch&&(name.endsWith(".bin")||name=="run.conf"))return scratch->filePath(name);
+        return work.filePath(name);
+    };
     writeFile(file("phase.bin"),p.data(),4LL*n);
     writeFile(file("corr.bin"),c.data(),4LL*n);
     writeFile(file("mask.bin"),use.data(),n);
@@ -179,7 +192,7 @@ static QString one(const Options& o,const std::atomic_bool& stop,bool radar=fals
     writeFile(file("run.conf"),cfg.data(),cfg.size());
     tick(20);
     QProcess child;
-    child.setWorkingDirectory(dir.path());
+    child.setWorkingDirectory(scratch?scratch->path():work.path());
     child.setProcessChannelMode(QProcess::MergedChannels);
     child.start(o.exe,{"phase.bin",QString::number(grid.w),"-c","corr.bin","-f","run.conf","-o","result.bin"});
     require(child.waitForStarted(),child.errorString());
@@ -217,14 +230,14 @@ static QString one(const Options& o,const std::atomic_bool& stop,bool radar=fals
     if(!count&&production){
         writeFile(file("failure.txt"),"No reliable components",22);
         for(auto name:{"phase.bin","corr.bin","mask.bin","result.bin","cc.bin"})QFile::remove(file(name));
-        dir.setAutoRemove(false);
-        require(false,"No reliable components: "+dir.path());
+        if(dir)dir->setAutoRemove(false);
+        require(false,"No reliable components: "+work.path());
     }
     if(!count){
-        dir.setAutoRemove(false);
+        if(dir)dir->setAutoRemove(false);
         grid.save(file("raw.tif"),raw.data(),GDT_Float32);
         require(false,QString("%1: No reliable SNAPHU components, eligible=%2. Files: %3")
-            .arg(radar?"Radar":"Map").arg(eligible).arg(dir.path()));
+            .arg(radar?"Radar":"Map").arg(eligible).arg(work.path()));
     }
     QJsonObject report{{"phase",o.phase},{"water",o.water},{"asf",o.asf},{"threshold",o.threshold},
         {"init",o.mcf?"MCF":"MST"},{"land",land},{"waterOrUnknown",excluded},{"eligible",eligible},
@@ -304,7 +317,7 @@ static QString one(const Options& o,const std::atomic_bool& stop,bool radar=fals
         }
         report["created"]=QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
         report["elapsedMs"]=timer.elapsed();
-        QString prefix="S1_"+o.productPol+"_";
+        QString prefix=o.tileOnly?QString():("S1_"+o.productPol+"_");
         report["output"]=prefix+"unw_phase.tif";report["radarLookup"]=o.lookup;
         report["polarization"]=o.productPol;report["unit"]="rad";
         auto band=[&](QString suffix,QString type,void* data,GDALDataType dt){
@@ -326,6 +339,11 @@ static QString one(const Options& o,const std::atomic_bool& stop,bool radar=fals
             band("rewrap_error","phase",raw.data(),GDT_Float32);
         }
         tick(95);
+        if(o.tileOnly){
+            for(auto name:{"phase.bin","mask.bin","corr.bin","result.bin","cc.bin"})
+                require(QFile::remove(file(name)),"Cannot clean "+file(name));
+            return file("unw_phase.tif");
+        }
         provenance::stamp(QFileInfo(file("unwrap_quality.json")).dir(),report,"UnwrappedPhase",o.source,radar);
         auto json=QJsonDocument(report).toJson();
         writeFile(file("unwrap_quality.json"),json.data(),json.size());
@@ -339,7 +357,7 @@ static QString one(const Options& o,const std::atomic_bool& stop,bool radar=fals
         check();
         for(auto name:{"phase.bin","mask.bin","corr.bin","result.bin","cc.bin"})
             require(QFile::remove(file(name)),"Cannot clean "+file(name));
-        dir.setAutoRemove(false);
+        if(dir)dir->setAutoRemove(false);
         return file("unwrapped.qsar");
     }
     save("reason",reason,GDT_Byte);save("grade",grade,GDT_Byte);save("residue",residue,GDT_Float32);
@@ -389,8 +407,8 @@ static QString one(const Options& o,const std::atomic_bool& stop,bool radar=fals
     grid.save(file("forest.tif"),forest.data(),GDT_Float32);
     auto json=QJsonDocument(report).toJson();
     writeFile(file("quality.json"),json.data(),json.size());
-    dir.setAutoRemove(false);
-    return dir.path()+"\n"+QString::fromUtf8(json);
+    if(dir)dir->setAutoRemove(false);
+    return work.path()+"\n"+QString::fromUtf8(json);
 }
 
 QString produce(const Options& o,const std::atomic_bool& stop){

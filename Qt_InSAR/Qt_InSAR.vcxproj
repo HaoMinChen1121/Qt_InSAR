@@ -234,6 +234,7 @@
     <ClInclude Include="algorithms\RifgInput.h" />
     <ClInclude Include="algorithms\SceneFilter.h" />
     <ClInclude Include="algorithms\SceneUnwrap.h" />
+    <ClInclude Include="algorithms\SceneJobs.h" />
     <ClInclude Include="algorithms\AlosAudit.h" />
     <ClInclude Include="algorithms\AlosCeos.h" />
     <ClInclude Include="algorithms\AlosFilter.h" />

@@ -137,12 +137,22 @@ public:
           break;
       }
     }
-    if (QFileInfo(base).fileName() != group)
+    // An explicitly named stage folder already groups runs by processing step.
+    QString stageFolder = QFileInfo(base).fileName().toUpper();
+    stageFolder.remove(QRegularExpression("^[0-9]+[_-]"));
+    bool flat = (step == "05_UNWRAP" &&
+                 QStringList{"UNW", "UNWRAP"}.contains(stageFolder)) ||
+                (step == "04_FILTER" &&
+                 QStringList{"FIL", "FLT", "FILTER"}.contains(stageFolder));
+    if (!flat && QFileInfo(base).fileName() != group)
       base = QDir(base).filePath(group);
     if (group.isEmpty() || QFileInfo(base).isSymLink() || !QDir().mkpath(base))
       return;
     QDir d(base);
     QString stem = token(step + (label.isEmpty() ? QString() : "_" + label));
+    if (flat)
+      stem = group + (step == "05_UNWRAP" ? "_UNW" : "_FLT") +
+             (label.isEmpty() ? "" : "_" + token(label));
     for (int i = 1; i <= 9999; ++i) {
       QString name = stem + QString("_v%1").arg(i, 3, 10, QChar('0'));
       if (!d.mkdir(name)) {

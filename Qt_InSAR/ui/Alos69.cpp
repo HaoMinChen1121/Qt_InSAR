@@ -57,12 +57,14 @@ bool metadata(QTreeWidget *tree, QString path) {
     add("初始高程 (m)", QString::number(report["initialDEM"].toDouble()));
     add("高程基准", report["datum"].toString());
   }
-  for (auto key :
-       {"validFraction", "overlapPixels", "localAnchors", "rootFailures",
-        "bracketRoots", "validPixels", "meanCoherence", "fitRmsPx", "inliers",
-        "phaseReference", "snaphuRewrapRMSE", "looksAssumed", "tileCount",
-        "tileRows", "tileColumns", "halo", "regions", "weakPairs",
-        "cycleConflicts"})
+  for (auto key : {"validFraction",  "overlapPixels",    "localAnchors",
+                   "rootFailures",   "bracketRoots",     "validPixels",
+                   "meanCoherence",  "fitRmsPx",         "inliers",
+                   "phaseReference", "snaphuRewrapRMSE", "looksAssumed",
+                   "tileCount",      "peakWorkers",      "resumedTiles",
+                   "retries",        "tileRows",         "tileColumns",
+                   "halo",           "regions",          "weakPairs",
+                   "cycleConflicts"})
     if (report.contains(key))
       add(key, report[key].toVariant().toString());
   add("质量报告", QFileInfo(path).dir().filePath("report.json"));
@@ -158,7 +160,12 @@ QString open(QWidget *owner, bool process) {
     l.addRow("FFT 边长", &patch);
     l.addRow("相干阈值", &threshold);
     l.addRow("有效视数（假设值）", &looks);
-    QComboBox tile, halo;
+    QComboBox tile, halo, workers;
+    workers.addItem("自动（最多 4）", 4);
+    for (int n : {1, 2, 3})
+      workers.addItem(QString("最多 %1").arg(n), n);
+    workers.setToolTip("缓存 E:/InSAR_Cache，初始最多 2 "
+                       "个进程，按内存自动调节。选 1 可做串行对照。");
     tile.addItem("自动（最大 2048）", 2048);
     for (int n : {512, 1024, 2048, 3072, 4096})
       tile.addItem(QString::number(n), n);
@@ -167,7 +174,8 @@ QString open(QWidget *owner, bool process) {
     auto layout = new QHBoxLayout;
     layout->addWidget(&tile);
     layout->addWidget(&halo);
-    l.addRow("解缠块边长 / 单侧重叠（像元）", layout);
+    layout->addWidget(&workers);
+    l.addRow("块边长 / 单侧重叠 / 并行", layout);
     tile.setToolTip("按输入尺寸均分为若干块。内存紧张可选 1024。");
     halo.setToolTip("每块向相邻区域扩展的像元数，最多为块边长的四分之一。");
     auto update = [&] {
@@ -206,6 +214,7 @@ QString open(QWidget *owner, bool process) {
       alpha.setEnabled(t == 1);
       patch.setEnabled(t == 1);
       tile.setEnabled(t == 2);
+      workers.setEnabled(t == 2);
       halo.setEnabled(t == 2);
       looks.setEnabled(t == 2);
       threshold.setEnabled(t == 2);
@@ -290,6 +299,7 @@ QString open(QWidget *owner, bool process) {
       j.patch = patch.currentText().toInt();
       j.threshold = threshold.value();
       j.looks = looks.value();
+      j.workers = workers.currentData().toInt();
       j.tile = tile.currentData().toInt();
       j.halo = halo.currentText().toInt();
       if (j.task == 3 && j.halo > j.tile / 4) {

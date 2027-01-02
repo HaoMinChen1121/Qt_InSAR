@@ -16,7 +16,7 @@ struct Job {
   int radius = 48;
   QPoint seed;
   double height = 0, alpha = .6, threshold = .30, looks = 10;
-  int patch = 32, tile = 2048, halo = 128;
+  int patch = 32, tile = 2048, halo = 128, workers = 4;
 };
 inline QString local(QString manifest, QString name) {
   ensure(!name.isEmpty() && name == QFileInfo(name).fileName() &&
@@ -223,7 +223,8 @@ inline QString run(Job j, std::atomic_bool &stop,
         } else {
           kind = "UNW";
           report = alosproc::unwrap(p, c, tmp.path(), j.a, j.pol, j.threshold,
-                                    j.looks, stop, progress, j.tile, j.halo);
+                                    j.looks, stop, progress, j.tile, j.halo,
+                                    j.workers);
         }
       }
     }

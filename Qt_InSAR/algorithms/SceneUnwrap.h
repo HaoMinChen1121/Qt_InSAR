@@ -1,6 +1,7 @@
 #include "../domain/ProductDirectory.h"
 #pragma once
 #include "../../InSAR_Unwrap/Experiment.h"
+#include "SceneJobs.h"
 #include "domain/PhaseScope.h"
 #include "domain/Stage.h"
 #include <QElapsedTimer>
@@ -157,7 +158,7 @@ inline void compare(const std::vector<Block> &blocks, int i, int j, Graph &g,
 inline QString unwrap(const experiment::Options &o, QRect roi,
                       const std::atomic_bool &stop, int tile = 2048,
                       int overlap = 128, QString sensor = "NISAR",
-                      bool mapGrid = false) {
+                      bool mapGrid = false, QJsonObject *alosReport = nullptr) {
   using namespace mosaic;
   QElapsedTimer timer;
   timer.start();
@@ -220,20 +221,34 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
                                      window.at(1).toInt() + roi.y(), w, h};
     prefix = "NISAR_" + freq + "_" + o.productPol + "_";
   }
-  productdir::Run out(o.output, sensor, "05_UNWRAP", o.source, {},
-                      freq.isEmpty() ? o.productPol
-                                     : freq + "_" + o.productPol);
-  QTemporaryDir tmp(QDir(o.output).filePath("scene_work_XXXXXX"));
-  ensure(out.isValid() && tmp.isValid(), "无法创建解缠工作目录");
+  ensure(sensor == "ALOS1" || sensor == "NISAR" || sensor == "S1",
+         "未知传感器");
+  sceneJobs::Cache cache(o, sensor, roi, tile, overlap, mapGrid, stop);
+  std::unique_ptr<productdir::Run> owner;
+  if (!alosReport) {
+    owner.reset(new productdir::Run(
+        o.output, sensor, "05_UNWRAP", o.source, {},
+        freq.isEmpty() ? o.productPol : freq + "_" + o.productPol));
+    ensure(owner->isValid(), "无法创建解缠成果目录");
+  } else
+    prefix.clear();
+  QDir out(owner ? owner->path() : o.output);
+  auto outputName = [&](QString key) {
+    if (alosReport &&
+        (key == "mask" || key == "reason" || key == "reliability"))
+      key = "unw_" + key;
+    return prefix + key + ".tif";
+  };
   int scopedPixels = 0, scopedCells = 0, scopedResidues = 0;
-  auto crop = [&](QString path, QRect r, QString name,
+  auto crop = [&](QDir tmp, QString path, QRect r, QString name,
                   std::vector<float> &a) -> QString {
     if (path.isEmpty())
       return {};
     auto src = openRaster(path, mapGrid);
     if (mapGrid) {
       double t[6];
-      ensure(input->GetSpatialRef()->IsSame(src->GetSpatialRef()) &&
+      auto ref = openRaster(o.phase, true);
+      ensure(ref->GetSpatialRef()->IsSame(src->GetSpatialRef()) &&
                  src->GetGeoTransform(t) == CE_None &&
                  std::equal(
                      t, t + 6, gt,
@@ -263,58 +278,101 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
   };
   const int nx = (w + tile - 1) / tile, ny = (h + tile - 1) / tile, n = nx * ny;
   ensure(n <= 4096, "分块过多，请增大分块");
-  std::vector<Block> blocks;
+  std::vector<Block> blocks(n);
+  struct Info {
+    QJsonObject scope;
+    bool reused = false;
+    int retries = 0;
+  };
+  std::vector<Info> info(n);
+  sceneJobs::Stats stats;
+  auto worker = [&](int i, const std::atomic_bool &abort) {
+    int y = i / nx, x = i % nx;
+    QDir tmp(cache.root.filePath(QString("R%1_C%2")
+                                     .arg(y + 1, 3, 10, QChar('0'))
+                                     .arg(x + 1, 3, 10, QChar('0'))));
+    ensure(!QFileInfo(tmp.path()).isSymLink(), "缓存路径异常");
+    auto boundary = [](int index, int length, int count) {
+      return int(qint64(index) * length / count);
+    };
+    int x0 = boundary(x, w, nx), x1 = boundary(x + 1, w, nx),
+        y0 = boundary(y, h, ny), y1 = boundary(y + 1, h, ny);
+    QRect core(roi.x() + x0, roi.y() + y0, x1 - x0, y1 - y0);
+    auto r =
+        core.adjusted(-overlap, -overlap, overlap, overlap).intersected(roi);
+    auto &block = blocks[i];
+    block = {core, r, {}};
+    auto marker = tmp.filePath("complete.json");
+    auto old = stage::read(marker);
+    if (!old["files"].toObject().isEmpty() && old["scope"].isObject() &&
+        old["files"].toObject() ==
+            sceneJobs::checks(tmp, o.diagnostics, abort)) {
+      info[i].scope = old["scope"].toObject();
+      info[i].reused = true;
+      block.base = tmp.path() + "/";
+      return;
+    }
+    for (int attempt = 0; attempt < 2; ++attempt) {
+      ensure(!abort && !stop, "已取消");
+      ensure((!tmp.exists() || tmp.removeRecursively()) && tmp.mkpath("."),
+             "无法准备分块目录 " + tmp.path());
+      try {
+        auto local = o;
+        local.output = tmp.path();
+        local.tileOnly = true;
+        local.progress = {};
+        local.nativeRadar = true;
+        {
+          std::vector<float> ph, co, val, water;
+          local.phase = crop(tmp, o.phase, r, "phase", ph);
+          local.coherence = crop(tmp, o.coherence, r, "coherence", co);
+          local.validity = crop(tmp, o.validity, r, "validity", val);
+          local.water = crop(tmp, o.water, r, "water", water);
+          ensure(co.size() == ph.size(), "缺少相干性输入");
+          auto scope = phaseScope::measure(ph.data(), co.data(),
+                                           val.empty() ? nullptr : val.data(),
+                                           r.width(), r.height(), o.threshold,
+                                           core.translated(-r.topLeft()));
+          info[i].scope = scope;
+        }
+        experiment::produce(local, abort);
+        auto checks = sceneJobs::checks(tmp, o.diagnostics, abort);
+        ensure(!checks.isEmpty(), "分块输出不完整");
+        stage::save(marker, {{"files", checks}, {"scope", info[i].scope}});
+        block.base = tmp.path() + "/";
+        return;
+      } catch (const std::exception &e) {
+        QString msg = QString::fromUtf8(e.what());
+        if (msg == "Too few eligible pixels" ||
+            msg.startsWith("No reliable components:"))
+          return;
+        if (attempt || abort || stop)
+          throw;
+        ++info[i].retries;
+      }
+    }
+  };
+  sceneJobs::run(n, o.parallelLimit, tile + 2 * overlap, stats, worker, tick,
+                 stop);
   Graph graph;
   std::vector<Edge> edges;
   QJsonArray skipped;
-  for (int y = 0; y < ny; ++y)
-    for (int x = 0; x < nx; ++x) {
-      int i = int(blocks.size());
-      tick(80 * i / n);
-      auto boundary = [](int index, int length, int count) {
-        return int(qint64(index) * length / count);
-      };
-      int x0 = boundary(x, w, nx), x1 = boundary(x + 1, w, nx),
-          y0 = boundary(y, h, ny), y1 = boundary(y + 1, h, ny);
-      QRect core(roi.x() + x0, roi.y() + y0, x1 - x0, y1 - y0);
-      auto r =
-          core.adjusted(-overlap, -overlap, overlap, overlap).intersected(roi);
-      Block block{core, r, {}};
-      auto local = o;
-      local.output = tmp.path();
-      local.nativeRadar = true;
-      {
-        std::vector<float> ph, co, val, water;
-        local.phase = crop(o.phase, r, "phase", ph);
-        local.coherence = crop(o.coherence, r, "coherence", co);
-        local.validity = crop(o.validity, r, "validity", val);
-        local.water = crop(o.water, r, "water", water);
-        ensure(co.size() == ph.size(), "缺少相干性输入");
-        auto scope = phaseScope::measure(
-            ph.data(), co.data(), val.empty() ? nullptr : val.data(), r.width(),
-            r.height(), o.threshold, core.translated(-r.topLeft()));
-        scopedPixels += scope["pixels"].toInt();
-        scopedCells += scope["cells"].toInt();
-        scopedResidues += scope["residues"].toInt();
-      }
-      local.progress = [&](int p) { tick((100 * i + p) * 80 / (100 * n)); };
-      try {
-        auto result = experiment::produce(local, stop);
-        block.base =
-            QFileInfo(result).dir().filePath("S1_" + o.productPol + "_");
-      } catch (const std::exception &e) {
-        QString err = QString::fromUtf8(e.what());
-        if (err != "Too few eligible pixels" &&
-            !err.startsWith("No reliable components:"))
-          throw;
-        skipped.append(i);
-      }
-      blocks.push_back(block);
-      if (x)
-        compare(blocks, i - 1, i, graph, edges);
-      if (y)
-        compare(blocks, i - nx, i, graph, edges);
-    }
+  for (int i = 0; i < n; i++) {
+    ensure(!stop, "已取消");
+    int x = i % nx, y = i / nx;
+    if (blocks[i].base.isEmpty())
+      skipped.append(i);
+    auto scope = info[i].scope;
+    stats.reused += info[i].reused;
+    stats.retries += info[i].retries;
+    scopedPixels += scope["pixels"].toInt();
+    scopedCells += scope["cells"].toInt();
+    scopedResidues += scope["residues"].toInt();
+    if (x)
+      compare(blocks, i - 1, i, graph, edges);
+    if (y)
+      compare(blocks, i - nx, i, graph, edges);
+  }
   tick(81);
   std::stable_sort(
       edges.begin(), edges.end(),
@@ -344,7 +402,7 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
   }
   QJsonArray bands;
   auto band = [&](QString key, QString type, GDALDataType dt) {
-    QString file = prefix + key + ".tif";
+    QString file = outputName(key);
     auto b = stage::band(file, o.productPol, type, w, h, key == "unw_phase");
     if (!freq.isEmpty())
       b["subSwath"] = freq;
@@ -528,6 +586,15 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
     qa.remove("nisar");
   qa["radarLookup"] = mapGrid ? QString() : o.lookup;
   qa["snaphuRewrapRMSE"] = qa.value("rewrapRmseRad");
+  qa["peakWorkers"] = stats.peak;
+  qa["resumedTiles"] = stats.reused;
+  qa["retries"] = stats.retries;
+  if (alosReport) {
+    *alosReport = qa;
+    tick(100);
+    cache.root.removeRecursively();
+    return out.filePath("unw_phase.tif");
+  }
   stage::publish(out.path(), "unwrapped", "UnwrappedPhase", o.source, !mapGrid,
                  bands, qa);
   auto manifest = out.filePath("unwrapped.qsar");
@@ -536,7 +603,8 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
     result["nisar"] = meta;
   stage::save(manifest, result);
   tick(100);
-  out.setAutoRemove(false);
+  owner->setAutoRemove(false);
+  cache.root.removeRecursively();
   return manifest;
 }
 } // namespace sceneUnwrap
