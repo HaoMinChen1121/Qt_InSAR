@@ -1,8 +1,8 @@
 #pragma once
-#include "dataaccess/terrain/VerticalDecision.h"
+#include "io/Terrain/VerticalDecision.h"
 #include "domain/spatial/RasterGrid.h"
 #include "domain/spatial/SpatialReference.h"
-#include "domain/Version.h"
+#include "core/Utilities/Version.h"
 #include <QUuid>
 
 namespace terrain {

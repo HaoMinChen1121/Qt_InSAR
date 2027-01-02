@@ -1,5 +1,5 @@
 #pragma once
-#include "dataaccess/annotation/S1Inventory.h"
+#include "io/SAFE/S1Inventory.h"
 #include <QDomDocument>
 #include <stdexcept>
 namespace grd {

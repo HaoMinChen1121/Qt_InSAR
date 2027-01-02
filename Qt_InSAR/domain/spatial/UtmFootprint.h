@@ -1,6 +1,6 @@
 #pragma once
 #include <algorithm>
-#include "CoordinateService.h"
+#include "domain/spatial/CoordinateService.h"
 #include <stdexcept>
 
 namespace spatial {

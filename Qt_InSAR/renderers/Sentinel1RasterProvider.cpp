@@ -1,10 +1,10 @@
-#include "SarRasterSource.h"
-#include "SarDisplayGrid.h"
-#include "Sentinel1RasterProvider.h"
+#include "renderers/SarRasterSource.h"
+#include "renderers/SarDisplayGrid.h"
+#include "renderers/Sentinel1RasterProvider.h"
 
-#include "dataaccess/impl/SentinelZipProduct.h"
-#include "dataaccess/impl/ZipTiffExtractor.h"
-#include "dataaccess/impl/TiffStreamDecoder.h"
+#include "sensors/Sentinel1/SentinelZipProduct.h"
+#include "io/Archive/ZipTiffExtractor.h"
+#include "io/GeoTIFF/TiffStreamDecoder.h"
 
 #include <qgsrasterblock.h>
 #include <qgsrasterbandstats.h>

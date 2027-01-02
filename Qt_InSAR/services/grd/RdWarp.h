@@ -1,9 +1,9 @@
-#include "../../domain/ProductDirectory.h"
+#include "products/ProductDirectory.h"
 #pragma once
-#include "RdPlan.h"
-#include "RdFacet.h"
-#include "RdRangeGrid.h"
-#include "domain/Provenance.h"
+#include "services/grd/RdPlan.h"
+#include "services/grd/RdFacet.h"
+#include "services/grd/RdRangeGrid.h"
+#include "products/Provenance.h"
 #include <thread>
 #include <QElapsedTimer>
 #include <mutex>

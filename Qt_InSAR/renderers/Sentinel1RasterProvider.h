@@ -3,7 +3,7 @@
 
 #include <qgsrasterdataprovider.h>
 #include <qgsprovidermetadata.h>
-#include "dataaccess/impl/ZipTiffExtractor.h"
+#include "io/Archive/ZipTiffExtractor.h"
 #include <QString>
 #include <memory>
 

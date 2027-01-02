@@ -1,7 +1,7 @@
 #pragma once
-#include "Pair75.h"
-#include "Phase75.h"
-#include "Provenance.h"
+#include "domain/Pair75.h"
+#include "domain/Phase75.h"
+#include "products/Provenance.h"
 #include <QCryptographicHash>
 namespace audit75 {
 inline QJsonObject runAudit(QStringList requested){

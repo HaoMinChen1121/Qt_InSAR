@@ -1,5 +1,5 @@
 #pragma once
-#include "CoordinateService.h"
+#include "domain/spatial/CoordinateService.h"
 #include <qgsproject.h>
 #include <qgscoordinatetransform.h>
 

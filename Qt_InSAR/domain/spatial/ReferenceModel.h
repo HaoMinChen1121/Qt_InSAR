@@ -1,5 +1,5 @@
 #pragma once
-#include "SpatialReference.h"
+#include "domain/spatial/SpatialReference.h"
 #include <QStringList>
 #include <ogr_spatialref.h>
 #include <cmath>

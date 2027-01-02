@@ -1,8 +1,8 @@
 #ifndef SARSENSORINFO_H
 #define SARSENSORINFO_H
 
-#include "SarProductType.h"
-#include "OrbitInfo.h"
+#include "domain/SarProductType.h"
+#include "domain/OrbitInfo.h"
 #include <QString>
 #include <QDateTime>
 

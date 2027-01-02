@@ -4,10 +4,12 @@
 #include <QString>
 
 class QgsRasterLayer;
+namespace bandStyle { struct Presentation; }
 
 class RasterRenderer
 {
 public:
+    static bool applyProductRenderer(QgsRasterLayer* layer, const bandStyle::Presentation& display);
     /// Auto-detect layer type from name and apply appropriate renderer
     /// _color → RGB 多波段直读, _phase → cyclic pseudo-color,
     /// _coh → [0,1] gray, else → 3σ-clip gray

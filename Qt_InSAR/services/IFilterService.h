@@ -1,7 +1,7 @@
 #ifndef IFILTERSERVICE_H
 #define IFILTERSERVICE_H
 
-#include "IProcessingService.h"
+#include "services/IProcessingService.h"
 #include "domain/params/FilterParams.h"
 
 class IFilterService : public IProcessingService

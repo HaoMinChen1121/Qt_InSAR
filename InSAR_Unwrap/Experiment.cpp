@@ -1,10 +1,10 @@
-#include "../Qt_InSAR/domain/ProductDirectory.h"
+#include "../Qt_InSAR/products/ProductDirectory.h"
 #include "../Qt_InSAR/domain/PhaseScope.h"
 #include "Experiment.h"
 #include <QRegularExpression>
-#include "../Qt_InSAR/algorithms/SceneJobs.h"
-#include "../Qt_InSAR/domain/Provenance.h"
-#include "../Qt_InSAR/algorithms/QualityUnwrap.h"
+#include "../Qt_InSAR/core/Task/SceneJobs.h"
+#include "../Qt_InSAR/products/Provenance.h"
+#include "../Qt_InSAR/algorithms/Unwrapping/QualityUnwrap.h"
 #include <QtCore>
 #include <gdal_priv.h>
 #include <ogr_spatialref.h>

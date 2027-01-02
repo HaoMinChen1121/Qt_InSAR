@@ -1,5 +1,5 @@
 #pragma once
-#include "RdInverse.h"
+#include "services/grd/RdInverse.h"
 namespace grdrd {
 // Local one-to-one facet approximation. Does not integrate overlapping facets.
 inline bool projectedFactor(tops::Vec normal,tops::Vec up,tops::Vec look,tops::Vec velocity,double& factor){

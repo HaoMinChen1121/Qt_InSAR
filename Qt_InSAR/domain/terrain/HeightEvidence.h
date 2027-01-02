@@ -1,5 +1,5 @@
 #pragma once
-#include "TerrainProfile.h"
+#include "domain/terrain/TerrainProfile.h"
 #include <QDir>
 #include <QFile>
 #include <QRegularExpression>

@@ -1,7 +1,7 @@
 #ifndef IINTERFEROGRAMSERVICE_H
 #define IINTERFEROGRAMSERVICE_H
 
-#include "IProcessingService.h"
+#include "services/IProcessingService.h"
 #include "domain/params/InterferogramParams.h"
 
 class IInterferogramService : public IProcessingService

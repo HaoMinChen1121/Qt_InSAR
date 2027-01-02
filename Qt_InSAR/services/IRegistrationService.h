@@ -1,7 +1,7 @@
 #ifndef IREGISTRATIONSERVICE_H
 #define IREGISTRATIONSERVICE_H
 
-#include "IProcessingService.h"
+#include "services/IProcessingService.h"
 #include "domain/params/RegistrationParams.h"
 
 class IRegistrationService : public IProcessingService

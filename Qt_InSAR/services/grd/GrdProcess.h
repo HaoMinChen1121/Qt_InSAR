@@ -1,6 +1,6 @@
-#include "../../domain/ProductDirectory.h"
+#include "products/ProductDirectory.h"
 #pragma once
-#include "GrdLut.h"
+#include "services/grd/GrdLut.h"
 #include <gdal_priv.h>
 #include <QTemporaryDir>
 #include <QJsonDocument>
@@ -8,7 +8,7 @@
 #include <QUuid>
 #include <array>
 #include <atomic>
-#include "domain/Version.h"
+#include "core/Utilities/Version.h"
 namespace grd {
 struct Job {
     QString source,folder;

@@ -1,6 +1,6 @@
 #pragma once
-#include "PixelGrid.h"
-#include "../Stage.h"
+#include "domain/spatial/PixelGrid.h"
+#include "products/Stage.h"
 
 namespace spatial {
 // Validate the original target against a reopened map raster. Radar samples

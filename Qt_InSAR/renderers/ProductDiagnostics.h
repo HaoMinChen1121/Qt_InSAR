@@ -1,20 +1,48 @@
 #pragma once
-#include "domain/SarProduct.h"
+#include "products/ProductReader.h"
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QStringList>
 
 namespace bandStyle {
-// Only show scalar diagnostics recorded by the writer. Missing values are
-// unknown, not zero. Never silently borrow a sibling product's report.
-inline QString qualityText(const platform7::SarProduct &p) {
-  if (!p.error.isEmpty())
-    return p.error;
-  QStringList lines;
+struct Report {
+  QJsonObject data;
+  QString error;
+};
+
+// Resolve the file itself, including any final symlink. Never follow a
+// manifest's report link out of the product directory.
+inline Report readReport(QString manifest, QString path) {
+  if (path.isEmpty())
+    return {};
+  constexpr int limit = 32 * 1024 * 1024;
+  const auto base = QFileInfo(manifest).absoluteDir().canonicalPath();
+  const auto target = QFileInfo(path).canonicalFilePath();
+  const auto rel = QDir(base).relativeFilePath(target);
+  QFile file(target);
+  if (base.isEmpty() || target.isEmpty() || QDir::isAbsolutePath(rel) ||
+      rel == ".." || rel.startsWith("../") || !QFileInfo(target).isFile() ||
+      file.size() > limit || !file.open(QIODevice::ReadOnly))
+    return {{}, "报告缺失、超出产品目录、超过 32 MiB 或不可读取"};
+  const auto bytes = file.read(limit + 1);
+  if (bytes.size() > limit || file.error() != QFile::NoError)
+    return {{}, "报告超过 32 MiB 或不可读取"};
+  const auto doc = QJsonDocument::fromJson(bytes);
+  if (!doc.isObject())
+    return {{}, "报告格式错误"};
+  return {doc.object(), {}};
+}
+
+using Fields = QVector<QPair<QString, QString>>;
+// The library lists every band. A layer inspection only lists its own band.
+// Missing values are unknown. A recorded zero remains visible.
+inline Fields diagnostics(const platform7::SarProduct &p, const Report &report,
+                          const platform7::SarBand &selected = {}) {
+  Fields rows;
   auto field = [&](QString key, QString text) {
     if (!text.isEmpty())
-      lines << key + "  " + text;
+      rows.append(qMakePair(key.trimmed(), text));
   };
   field("卫星", p.sensor);
   field("产品", p.type);
@@ -23,26 +51,22 @@ inline QString qualityText(const platform7::SarProduct &p) {
   field("频率组", p.metadata.frequency);
   if (p.metadata.wavelengthM > 0)
     field("波长 (m)", QString::number(p.metadata.wavelengthM, 'g', 10));
+  field("来源", p.metadata.source);
   for (const auto &b : p.bands) {
-    field(b.polarization + " " + b.role,
-          QFileInfo(b.file).fileName() + "  " + b.unit);
+    if (!selected.file.isEmpty() && b.file != selected.file)
+      continue;
+    auto label = QFileInfo(b.file).fileName();
+    if (!b.unit.isEmpty())
+      label += "  " + b.unit;
+    if (b.width > 0 && b.height > 0)
+      label += QString("  %1 × %2").arg(b.width).arg(b.height);
+    field(b.polarization + " " + b.role, label);
   }
   field("质量报告", p.report);
   if (p.report.isEmpty())
-    return (lines << "无质量报告记录").join("\n");
-  QFileInfo fi(p.report);
-  const QString base = QFileInfo(p.manifest).canonicalPath();
-  QFile f(p.report);
-  if (base.isEmpty() || !fi.isFile() ||
-      (!fi.canonicalPath().startsWith(base + "/") && fi.canonicalPath() != base) ||
-      fi.size() > 32 * 1024 * 1024 || !f.open(QIODevice::ReadOnly)) {
-    lines << "报告缺失、超出产品目录、超过 32 MiB 或不可读取";
-    return lines.join("\n");
-  }
-  auto doc = QJsonDocument::fromJson(f.read(32 * 1024 * 1024));
-  if (!doc.isObject())
-    return (lines << "报告格式错误").join("\n");
-  auto qa = doc.object();
+    field("质量报告", "无质量报告记录");
+  field("报告状态", report.error);
+  const auto &qa = report.data;
   auto scalar = [&](QString key, QJsonValue value) {
     if (value.isDouble())
       field(key, QString::number(value.toDouble(), 'g', 10));
@@ -79,6 +103,31 @@ inline QString qualityText(const platform7::SarProduct &p) {
          qa["registrationCheck"].toObject()["adaptive"].toObject()["accepted"]);
   scalar("残差点减少 (%)",
          qa["filterQuality"].toObject()["residueReductionPercent"]);
+  scalar("整幅覆盖率 (%)", qa["gridCoveragePercent"]);
+  scalar("跳过分块", qa["skippedTiles"]);
+  scalar("连通域数", qa["regions"]);
+  scalar("插值像元", qa["interpolatedPixels"]);
+  scalar("参考像元", qa["referencePixels"]);
+  scalar("匹配数", qa["registrationCheck"].toObject()["matched"]);
+  scalar("多视平均相干性", qa["multilookQuality"].toObject()["meanCoherence"]);
+  if (p.type.startsWith("NISAR_")) {
+    auto n = p.metadata.nativeFields;
+    auto coverage = n["quality"].toObject();
+    scalar("相位有效像元", n["valid_pixels"]);
+    scalar("覆盖像元", coverage["coverage_pixels"]);
+    scalar("覆盖内有效率 (%)", coverage["valid_in_coverage_pct"]);
+    scalar("疑似整周跳变边数", n["diagnostics"].toObject()["jump_edge_count"]);
+    scalar("LOS 有效像元", n["los_valid_pixels"]);
+  }
+  return rows;
+}
+
+inline QString qualityText(const platform7::SarProduct &p) {
+  if (!p.error.isEmpty())
+    return p.error;
+  QStringList lines;
+  for (const auto &row : diagnostics(p, readReport(p.manifest, p.report)))
+    lines << row.first + "  " + row.second;
   return lines.join("\n");
 }
 } // namespace bandStyle

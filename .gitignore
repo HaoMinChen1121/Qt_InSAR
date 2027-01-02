@@ -55,15 +55,19 @@ Makefile.Release
 # ASF HyP3 -> MintPy tooling (local only, separate project)
 hyp3_mintpy/
 
-# Documentation (local only)
-docs/
+build/
+__pycache__/
+!docs/validation/*.log
 
 # 3rd-party binaries (linked, not source)
 bin/
+
+# Documentation (local only)
+docs/
 
 # Local packaging and backup outputs
 dist/
 LocalBackup_*/
 
 # Local icon selection preview (not part of the repo)
-Qt_InSAR/icons6528/preview.html
+Qt_InSAR/resources/icons6528/preview.html

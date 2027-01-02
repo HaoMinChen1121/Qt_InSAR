@@ -1,5 +1,5 @@
 #pragma once
-#include "TerrainProfile.h"
+#include "domain/terrain/TerrainProfile.h"
 namespace terrain {
 // Numeric input has already passed raster mask, scale and offset handling.
 // Signed grids are in metres, in the convention N=h-H or zeta=h-Hnormal.

@@ -1,6 +1,6 @@
-#include "../../domain/ProductDirectory.h"
+#include "products/ProductDirectory.h"
 #pragma once
-#include "BackscatterProduct.h"
+#include "services/grd/BackscatterProduct.h"
 #include <algorithm>
 #include <cmath>
 

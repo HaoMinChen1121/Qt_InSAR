@@ -1,6 +1,6 @@
 #pragma once
 #include <QRect>
-#include "RdFacet.h"
+#include "services/grd/RdFacet.h"
 namespace grdrd {
 struct MeshNode {tops::Vec xyz{};double col=0,line=0;bool valid=false;};
 struct RadarXY {double x,y;};

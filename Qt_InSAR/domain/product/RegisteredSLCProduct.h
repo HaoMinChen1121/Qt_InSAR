@@ -2,7 +2,7 @@
 #define REGISTEREDSLCPRODUCT_H
 
 #include "domain/QsarProduct.h"
-#include "dataaccess/impl/QsarIO.h"
+#include "io/QSAR/QsarIO.h"
 
 // RegisteredSLC 产品: registered.qsar 的类型化薄包装
 // 不复制数据 — qsar (QsarProduct) 是唯一事实源

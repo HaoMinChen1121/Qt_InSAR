@@ -2,8 +2,8 @@
 #define INTERFEROMETRICPAIR_H
 
 #include <QString>
-#include "BaselineInfo.h"
-#include "SlcImage.h"
+#include "domain/BaselineInfo.h"
+#include "domain/SlcImage.h"
 
 struct InterferometricPair
 {

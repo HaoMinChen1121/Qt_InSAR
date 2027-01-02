@@ -1,6 +1,6 @@
 #pragma once
-#include "../dataaccess/annotation/S1Inventory.h"
-#include "../services/registration/steps/TopsPairAudit.h"
+#include "io/SAFE/S1Inventory.h"
+#include "sensors/Sentinel1/TOPS/TopsPairAudit.h"
 #include <QJsonDocument>
 #include <QFile>
 namespace audit75 {

@@ -1,6 +1,6 @@
 #pragma once
-#include "RdInverse.h"
-#include "RdCrop.h"
+#include "services/grd/RdInverse.h"
+#include "services/grd/RdCrop.h"
 namespace grdrd {
 // Each zone gets a conservative rectangle. Pixels outside the zone and actual
 // radar footprint must be masked by the future inverse mapping stage.

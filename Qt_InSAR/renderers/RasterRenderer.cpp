@@ -1,8 +1,10 @@
-#include "RasterRenderer.h"
+#include "renderers/RasterRenderer.h"
+#include "renderers/ProductPresentation.h"
+#include <qgspalettedrasterrenderer.h>
 
-#include "Sentinel1RasterProvider.h"
-#include "dataaccess/impl/SentinelZipProduct.h"
-#include "dataaccess/impl/TiffStreamDecoder.h"
+#include "renderers/Sentinel1RasterProvider.h"
+#include "sensors/Sentinel1/SentinelZipProduct.h"
+#include "io/GeoTIFF/TiffStreamDecoder.h"
 
 #include <qgsrasterlayer.h>
 #include <qgssinglebandgrayrenderer.h>
@@ -18,7 +20,60 @@
 #include <QtGlobal>
 #include <cmath>
 
-static const double kPi = 3.14159265358979323846;
+// Keep the original gray and cyclic map stretches for products without
+// display statistics. Never invent a range or enumerate component IDs by
+// scanning the raster. A declared palette always uses the preview colors.
+bool RasterRenderer::applyProductRenderer(QgsRasterLayer* layer,
+                                           const bandStyle::Presentation& display)
+{
+    if (!layer || !layer->dataProvider() || !display.known()) return false;
+    using Style = bandStyle::Style;
+    const auto style = display.style;
+    if (style == Style::Components || !display.legend.isEmpty()) {
+        QgsPalettedRasterRenderer::ClassData palette;
+        if (style == Style::Components) {
+            for (auto id : display.band.nativeFields["classes"].toArray()) {
+                const auto code = id.toDouble();
+                if (code > 0 && std::floor(code) == code)
+                    palette.append(QgsPalettedRasterRenderer::Class(code, bandStyle::classColor(code),
+                                                                   QString::number(code, 'f', 0)));
+            }
+        } else {
+            for (auto item : display.legend.split("  ", Qt::SkipEmptyParts)) {
+                const int code = item.left(1).toInt();
+                palette.append(QgsPalettedRasterRenderer::Class(code, bandStyle::color(code), item));
+            }
+        }
+        if (palette.isEmpty()) return false;
+        layer->setRenderer(new QgsPalettedRasterRenderer(layer->dataProvider(), 1, palette));
+        return true;
+    }
+    if (style == Style::None) return false;
+    if (display.preset().isEmpty() && display.product.sensor != "NISAR") {
+        if (style == Style::Los) return false;
+        if (style == Style::Coherence) applyCoherenceGray(layer);
+        else if (style == Style::Wrapped) applyPhaseCyclic(layer);
+        else applyAmplitudeGray(layer);
+        return true;
+    }
+    const auto lo = display.range.first, hi = display.range.second;
+    if (!(hi > lo)) return false;
+    auto ramp = new QgsColorRampShader(lo, hi);
+    ramp->setColorRampType(Qgis::ShaderInterpolationMethod::Linear);
+    using Stop = QgsColorRampShader::ColorRampItem;
+    QList<Stop> stops;
+    const int intervals = style == Style::Los ? 2 : style == Style::Wrapped ? 6 : 4;
+    for (int i = 0; i <= intervals; ++i) {
+        const double value = lo + (hi - lo) * i / intervals;
+        stops.append(Stop(value, QColor::fromRgb(bandStyle::pixel(style, value, lo, hi))));
+    }
+    ramp->setColorRampItemList(stops);
+    auto shader = new QgsRasterShader(lo, hi);
+    shader->setRasterShaderFunction(ramp);
+    layer->setRenderer(new QgsSingleBandPseudoColorRenderer(layer->dataProvider(), 1, shader));
+    return true;
+}
+
 
 // ----
 

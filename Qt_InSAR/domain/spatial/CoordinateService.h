@@ -1,5 +1,5 @@
 #pragma once
-#include "ReferenceModel.h"
+#include "domain/spatial/ReferenceModel.h"
 #include <memory>
 #include <vector>
 #include <limits>

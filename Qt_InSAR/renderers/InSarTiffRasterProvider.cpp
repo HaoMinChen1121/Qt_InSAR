@@ -1,5 +1,5 @@
-#include "SarDisplayGrid.h"
-#include "InSarTiffRasterProvider.h"
+#include "renderers/SarDisplayGrid.h"
+#include "renderers/InSarTiffRasterProvider.h"
 
 #include <qgsrasterblock.h>
 #include <qgsrasterbandstats.h>

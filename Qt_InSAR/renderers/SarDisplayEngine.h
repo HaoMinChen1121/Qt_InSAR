@@ -1,5 +1,5 @@
-#include "SarRasterSource.h"
-#include "SarSpatialGrid.h"
+#include "renderers/SarRasterSource.h"
+#include "renderers/SarSpatialGrid.h"
 #pragma once
 #include <gdal_priv.h>
 #include <QImage>

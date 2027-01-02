@@ -1,7 +1,7 @@
 #ifndef IGEOCODINGSERVICE_H
 #define IGEOCODINGSERVICE_H
 
-#include "IProcessingService.h"
+#include "services/IProcessingService.h"
 #include "domain/params/GeocodingParams.h"
 
 class IGeocodingService : public IProcessingService

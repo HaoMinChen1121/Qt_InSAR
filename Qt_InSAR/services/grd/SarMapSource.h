@@ -1,5 +1,5 @@
 #pragma once
-#include "../../ui/RdMetadata.h"
+#include "io/QSAR/TerrainBandReader.h"
 #include <QRect>
 #include <QVector>
 #include <gdal_priv.h>
@@ -55,7 +55,7 @@ inline QSize validate(QVector<Source>& sources,double& pixelX,double& pixelY){
         auto ds=open(src.path);
         auto band=ds->GetRasterBand(1);
         int s=0,o=0;double scale=band->GetScale(&s),shift=band->GetOffset(&o);
-        auto meta=rdDisplay::read(src.path);
+        auto meta=terrainBand::read(src.path);
         require(!meta.value("rtcAux").toBool()&&meta.value("unit").toString("linear power")=="linear power"
             &&!GDALDataTypeIsComplex(band->GetRasterDataType())&&(!s||scale==1)&&(!o||shift==0)
             &&!EQUAL(band->GetUnitType(),"dB")&&!QString::fromUtf8(band->GetDescription()).contains("dB",Qt::CaseInsensitive),

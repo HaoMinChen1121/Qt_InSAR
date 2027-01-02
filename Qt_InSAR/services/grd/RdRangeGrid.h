@@ -1,7 +1,7 @@
 #pragma once
-#include "RdMesh.h"
-#include "RdPlan.h"
-#include "RdFacet.h"
+#include "services/grd/RdMesh.h"
+#include "services/grd/RdPlan.h"
+#include "services/grd/RdFacet.h"
 #include <thread>
 #include <atomic>
 #include <mutex>

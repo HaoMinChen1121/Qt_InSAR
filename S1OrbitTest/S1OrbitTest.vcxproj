@@ -82,8 +82,8 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="src\main.cpp" />
-    <ClCompile Include="..\Qt_InSAR\dataaccess\impl\ZipStore.cpp" />
-    <ClInclude Include="..\Qt_InSAR\dataaccess\impl\ZipStore.h" />
+    <ClCompile Include="..\Qt_InSAR\io\Archive\ZipStore.cpp" />
+    <ClInclude Include="..\Qt_InSAR\io\Archive\ZipStore.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\InSAR_AuxData\InSAR_AuxData.vcxproj">

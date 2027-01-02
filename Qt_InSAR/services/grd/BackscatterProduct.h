@@ -1,6 +1,6 @@
-#include "domain/ProductDirectory.h"
+#include "products/ProductDirectory.h"
 #pragma once
-#include "GrdProcess.h"
+#include "services/grd/GrdProcess.h"
 #include <gdal_utils.h>
 
 namespace backscatter {
