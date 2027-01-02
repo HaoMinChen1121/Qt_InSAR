@@ -1,3 +1,4 @@
+#include <QCursor>
 #include "ui/Alos69.h"
 #include "ui/NisarWindow.h"
 #include "ui/NisarSwipe.h"
@@ -913,22 +914,25 @@ void MainWindow::createCategoryFile(SARibbonCategory* page)
             emit mLayerPanel->layerAddRequested({file});
     });
 
-    for(bool process:{false,true}){
-        auto act=createAction(process?QStringLiteral("ALOS-1\\nInSAR"):QStringLiteral("ALOS-1\\nPALSAR ZIP"),
-                              ":/icon/icon/folder-table.svg",process?"actAlos1Process":"actAlos1Zip");
-        pnlSensor->addLargeAction(act);
-        connect(act,&QAction::triggered,this,[this,process]{
-            auto f=alosui::open(this,process);
-            if(!f.isEmpty()&&mLayerPanel)emit mLayerPanel->layerAddRequested({f});
-        });
-    }
-    QAction* actOpenAlos = createAction(QStringLiteral("ALOS-2/4\n(PALSAR)"),
+    QAction* actOpenAlos = createAction(QStringLiteral("ALOS-1/2/4\n(PALSAR)"),
                                          ":/icon/icon/folder-table.svg", "actOpenAlos");
     pnlSensor->addLargeAction(actOpenAlos);
     connect(actOpenAlos, &QAction::triggered, this, [this]() {
-        QString dir = QFileDialog::getExistingDirectory(this, QStringLiteral("选择 ALOS-2 CEOS 产品目录"));
-        if (!dir.isEmpty() && mLayerPanel)
-            emit mLayerPanel->layerAddRequested({dir});
+        QMenu menu(this);
+        auto first=menu.addMenu("ALOS-1 · PALSAR");
+        auto zip=first->addAction("打开 L1.1 ZIP…");
+        auto process=first->addAction("InSAR 处理与七景核验…");
+        auto second=menu.addAction("ALOS-2 · PALSAR-2");
+        auto fourth=menu.addAction("ALOS-4 · PALSAR-3");
+        auto selected=menu.exec(QCursor::pos());
+        if(!selected || !mLayerPanel)return;
+        QString path;
+        if(selected==zip || selected==process)
+            path=alosui::open(this,selected==process);
+        else if(selected==second || selected==fourth)
+            path=QFileDialog::getExistingDirectory(this,selected==second?
+                QStringLiteral("选择 ALOS-2 CEOS 产品目录"):QStringLiteral("选择 ALOS-4 CEOS 产品目录"));
+        if(!path.isEmpty())emit mLayerPanel->layerAddRequested({path});
     });
 
     QAction* actOpenTsx = createAction(QStringLiteral("TerraSAR-X\n(TDX/PAZ)"),

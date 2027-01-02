@@ -318,6 +318,7 @@
     <ClInclude Include="ui\NisarSwipe.h" />
     <ClInclude Include="ui\NisarWindow.h" />
     <ClInclude Include="ui\Alos69.h" />
+    <ClInclude Include="ui\AlosAspect.h" />
     <ClInclude Include="IconManager.h" />
     <ClInclude Include="icons6528\InsarIcon.h" />
     <ClInclude Include="algorithms\RadarGeocode.h" />

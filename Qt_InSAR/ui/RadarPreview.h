@@ -1,5 +1,6 @@
 #pragma once
 #include "NisarDisplay.h"
+#include "AlosAspect.h"
 #include "renderers/SarPowerCache.h"
 #include <QSet>
 #include <QPainterPath>
@@ -404,14 +405,22 @@ public:
             if(dx>0&&dy>0)ratio=dy/dx;
             if(info.completeBaseName().endsWith("_amplitude"))iq=read(folder.filePath(stem+"."+info.suffix()));
         }
-        if(!power&&folder.exists("alos.qsar")&&info.completeBaseName().endsWith("_amplitude")){
+        const bool alos=!power&&folder.exists("alos.qsar");
+        if(alos){
+            auto root=stage::read(folder.filePath("alos.qsar"));
+            ratio=alosui::spacing(root["alos"].toObject()).ratio();
+        }
+        if(alos&&info.completeBaseName().endsWith("_amplitude")){
             for(auto item:stage::read(folder.filePath("alos.qsar"))["bands"].toArray()){
                 auto b=item.toObject();auto name=b["iq"].toString();
                 if(info.fileName()==b["file"].toString()&&name==QFileInfo(name).fileName()&&name.endsWith(".tif"))
                     iq=read(folder.filePath(name));
             }
         }
-        if(aspect){aspect->setVisible(burst);aspect->setEnabled(ratio!=1);modes->setVisible(bool(iq));overlap->setVisible(!stackRows.isEmpty());}
+        if(aspect){
+            aspect->setText(alos?"近似地面比例":"按采样间距");
+            aspect->setToolTip(!alos?QString():ratio==1?"缺少有效几何参数，使用原始像元比例":"按选区中心椭球面采样间距显示，关闭可查看原始行列比例");
+            aspect->setVisible(burst||alos);aspect->setEnabled(ratio!=1);modes->setVisible(bool(iq));overlap->setVisible(!stackRows.isEmpty());}
         auto next=read(path);
         if(!next||next->GetRasterCount()!=1||(!recipe.complexInput&&GDALDataTypeIsComplex(next->GetRasterBand(1)->GetRasterDataType()))){
             tiles.clear();ds.reset();key.clear();if(eye){eye->image={};eye->update();}

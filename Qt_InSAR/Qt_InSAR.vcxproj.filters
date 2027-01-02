@@ -451,6 +451,7 @@
     <ClInclude Include="ui\NisarSwipe.h"><Filter>ui</Filter></ClInclude>
     <ClInclude Include="ui\NisarWindow.h"><Filter>ui</Filter></ClInclude>
     <ClInclude Include="ui\Alos69.h"><Filter>ui</Filter></ClInclude>
+    <ClInclude Include="ui\AlosAspect.h"><Filter>ui</Filter></ClInclude>
   </ItemGroup>
   <!-- ui\BurstExtract -->
   <ItemGroup>

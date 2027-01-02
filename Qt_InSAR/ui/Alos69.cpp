@@ -1,4 +1,5 @@
 #include "Alos69.h"
+#include "AlosAspect.h"
 #include "../algorithms/AlosAudit.h"
 #include "../algorithms/AlosFlow.h"
 #include <QApplication>
@@ -33,6 +34,12 @@ bool metadata(QTreeWidget *tree, QString path) {
   add("文件", path);
   add("轨道模型", m.contains("geometry") ? "右视 · 零多普勒近似"
                                          : m["geometryWarning"].toString());
+  auto scale=spacing(m);
+  if(scale.range>0){
+    add("地距采样估计 (m)",QString::number(scale.range,'f',3));
+    add("方位采样估计 (m)",QString::number(scale.azimuth,'f',3));
+    add("显示高宽比系数",QString::number(scale.ratio(),'f',5));
+  }else add("显示比例","几何不可用，按原始行列显示");
   auto geo = m["geometry"].toObject();
   if (!geo.isEmpty()) {
     add("首行 UTC", geo["firstLineUTC"].toString());
