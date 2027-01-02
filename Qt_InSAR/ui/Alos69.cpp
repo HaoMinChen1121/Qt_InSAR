@@ -15,6 +15,7 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QProgressDialog>
+#include <memory>
 #include <QPushButton>
 #include <QSettings>
 #include <QThread>
@@ -343,11 +344,9 @@ QString open(QWidget *owner, bool process) {
   }
   if (j.task != 5)
     settings.setValue("alos1/out", j.parent);
-  QProgressDialog bar(j.task == 1 ? "ALOS-1 · 配准与干涉图生成"
-                                  : "ALOS-1 · 正在处理",
-                      "取消", 0, 0, owner);
-  bar.setWindowModality(Qt::ApplicationModal);
-  bar.setAutoClose(false);
+  std::atomic_bool stop{false};
+  // Even an unshown QProgressDialog can show itself on its force timer.
+  std::unique_ptr<QProgressDialog> bar;
   // The caller owns the project and is still on the stack during background
   // work.
   struct CloseGuard : QObject {
@@ -365,13 +364,18 @@ QString open(QWidget *owner, bool process) {
     live->sensor = "ALOS-1";
     running = new compute::Monitor(live);
     running->show();
-  } else
-    bar.show();
-  std::atomic_bool stop{false};
+  } else {
+    bar = std::make_unique<QProgressDialog>(
+        j.task == 1 ? "ALOS-1 · 配准与干涉图生成" : "ALOS-1 · 正在处理",
+        "取消", 0, 0, owner);
+    bar->setWindowModality(Qt::ApplicationModal);
+    bar->setAutoClose(false);
+    QObject::connect(bar.get(), &QProgressDialog::canceled, bar.get(),
+                     [&] { stop = true; });
+    bar->show();
+  }
   std::atomic_int pct{-1};
   QString err;
-  QObject::connect(&bar, &QProgressDialog::canceled, &bar,
-                   [&] { stop = true; });
   auto future = QtConcurrent::run([&]() -> QString {
     try {
       compute::Bind binding(j.task == 3 ? live.get() : nullptr);
@@ -391,9 +395,9 @@ QString open(QWidget *owner, bool process) {
     QApplication::processEvents();
     if (live->cancel)
       stop = true;
-    if (j.task != 3 && pct >= 0 && !stop) {
-      bar.setMaximum(100);
-      bar.setValue(std::min(99, pct.load()));
+    if (bar && pct >= 0 && !stop) {
+      bar->setMaximum(100);
+      bar->setValue(std::min(99, pct.load()));
     }
     QThread::msleep(30);
   }
@@ -401,7 +405,7 @@ QString open(QWidget *owner, bool process) {
     stop = true;
   live->finished = true;
   auto result = future.result();
-  bar.close();
+  bar.reset();
   if (!err.isEmpty() && !stop)
     QMessageBox::warning(owner, "ALOS-1", err);
   if (j.task == 5 && err.isEmpty() && !stop) {
