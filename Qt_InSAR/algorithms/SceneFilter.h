@@ -33,7 +33,8 @@ struct Stats {
 template <class Reader, class Tick>
 Stats run(QSize size, double alpha, int patch, bool preserve, double threshold,
           QString phaseFile, QString cohFile, QString complexFile,
-          Reader reader, Tick tick, int side = 1024, bool adaptive = false) {
+          Reader reader, Tick tick, int side = 1024, bool adaptive = false,
+          bool multi = true) {
   const QRect bounds(QPoint(), size);
   ensure(patch >= 4 && patch <= 256 && !(patch & (patch - 1)) &&
              side >= patch && side % patch == 0 && size.width() >= patch &&
@@ -46,6 +47,11 @@ Stats run(QSize size, double alpha, int patch, bool preserve, double threshold,
     co = create(cohFile, size, GDT_Float32);
   if (!complexFile.isEmpty())
     cx = create(complexFile, size, GDT_CFloat32);
+  DS scale(nullptr, GDALClose);
+  if (multi && adaptive && alpha > 0 && patch >= 16)
+    scale = create(QFileInfo(phaseFile).dir().filePath("fine_weight.tif"), size,
+                   GDT_Float32);
+  double fineSum = 0;
   auto cfg = compute::policy();
   int threads = cfg.budget(cfg.filter), cudaTiles = 0;
   QLibrary cuda;
@@ -79,9 +85,40 @@ Stats run(QSize size, double alpha, int patch, bool preserve, double threshold,
              "滤波输入尺寸不一致");
       auto filtered = sar::goldsteinFilter(
           raw.data(), w, h, alpha, patch, adaptive ? 3 : 5, 4096,
-          [&](int p) { tick((100 * count + p) / total); }, preserve,
-          adaptive ? d.coherence.data() : nullptr);
+          [&](int p) { tick((100 * count + (scale ? p / 2 : p)) / total); },
+          preserve, adaptive ? d.coherence.data() : nullptr);
       ensure(filtered.size() == raw.size(), "Goldstein 失败，请检查 FFTW");
+      std::vector<float> weight;
+      if (scale) {
+        weight.assign(w * h, -9999.f);
+        auto fine = sar::goldsteinFilter(
+            raw.data(), w, h, alpha, patch / 2, 3, 4096,
+            [&](int p) { tick((100 * count + 50 + p / 2) / total); }, preserve,
+            d.coherence.data());
+        ensure(fine.size() == raw.size(), "细尺度滤波失败");
+        for (int i = w * h - 1; i >= 0; --i) {
+          if (raw[i] == Z{})
+            continue;
+          weight[i] = 0;
+          if (i < w || i % w == 0 || raw[i - 1] == Z{} || raw[i - w] == Z{} ||
+              std::abs(fine[i]) <= 0 || std::abs(filtered[i]) <= 0)
+            continue;
+          auto coarse = filtered[i] / std::abs(filtered[i]),
+               fineUnit = fine[i] / std::abs(fine[i]);
+          if ((fineUnit * std::conj(coarse)).real() < .55f)
+            continue;
+          auto delta = [&](Z a) {
+            float m = std::abs(a);
+            return m > 0 ? std::abs(coarse - a / m) : 0.f;
+          };
+          float slope =
+              std::max(delta(filtered[i - 1]), delta(filtered[i - w]));
+          float mix = .65f * std::clamp((slope - .18f) * 1.5f, 0.f, 1.f) *
+                      std::clamp((d.coherence[i] - .3f) * 3.f, 0.f, 1.f);
+          weight[i] = mix;
+          filtered[i] = (1.f - mix) * coarse + mix * fineUnit;
+        }
+      }
       std::vector<float> phase(w * h, -9999);
       std::vector<float> original(w * h);
       bool accelerated = angles && angles(raw.data(), original.data(), w * h) &&
@@ -158,6 +195,12 @@ Stats run(QSize size, double alpha, int patch, bool preserve, double threshold,
                                               w * sizeof(*ptr)) == CE_None,
                "滤波结果写入失败");
       };
+      if (scale) {
+        write(scale, weight, GDT_Float32);
+        for (int j = y - r.y(); j < y - r.y() + core.height(); ++j)
+          for (int i = x - r.x(); i < x - r.x() + core.width(); ++i)
+            fineSum += std::max(0.f, weight[j * w + i]);
+      }
       write(dst, phase, GDT_Float32);
       if (co)
         write(co, d.coherence, GDT_Float32);
@@ -176,6 +219,11 @@ Stats run(QSize size, double alpha, int patch, bool preserve, double threshold,
                  {"commonPixels", common},
                  {"commonCells", cells}};
 
+  if (scale) {
+    finish(scale);
+    qa["fineWindow"] = patch / 2;
+    qa["meanFineWeight"] = fineSum / common;
+  }
   if (common)
     qa["wrappedChangeRmseRad"] = std::sqrt(change / common);
   if (edges) {

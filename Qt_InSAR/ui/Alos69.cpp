@@ -53,6 +53,10 @@ bool metadata(QTreeWidget *tree, QString path) {
   }
   auto report = stage::read(QFileInfo(path).dir().filePath("report.json"));
   auto ml = report["multilookQuality"].toObject();
+  if (ml.contains("slopeCorrected")) {
+    add("趋势补偿像元", QString::number(ml["slopeCorrected"].toInt()));
+    add("补偿后新增候选", QString::number(ml["thresholdCrossings"].toInt()));
+  }
   if (ml.contains("meanCoherence")) {
     add("多视平均相干性",
         QString::number(ml["meanCoherence"].toDouble(), 'f', 4));
@@ -67,7 +71,9 @@ bool metadata(QTreeWidget *tree, QString path) {
     add("可靠域代价阈值", QString::number(report["componentCost"].toInt()));
   if (report.contains("slowestSolve")) {
     auto slow = report["slowestSolve"].toObject();
-    add("最慢块 / 中位耗时比",
+    if (slow.contains("taskIndex"))
+      add("最慢任务编号", QString::number(slow["taskIndex"].toInt()));
+    add("最慢父块位置 / 中位耗时比",
         QString("R%1 C%2 · %3 s / %4 倍")
             .arg(slow["row"].toInt())
             .arg(slow["column"].toInt())
@@ -83,6 +89,11 @@ bool metadata(QTreeWidget *tree, QString path) {
             .arg(scopeQA["residuesBefore"].toInt())
             .arg(scopeQA["residues"].toInt()));
   auto fq = report["filterQuality"].toObject();
+  if (fq.contains("fineWindow"))
+    add("细尺度边长 / 平均权重",
+        QString("%1 / %2")
+            .arg(fq["fineWindow"].toInt())
+            .arg(fq["meanFineWeight"].toDouble(), 0, 'f', 3));
   if (fq.contains("residuesBefore"))
     add("滤波前后残差点", QString("%1 → %2")
                               .arg(fq["residuesBefore"].toInt())
@@ -95,7 +106,13 @@ bool metadata(QTreeWidget *tree, QString path) {
     add("小域剔除像元", QString::number(report["smallCoreRemoved"].toInt()));
     add("其他排除像元",
         QString::number(report["unclassifiedExcludedCore"].toInt()));
-    if (report.contains("extraTileRows"))
+    if (report.contains("splitParentCount"))
+      add("二维细分父块数",
+          QString::number(report["splitParentCount"].toInt()));
+    if (report.contains("recoveredCore"))
+      add("可靠域邻域补充", QString::number(report["recoveredCore"].toInt()));
+    if (report.contains("extraTileRows") &&
+        !report.contains("splitParentCount"))
       add("困难区加密行数", QString::number(report["extraTileRows"].toInt()));
     if (!report["exclusionCountsMatch"].toBool())
       add("统计警告", "排除原因合计不一致");
@@ -273,6 +290,14 @@ QString open(QWidget *owner, bool process) {
     l.addRow("辅减主 Δ列 Δ行", &seed);
     QCheckBox adaptiveFilter("按局部相干性调节 Goldstein 强度"),
         powerCoherence("多视采用双景功率归一化（缺功率时从主景重建）");
+    QCheckBox terrainSlope("双景功率多视时补偿条纹趋势"),
+        multi("自适应模式融合双尺度（FFT ≥16）");
+    terrainSlope.setChecked(true);
+    multi.setChecked(true);
+    auto scales = new QHBoxLayout;
+    scales->addWidget(&terrainSlope);
+    scales->addWidget(&multi);
+    l.addRow(scales);
     adaptiveFilter.setChecked(true);
     powerCoherence.setChecked(true);
     l.addRow(&adaptiveFilter);
@@ -348,6 +373,8 @@ QString open(QWidget *owner, bool process) {
       rx.setEnabled(!t || t == 4);
       ay.setEnabled(!t || t == 4);
       gridMode.setEnabled(t == 1);
+      terrainSlope.setEnabled(t == 1);
+      multi.setEnabled(t == 1);
       adaptiveFilter.setEnabled(t == 1);
       powerCoherence.setEnabled(t == 1);
       alpha.setEnabled(t == 1);
@@ -438,6 +465,8 @@ QString open(QWidget *owner, bool process) {
       j.dem = dem->isEnabled() ? dem->text().trimmed() : QString();
       j.manual = j.task == 1 && manual.isChecked();
       j.height = height.value();
+      j.terrainSlope = terrainSlope.isChecked();
+      j.multi = multi.isChecked();
       j.adaptiveFilter = adaptiveFilter.isChecked();
       j.strictPower = true;
       j.componentCost = cost.currentText().toInt();

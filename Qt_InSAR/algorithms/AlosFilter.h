@@ -53,7 +53,7 @@ inline QJsonObject filter(QString phase, QString coherence, QString outDir,
                           double alpha, int patch, std::atomic_bool &cancel,
                           std::function<void(int)> progress,
                           bool adaptive = false,
-                          double diagnosticThreshold = .3) {
+                          double diagnosticThreshold = .3, bool multi = true) {
   using detail::ensure;
   auto tick = [&](int n) {
     if (progress)
@@ -88,10 +88,14 @@ inline QJsonObject filter(QString phase, QString coherence, QString outDir,
             d.raw[i] = std::polar(1.f, ph[i]);
         return d;
       },
-      [&](int n) { tick(n * 99 / 100); }, 1024, adaptive);
+      [&](int n) { tick(n * 99 / 100); }, 1024, adaptive, multi);
   int kept = stats.quality["commonPixels"].toInt();
   tick(99);
   QDir d(outDir);
+  if (stats.quality.contains("fineWindow"))
+    ensure(QFile::rename(temp.filePath("fine_weight.tif"),
+                         d.filePath("fine_weight.tif")),
+           "细尺度诊断写入失败");
   detail::publish(temp.filePath(a), temp.filePath(b), d.absoluteFilePath(a),
                   d.absoluteFilePath(b));
   return {{"phase", d.absoluteFilePath(a)},
@@ -162,6 +166,7 @@ inline QJsonObject unwrap(QString phase, QString coherence, QString outDir,
   o.maxComponents = maxRegions;
   ensure(componentCost >= 200 && componentCost <= 400, "可靠域代价参数无效");
   o.componentCost = componentCost;
+  o.refineDomain = true;
   QElapsedTimer sampling;
   sampling.start();
   const bool automatic = tile == 0;
@@ -175,8 +180,7 @@ inline QJsonObject unwrap(QString phase, QString coherence, QString outDir,
   QJsonObject report;
   QJsonObject plan{{"extraTileRows", 0}, {"componentCost", componentCost}};
   QJsonArray probes;
-  // Split dense rows as a whole so the four-neighbour overlap graph stays
-  // rectangular.
+  // Probe each parent independently, retaining large easy cores.
   int w = p->GetRasterXSize(), h = p->GetRasterYSize();
   if (automatic && workerBudget >= 4 && tile >= 768 && halo <= tile / 4) {
     int nx = (w + tile - 1) / tile, ny = (h + tile - 1) / tile;
@@ -188,7 +192,7 @@ inline QJsonObject unwrap(QString phase, QString coherence, QString outDir,
         int top = int(qint64(row) * h / ny),
             end = int(qint64(row + 1) * h / ny);
         double worst = 0;
-        bool split = false;
+
         for (int col = 0; col < nx; ++col) {
           ensure(!cancel && (!compute::current || !compute::current->cancel),
                  "已取消");
@@ -208,7 +212,9 @@ inline QJsonObject unwrap(QString phase, QString coherence, QString outDir,
             residues += s["residues"].toInt();
           }
           bool hard = difficult(pixels, cells, residues);
-          split |= hard;
+          if (hard && right - x >= std::max(512, 4 * halo) &&
+              nx * ny + 3 * (int(o.splitParents.size()) + 1) <= 4096)
+            o.splitParents.push_back(row * nx + col);
           probes.append(QJsonObject{{"row", row + 1},
                                     {"column", col + 1},
                                     {"pixels", pixels},
@@ -219,12 +225,9 @@ inline QJsonObject unwrap(QString phase, QString coherence, QString outDir,
             worst = std::max(worst, double(residues) / cells);
         }
         samples.append(worst);
-        if (split)
-          o.rowCuts.push_back(top + (end - top) / 2);
-        o.rowCuts.push_back(end);
       }
       plan["sampledRowMaxResidueDensity"] = samples;
-      plan["extraTileRows"] = int(o.rowCuts.size()) - ny;
+      plan["splitParentCount"] = int(o.splitParents.size());
     }
   }
   auto sampleMs = sampling.elapsed();

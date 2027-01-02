@@ -229,7 +229,30 @@ static QString one(const Options& o,const std::atomic_bool& stop,bool radar=fals
     unwrap::Result r;
     if(!production)forest=p;
     if(!production)r=unwrap::solve(forest,c,grid.w,grid.h,100,[&](int){check();});
+    std::vector<unsigned char> added;
     if(production){
+        if(o.refineDomain && o.absoluteComponents && o.componentStats){
+            // Single pass over original solver labels. Never join different islands.
+            added.resize(n);
+            QHash<unsigned,int> support;
+            for(int k=0;k<n;++k)if(use[k]&&cc[k])++support[cc[k]];
+            int recovered=0;
+            for(int k=grid.w+1;k<n-grid.w-1;++k){
+                if(k%grid.w==0||k%grid.w==grid.w-1||!use[k]||cc[k]||c[k]<.4||
+                   std::abs(std::remainder(double(sn[k])-p[k],6.283185307179586))>.001)continue;
+                unsigned id=0;int votes=0;bool reject=false;
+                for(int j:{k-1,k+1,k-grid.w,k+grid.w}){
+                    if(!use[j]||!cc[j]||added[j])continue;
+                    if((id&&id!=cc[j])||std::abs(sn[k]-sn[j])>1.2){reject=true;break;}
+                    id=cc[j];++votes;
+                }
+                if(!reject && votes>=3 && support.value(id)>=o.minimumPixels){
+                    added[k]=1;cc[k]=id;
+                    recovered+=o.ownedCore.contains(k%grid.w,k/grid.w);
+                }
+            }
+            (*o.componentStats)["recoveredCore"]=recovered;
+        }
         QHash<unsigned,int> sizes;
         for(int i=0;i<n;++i)if(use[i]&&cc[i])++sizes[cc[i]];
         if(o.componentStats){
@@ -322,6 +345,8 @@ static QString one(const Options& o,const std::atomic_bool& stop,bool radar=fals
         if(cc[i])ids.insert(cc[i]);
         reason[i]=cc[i]?6:5;
         grade[i]=!cc[i]?1:c[i]>=.8?5:c[i]>=.6?4:c[i]>=.4?3:2;
+        // Internal tile flag, stripped before publishing the coherence grade.
+        if(!added.empty()&&added[i])grade[i]|=128;
         int j=i+grid.w;
         if(i%grid.w==grid.w-1||j>=n||!use[i+1]||!use[j]||!use[j+1])continue;
         constexpr double tau=6.283185307179586;

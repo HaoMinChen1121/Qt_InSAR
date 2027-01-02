@@ -20,7 +20,8 @@ struct Options {
     int minimumPixels=100;
     int maxComponents=256;
     int componentCost=300;
-    std::vector<int> rowCuts;
+    std::vector<int> rowCuts,splitParents;
+    bool refineDomain=false;
     QRect ownedCore;
     QJsonObject *componentStats=nullptr;
     std::function<void(int)> progress;

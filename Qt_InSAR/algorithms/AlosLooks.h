@@ -4,7 +4,8 @@ namespace alos {
 inline void looks(QDir dir, int rx, int ay, std::atomic_bool &stop,
                   QString source = {}, QString coherence = {},
                   QJsonObject *qa = nullptr, bool usePower = false,
-                  QString masterIq = {}, QPoint origin = {}) {
+                  QString masterIq = {}, QPoint origin = {},
+                  bool mountain = false, double threshold = .3) {
   using namespace pair690;
   require(rx >= 1 && rx <= 32 && ay >= 1 && ay <= 32, "多视参数无效");
   auto src =
@@ -54,7 +55,7 @@ inline void looks(QDir dir, int rx, int ay, std::atomic_bool &stop,
     }
     ma.resize(w * ay);
     mb.resize(w * ay);
-    ring.resize(nx * 3);
+    ring.resize(nx * 5);
   }
   std::vector<float> quality(nx), values(w * ay);
   Dataset dst(GetGDALDriverManager()->GetDriverByName("GTiff")->Create(
@@ -66,16 +67,27 @@ inline void looks(QDir dir, int rx, int ay, std::atomic_bool &stop,
   std::vector<float> line(nx);
   qint64 weak = 0, cancelled = 0, kept = 0;
   double coherenceSum = 0;
+  Dataset baseline(nullptr, GDALClose);
+  std::vector<float> uncorrected(nx);
+  int accepted = 0, crossings = 0;
+  if (mountain && usePower) {
+    baseline.reset(GetGDALDriverManager()->GetDriverByName("GTiff")->Create(
+        dir.filePath("coherence_raw.tif").toUtf8(), nx, ny, 1, GDT_Float32,
+        nullptr));
+    require(baseline &&
+                baseline->GetRasterBand(1)->SetNoDataValue(NAN) == CE_None,
+            "创建原相干性失败");
+  }
   auto writePowerRow = [&](int y) {
     for (int x = 0; x < nx; ++x) {
-      quality[x] = NAN;
-      if (!ring[(y % 3) * nx + x].count)
+      uncorrected[x] = quality[x] = NAN;
+      if (!ring[(y % 5) * nx + x].count)
         continue;
       Cell sum;
       int cells = 0;
       for (int yy = std::max(0, y - 1); yy <= std::min(ny - 1, y + 1); ++yy)
         for (int xx = std::max(0, x - 1); xx <= std::min(nx - 1, x + 1); ++xx) {
-          const auto &v = ring[(yy % 3) * nx + xx];
+          const auto &v = ring[(yy % 5) * nx + xx];
           sum.z += v.z;
           sum.a += v.a;
           sum.b += v.b;
@@ -87,9 +99,53 @@ inline void looks(QDir dir, int rx, int ay, std::atomic_bool &stop,
         continue;
       quality[x] =
           float(std::min(1., std::abs(sum.z) / std::sqrt(sum.a * sum.b)));
+      uncorrected[x] = quality[x];
+      // Fit slopes only to the outer perimeter, independently of the central
+      // 3x3.
+      if (baseline && x >= 2 && x + 2 < nx && y >= 2 && y + 2 < ny &&
+          quality[x] >= .15f && quality[x] < .80f) {
+        auto z = [&](int i, int j) {
+          return ring[((y + j) % 5) * nx + x + i].z;
+        };
+        using C = std::complex<double>;
+        C sx{}, sy{};
+        auto unit = [](C a) {
+          double m = std::abs(a);
+          return m > 0 ? a / m : C{};
+        };
+        for (int b : {-2, 2})
+          for (int a = -2; a < 2; ++a) {
+            sx += unit(z(a + 1, b) * std::conj(z(a, b)));
+            sy += unit(z(b, a + 1) * std::conj(z(b, a)));
+          }
+        if (std::min(std::abs(sx), std::abs(sy)) >= 5.6 &&
+            std::hypot(std::arg(sx), std::arg(sy)) > .18) {
+          C u = unit(sx), v = unit(sy), flat{};
+          for (int j = -1; j <= 1; ++j)
+            for (int i = -1; i <= 1; ++i)
+              flat += z(i, j) *
+                      (i < 0   ? u
+                       : i > 0 ? std::conj(u)
+                               : C(1)) *
+                      (j < 0   ? v
+                       : j > 0 ? std::conj(v)
+                               : C(1));
+          double corrected = std::abs(flat) / std::sqrt(sum.a * sum.b);
+          if (corrected > quality[x] + .02) {
+            quality[x] = float(std::min(corrected, double(quality[x]) + .12));
+            ++accepted;
+            crossings += uncorrected[x] < threshold && quality[x] >= threshold;
+          }
+        }
+      }
       ++kept;
       coherenceSum += quality[x];
     }
+    if (baseline)
+      require(baseline->GetRasterBand(1)->RasterIO(
+                  GF_Write, 0, y, nx, 1, uncorrected.data(), nx, 1, GDT_Float32,
+                  0, 0) == CE_None,
+              "原相干性写入失败");
     require(out->GetRasterBand(1)->RasterIO(GF_Write, 0, y, nx, 1,
                                             quality.data(), nx, 1, GDT_Float32,
                                             0, 0) == CE_None,
@@ -152,7 +208,7 @@ inline void looks(QDir dir, int rx, int ay, std::atomic_bool &stop,
         }
       bool reliable = std::abs(sum) > 0 && (!co || 2 * support >= rx * ay);
       if (usePower)
-        ring[(j % 3) * nx + i] = reliable ? Cell{sum, aa, bb, support} : Cell{};
+        ring[(j % 5) * nx + i] = reliable ? Cell{sum, aa, bb, support} : Cell{};
       if (reliable && !usePower) {
         ++kept;
         coherenceSum += mean / support;
@@ -164,8 +220,8 @@ inline void looks(QDir dir, int rx, int ay, std::atomic_bool &stop,
       quality[i] = reliable ? float(mean / support) : NAN;
       line[i] = reliable ? float(std::arg(sum)) : NAN;
     }
-    if (usePower && j > 0)
-      writePowerRow(j - 1);
+    if (usePower && j >= 2)
+      writePowerRow(j - 2);
     if (out && !usePower)
       require(out->GetRasterBand(1)->RasterIO(GF_Write, 0, j, nx, 1,
                                               quality.data(), nx, 1,
@@ -177,13 +233,20 @@ inline void looks(QDir dir, int rx, int ay, std::atomic_bool &stop,
             "多视输出失败");
   }
   if (usePower)
-    writePowerRow(ny - 1);
+    for (int y = std::max(0, ny - 2); y < ny; ++y)
+      writePowerRow(y);
   if (qa && co) {
     *qa = QJsonObject{{"insufficientSupport", double(weak)},
                       {"zeroComplexSum", double(cancelled)},
                       {"validPixels", double(kept)},
                       {"discardedBottomRows", h % ay},
                       {"discardedRightColumns", w % rx}};
+    if (baseline) {
+      (*qa)["slopeCorrected"] = accepted;
+      (*qa)["thresholdCrossings"] = crossings;
+      (*qa)["crossingThreshold"] = threshold;
+      (*qa)["maxGain"] = .12;
+    }
     if (kept)
       (*qa)["meanCoherence"] = coherenceSum / kept;
   }

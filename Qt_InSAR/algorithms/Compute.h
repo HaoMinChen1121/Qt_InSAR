@@ -191,6 +191,7 @@ struct Live {
 
   QMutex mutex;
   QString sensor, stage = "正在准备输入";
+  bool taskGrid=false;
   int w = 0, h = 0, nx = 0, ny = 0;
   QVector<int> cells, steps;
   std::atomic_bool paused{false}, cancel{false}, finished{false};

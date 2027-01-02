@@ -33,6 +33,7 @@ namespace radarPreview {
 using DS=std::unique_ptr<GDALDataset,decltype(&GDALClose)>;
 inline DS read(const QString& f){return DS(static_cast<GDALDataset*>(GDALOpen(f.toUtf8(),GA_ReadOnly)),GDALClose);}
 inline QString legend(QString n){
+if(n=="domain_status.tif")return "0 非候选  1 原始可靠域  2 邻域补充  3 候选排除";
 if(n=="alos_reason.tif")return "0 有效  1 主景无效  2 高程缺失  3 未收敛  4 几何异常  5 辅景越界  6 支撑不足";
 if(n=="slope_risk.tif")return "0 未检出  1 叠掩候选  2 阴影候选";
     if(n.contains("_interp_reason"))return "1 双线性  2 中心无编号  3 越界  4 邻点无效  5 邻点无编号  6 跨域";
@@ -57,7 +58,7 @@ inline NisarStyle nisarStyle(const QFileInfo &info,QJsonObject* entry=nullptr){
         if(n.endsWith("_phase.tif")||n=="wrapped_phase_rad.tif"||n=="filtered_phase.tif")return NisarStyle::Wrapped;
 
         if(n=="conncomp.tif")return NisarStyle::Components;
-        if(n=="coherence.tif")return NisarStyle::Coherence;
+        if(n=="coherence.tif"||n=="coherence_raw.tif")return NisarStyle::Coherence;
     }
     if(n.startsWith("NISAR_")){
         if(n.endsWith("_ifg_filtered_phase.tif"))return NisarStyle::Wrapped;

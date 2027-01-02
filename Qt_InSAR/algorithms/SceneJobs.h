@@ -99,6 +99,10 @@ struct Cache {
                     halo};
     for (int cut : o.rowCuts)
       args.append(cut);
+    args.append("splitParents");
+    args.append(o.refineDomain);
+    for (int i : o.splitParents)
+      args.append(i);
     for (auto path : {o.phase, o.coherence, o.validity, o.water, o.exe}) {
       args.append(path);
       if (path.isEmpty())

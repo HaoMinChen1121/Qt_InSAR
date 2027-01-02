@@ -264,6 +264,7 @@ public:
                          .arg(j.h)
                          .arg(nx)
                          .arg(ny);
+    if(j.taskGrid)header=QString("%1 · %2 · 二维细分 %3 块（按任务编号排列）").arg(j.sensor,j.stage).arg(n);
     lock.unlock();
     title.setText(header);
     bar.setValue(j.percent);

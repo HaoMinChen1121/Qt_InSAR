@@ -240,7 +240,34 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
   const int nx = (w + tile - 1) / tile,
             ny = o.rowCuts.empty() ? (h + tile - 1) / tile
                                    : int(o.rowCuts.size()),
-            n = nx * ny;
+            n = nx * ny + 3 * int(o.splitParents.size());
+  const bool irregular = !o.splitParents.empty();
+  ensure(!irregular || (sensor == "ALOS1" && o.rowCuts.empty()),
+         "非法二维分块");
+  std::vector<QRect> layout;
+  std::vector<int> parent;
+  if (irregular) {
+    int next = 0;
+    for (int i = 0; i < nx * ny; ++i) {
+      int x = i % nx, y = i / nx;
+      bool split =
+          next < int(o.splitParents.size()) && o.splitParents[next] == i;
+      if (split)
+        ++next;
+      int m = split ? 2 : 1;
+      int x0 = qint64(x) * w / nx, y0 = qint64(y) * h / ny;
+      int dx = qint64(x + 1) * w / nx - x0, dy = qint64(y + 1) * h / ny - y0;
+      ensure(dx >= m && dy >= m, "分块过小");
+      for (int v = 0; v < m; v++)
+        for (int u = 0; u < m; u++) {
+          layout.emplace_back(
+              roi.x() + x0 + dx * u / m, roi.y() + y0 + dy * v / m,
+              dx * (u + 1) / m - dx * u / m, dy * (v + 1) / m - dy * v / m);
+          parent.push_back(i);
+        }
+    }
+    ensure(int(layout.size()) == n, "二维分块索引无效");
+  }
   ensure(n <= 4096, "分块过多，请增大分块");
   if (live) {
     QMutexLocker lock(&live->mutex);
@@ -248,7 +275,8 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
     live->w = w;
     live->h = h;
     live->nx = nx;
-    live->ny = ny;
+    live->ny = (n + nx - 1) / nx;
+    live->taskGrid = irregular;
     live->cells.fill(0, n);
     live->steps.fill(0, n);
     live->stage = "校验输入与断点";
@@ -319,6 +347,8 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
   std::vector<Info> info(n);
   sceneJobs::Stats stats;
   auto coreAt = [&](int i) {
+    if (irregular)
+      return layout[i];
     int y = i / nx, x = i % nx;
 
     auto boundary = [](int index, int length, int count) {
@@ -357,9 +387,10 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
     double residues = s["residues"].toDouble();
     double fragmented =
         std::max(0., s["pixels"].toDouble() - s["cells"].toDouble());
-    info[i].cost =
-        (alosReport ? 3. * fragmented : 0.) + s["pixels"].toDouble() +
-        100 * residues * (1 + 50 * residues / std::max(1, s["cells"].toInt()));
+    info[i].cost = (alosReport ? 5. * fragmented : 0.) +
+                   s["pixels"].toDouble() +
+                   (irregular ? 180 : 100) * residues *
+                       (1 + 50 * residues / std::max(1, s["cells"].toInt()));
   }
   std::stable_sort(order.begin(), order.end(),
                    [&](int a, int b) { return info[a].cost > info[b].cost; });
@@ -517,6 +548,19 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
     scopedPixels += scope["pixels"].toInt();
     scopedCells += scope["cells"].toInt();
     scopedResidues += scope["residues"].toInt();
+    if (irregular) {
+      auto a = layout[i];
+      for (int j = 0; j < i; j++) {
+        auto b = layout[j];
+        bool vertical = b.right() + 1 == a.left() && b.top() <= a.bottom() &&
+                        a.top() <= b.bottom();
+        bool horizontal = b.bottom() + 1 == a.top() && b.left() <= a.right() &&
+                          a.left() <= b.right();
+        if (vertical || horizontal)
+          compare(blocks, j, i, graph, edges);
+      }
+      continue;
+    }
     if (x)
       compare(blocks, i - 1, i, graph, edges);
     if (y)
@@ -573,6 +617,12 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
     for (QString key : {"raw_unw_phase", "residue", "rewrap_error"})
       extra.emplace_back(
           key, band(key, key == "raw_unw_phase" ? "phase" : key, GDT_Float32));
+  DS runtime(nullptr, GDALClose), domain(nullptr, GDALClose);
+  int recovered = 0;
+  if (alosReport && o.refineDomain) {
+    runtime = create(out.filePath("tile_runtime.tif"), roi.size(), GDT_Float32);
+    domain = create(out.filePath("domain_status.tif"), roi.size(), GDT_Byte);
+  }
   std::map<int, unsigned> global;
   std::vector<int> areas(1);
   int kept = 0;
@@ -584,7 +634,7 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
     unsigned component = 0;
     float value = 0;
   };
-  std::vector<Boundary> above(w), left(tile);
+  std::vector<Boundary> above(w), left(h);
   int adjacent = 0, separate = 0, jumps = 0;
   double maxStep = 0;
   QJsonArray jumpExamples;
@@ -646,9 +696,9 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
     }
     for (int y = 0; y < r.height(); ++y) {
       if (r.x())
-        inspect(left[y], y * r.width(), r.x(), r.y() + y, false);
+        inspect(left[r.y() + y], y * r.width(), r.x(), r.y() + y, false);
       int last = (y + 1) * r.width() - 1;
-      left[y] = {c[last], p[last]};
+      left[r.y() + y] = {c[last], p[last]};
     }
     io(phase, r, p, GF_Write);
     io(cc, r, c, GF_Write);
@@ -665,6 +715,13 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
                                                                : 5;
       }
     }
+    std::vector<unsigned char> status;
+    if (runtime) {
+      std::vector<float> seconds(
+          c.size(), info[i].reused ? -9999.f : float(info[i].solverMs * .001));
+      io(runtime, r, seconds, GF_Write);
+      status.resize(c.size());
+    }
     auto copy = [&](QString key, DS &d) {
       auto v = b.read(key, b.core, static_cast<unsigned char>(0));
       if (!skippedReason.empty()) {
@@ -672,6 +729,21 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
           v = skippedReason;
         if (key == "reliability")
           std::fill(v.begin(), v.end(), 1);
+      }
+      if (domain && key == "reliability")
+        for (size_t k = 0; k < c.size(); k++) {
+          if (v[k] & 128) {
+            v[k] &= 127;
+            status[k] = 2;
+            ++recovered;
+          } else if (c[k])
+            status[k] = 1;
+        }
+      if (domain && key == "reason") {
+        for (size_t k = 0; k < c.size(); k++)
+          if (v[k] == 5)
+            status[k] = 3;
+        io(domain, r, status, GF_Write);
       }
       if (key == "reason")
         for (auto value : v)
@@ -813,8 +885,11 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
   QJsonArray timing;
   for (int i = 0; i < n; i++)
     timing.append(
-        QJsonObject{{"row", i / nx + 1},
-                    {"column", i % nx + 1},
+        QJsonObject{{"taskIndex", i + 1},
+                    {"coreX", blocks[i].core.x()},
+                    {"coreWidth", blocks[i].core.width()},
+                    {"row", (irregular ? parent[i] : i) / nx + 1},
+                    {"column", (irregular ? parent[i] : i) % nx + 1},
                     {"coreY", blocks[i].core.y()},
                     {"coreHeight", blocks[i].core.height()},
                     {"totalMs", double(info[i].totalMs)},
@@ -830,6 +905,24 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
                     {"excludedCorePixels", info[i].excluded},
                     {"kept", info[i].kept},
                     {"empty", blocks[i].base.isEmpty()}});
+  if (domain) {
+    finish(domain);
+    finish(runtime);
+    qa["recoveredCore"] = recovered;
+    qa["originalKept"] = kept - recovered;
+    qa["domainLegend"] =
+        "0 outside, 1 original, 2 supported single pass, 3 candidate excluded";
+  }
+  double sumSolve = 0;
+  int measuredBlocks = 0;
+  for (auto &v : info)
+    if (!v.reused && v.solverMs > 0) {
+      sumSolve += v.solverMs;
+      ++measuredBlocks;
+    }
+  qa["sumSolveMs"] = sumSolve;
+  qa["timedBlocks"] = measuredBlocks;
+  qa["taskGridOnly"] = irregular;
   qa["tileTiming"] = timing;
   qa["dispatchChanges"] = stats.decisions;
   qa["workerLimit"] = stats.allowed;

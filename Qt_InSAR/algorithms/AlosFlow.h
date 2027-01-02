@@ -13,6 +13,7 @@ struct Job {
   QString a, b, parent, dem, pol = "HH";
   QRect roi;
   int componentCost = 300;
+  bool terrainSlope = true, multi = true;
   bool strictPower = false;
   bool adaptiveFilter = true, powerCoherence = true;
   int filterGrid = 0; // 0 inherit IFG looks, 1 native, 2 1x5, 3 2x10
@@ -264,14 +265,20 @@ inline QString run(Job j, std::atomic_bool &stop,
             alos::looks(QDir(work->path()), rx, ay, stop,
                         local(j.a, "wrapped_complex.tif"), c, &looksQuality,
                         power, masterIq,
-                        QPoint(m["col"].toInt(), m["row"].toInt()));
+                        QPoint(m["col"].toInt(), m["row"].toInt()),
+                        j.terrainSlope, j.threshold);
+            if (power && j.terrainSlope)
+              ensure(QFile::rename(work->filePath("coherence_raw.tif"),
+                                   tmp.filePath("coherence_raw.tif")),
+                     "原相干性发布失败");
             p = work->filePath("ml_phase.tif");
             c = work->filePath("ml_coherence.tif");
           }
           m["gridRangeLooks"] = rx;
           m["gridAzLooks"] = ay;
           report = alosproc::filter(p, c, tmp.path(), j.alpha, j.patch, stop,
-                                    progress, j.adaptiveFilter, j.threshold);
+                                    progress, j.adaptiveFilter, j.threshold,
+                                    j.multi);
           if (!looksQuality.isEmpty())
             report["multilookQuality"] = looksQuality;
           m["width"] = report["width"];
@@ -285,7 +292,10 @@ inline QString run(Job j, std::atomic_bool &stop,
           report["localCarrierEnabled"] = j.adaptiveFilter && j.alpha > 0;
           report["powerFallback"] = j.powerCoherence && rx * ay > 1 && !power;
           report["coherenceSource"] =
-              power ? "normalized complex IFG / SLC powers, 3x3 multilook cells"
+              power && j.terrainSlope ? "normalized IFG powers, 3x3 with "
+                                        "independent 5x5 perimeter slope"
+              : power
+                  ? "normalized complex IFG / SLC powers, 3x3 multilook cells"
               : rx * ay > 1
                   ? "mean of native 7x7 coherence over valid complex samples"
                   : "native";
@@ -323,9 +333,18 @@ inline QString run(Job j, std::atomic_bool &stop,
         add(report["components"].toString(), "components", "连通域", "ID");
         add("unw_mask.tif", "mask", "掩膜", "ID");
         add("unw_reliability.tif", "grade", "可靠等级", "ID");
+        add("domain_status.tif", "domainStatus", "可靠域来源 1原始 2补充 3排除",
+            "ID");
+        add("tile_runtime.tif", "runtime", "分块求解耗时", "s");
         add("unw_reason.tif", "reason", "排除原因", "ID");
       } else
         add(report["coherence"].toString(), "coherence", "相干性", "1");
+      if (j.task == 2) {
+        if (dir.exists("coherence_raw.tif"))
+          add("coherence_raw.tif", "rawCoherence", "补偿前相干性", "1");
+        if (dir.exists("fine_weight.tif"))
+          add("fine_weight.tif", "fineWeight", "细尺度滤波权重", "1");
+      }
       if (j.task == 1) {
         add("raw_phase.tif", "raw", "原始干涉相位", "rad");
         if (!j.manual)
