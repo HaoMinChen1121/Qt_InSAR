@@ -4,7 +4,7 @@
 // CEOS DSSR + platform-position record + IMG descriptor and first line.
 // Field offsets are 0-based per ISCE2 components/isceobj/Sensor/db/alos/*.xml.
 // Unverified native Doppler or processor timing biases require GCP validation.
-#include "sensors/Sentinel1/TOPS/TopsGeometry.h"
+#include "algorithms/Geometry/TopsGeometry.h"
 #include <QDateTime>
 #include <QFile>
 #include <QFileInfo>

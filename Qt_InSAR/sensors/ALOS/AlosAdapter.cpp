@@ -14,8 +14,7 @@ QString AlosAdapter::process(const Request &j, Control &ctl, Progress tick) {
     los::Options o;
     o.input = j.input;
     o.output = j.output;
-    o.roi = j.roi();
-    o.grade = j.options["grade"].toInt(2);
+    los::applyOptions(o, j.options);
     o.obs = root["observation"].toObject();
     check(!o.obs.isEmpty(), "缺少双景观测信息或差分相位，无法计算 LOS");
     return los::run(o, [&](int n) { tick(n, j.key); return !ctl.stop.load(); });

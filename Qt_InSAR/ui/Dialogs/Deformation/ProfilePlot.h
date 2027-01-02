@@ -1,5 +1,5 @@
 #pragma once
-#include "core/Utilities/ProfileStats.h"
+#include "services/Deformation/ProfileStats.h"
 #include <QPainter>
 #include <QMouseEvent>
 #include <QWidget>

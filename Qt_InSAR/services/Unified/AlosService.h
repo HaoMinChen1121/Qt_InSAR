@@ -4,13 +4,22 @@
 #include "core/Compute/Compute.h"
 
 namespace pipeline7 {
-// Manual seed, ROI scope and product selection are caller-owned. Applying
-// a partial option set never resets them. Preserve RC3.1 workflow defaults.
+// Absent interactive options preserve caller-owned geometry. A queued job
+// starts with the legacy full-scene default if no window is supplied.
 inline void applyAlosOptions(alosflow::Job &job, const QJsonObject &v) {
   const auto defaults = parameters::defaultsFor("ALOS1/");
   auto option = [&](const QString &key) {
     return v.contains(key) ? v.value(key) : defaults.value(key);
   };
+  if (v.contains("seed")) {
+    const auto seed = v["seed"].toArray();
+    job.manual = seed.size() == 2;
+    job.seed = job.manual ? QPoint(seed.at(0).toInt(), seed.at(1).toInt()) : QPoint();
+  }
+  if (v.contains("roi") || v.contains("center")) {
+    job.roi = parameters::region(v["roi"]);
+    job.fullScene = job.roi.isEmpty() && !v["center"].toBool();
+  }
   job.dem = v["dem"].toString();
   job.geoid = v["geoid"].toString();
   job.qualityBands = option("qualityBands").toBool();

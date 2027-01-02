@@ -520,8 +520,7 @@ QString open(QWidget *owner, bool process) {
       j.b = b->text().trimmed();
       j.parent = out->text().trimmed();
       j.pol = pol.currentText();
-      j.manual = j.task == 1 && manual.isChecked();
-      pipeline7::applyAlosOptions(j, {
+      QJsonObject options{
           {"dem", dem->isEnabled() ? dem->text().trimmed() : QString()},
           {"geoid", geoid->isEnabled() ? geoid->text().trimmed() : QString()},
           {"grid", gridMode.currentIndex()}, {"range", rx.value()}, {"azimuth", ay.value()},
@@ -533,31 +532,31 @@ QString open(QWidget *owner, bool process) {
           {"looks", looks.value()}, {"minArea", area.currentText().toInt()},
           {"autoLooks", autoLooks.isChecked()}, {"workers", workers.currentData().toInt()},
           {"tile", tile.currentData().toInt()}, {"halo", halo.currentText().toInt()},
-          {"maxRegions", limit.currentText().toInt()}});
-      if (j.task == 3 && j.tile && j.halo > j.tile / 4) {
-        QMessageBox::warning(&d, "解缠",
-                             "单侧重叠不能超过解缠块边长的四分之一。");
-        return;
-      }
+          {"maxRegions", limit.currentText().toInt()}};
       if (j.task == 1) {
-        j.fullScene = scope.currentIndex() == 1;
-        j.roi = {};
+        options["center"] = scope.currentIndex() == 0;
         if (scope.currentIndex() == 2) {
           auto v = parse(roi.text(), 4);
           if (v.isEmpty() || v[2] < 128 || v[3] < 128) {
             QMessageBox::warning(&d, "选区", "请输入列 行 宽 高，边长至少 128");
             return;
           }
-          j.roi = QRect(v[0], v[1], v[2], v[3]);
+          options["roi"] = QJsonArray{v[0], v[1], v[2], v[3]};
         }
-        if (j.manual) {
+        if (manual.isChecked()) {
           auto v = parse(seed.text(), 2);
           if (v.isEmpty()) {
             QMessageBox::warning(&d, "偏移", "请输入两个整数");
             return;
           }
-          j.seed = QPoint(v[0], v[1]);
+          options["seed"] = QJsonArray{v[0], v[1]};
         }
+      }
+      pipeline7::applyAlosOptions(j, options);
+      if (j.task == 3 && j.tile && j.halo > j.tile / 4) {
+        QMessageBox::warning(&d, "解缠",
+                             "单侧重叠不能超过解缠块边长的四分之一。");
+        return;
       }
       d.accept();
     });

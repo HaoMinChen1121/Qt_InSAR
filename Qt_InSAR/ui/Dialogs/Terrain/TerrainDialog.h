@@ -1,6 +1,6 @@
 #include "io/Terrain/TerrainProfileStore.h"
 #pragma once
-#include "algorithms/Terrain/TerrainGrid.h"
+#include "io/Terrain/TerrainGrid.h"
 #include "ui/Dialogs/Terrain/TerrainProductNode.h"
 #include "ui/Dialogs/Terrain/GridReview.h"
 #include "ui/Dialogs/Terrain/GeoidLibrary.h"

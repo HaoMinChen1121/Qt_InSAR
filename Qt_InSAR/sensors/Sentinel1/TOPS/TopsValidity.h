@@ -1,6 +1,6 @@
 #pragma once
 #include "io/SAFE/SlcAnnotation.h"
-#include "sensors/Sentinel1/TOPS/TopsMath.h"
+#include "algorithms/Registration/TopsMath.h"
 
 namespace tops {
 // Inclusive safe bounds for floor(sourceX) at each floor(sourceY).

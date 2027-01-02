@@ -1,16 +1,16 @@
 #include "services/Registration/strategy/PipelineBuilder.h"
 
-#include "algorithms/Registration/steps/DataReader.h"
-#include "algorithms/Registration/steps/TOPSARDeramp.h"
-#include "algorithms/Registration/steps/BurstMatcher.h"
-#include "algorithms/Registration/steps/OrbitInitializer.h"
-#include "algorithms/Registration/steps/CoarseCorrelator.h"
-#include "algorithms/Registration/steps/OffsetExtractor.h"
-#include "algorithms/Registration/steps/FineCorrelator.h"
-#include "algorithms/Registration/steps/PolynomialFitter.h"
-#include "algorithms/Registration/steps/EsdCorrector.h"
-#include "algorithms/Registration/steps/SincResampler.h"
-#include "algorithms/Registration/steps/QualityEvaluator.h"
+#include "services/Registration/steps/DataReader.h"
+#include "services/Registration/steps/TOPSARDeramp.h"
+#include "services/Registration/steps/BurstMatcher.h"
+#include "services/Registration/steps/OrbitInitializer.h"
+#include "services/Registration/steps/CoarseCorrelator.h"
+#include "services/Registration/steps/OffsetExtractor.h"
+#include "services/Registration/steps/FineCorrelator.h"
+#include "services/Registration/steps/PolynomialFitter.h"
+#include "services/Registration/steps/EsdCorrector.h"
+#include "services/Registration/steps/SincResampler.h"
+#include "services/Registration/steps/QualityEvaluator.h"
 
 QVector<IRegStep*> buildPipelineSteps(const RegistrationStrategy& strat)
 {

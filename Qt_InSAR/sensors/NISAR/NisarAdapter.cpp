@@ -11,11 +11,11 @@ QString NisarAdapter::process(const Request &j, Control &ctl, Progress tick) {
     if (j.step() == "los") {
       nisar68::Reader input(j.input);
       check(input.kind == "RUNW" || input.kind == "GUNW", "LOS 需要 RUNW 或 GUNW");
-      auto r = j.roi();
-      region = QString("%1 %2 %3 %4").arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height());
+      region = parameters::referenceText(v);
+      check(!v.contains("dem") || input.kind == "GUNW", "诊断 DEM 仅适用于 GUNW");
     }
     const NisarJob job{1, j.input, {}, j.output, v["frequency"].toString(), j.pol,
-                       v["threshold"].toDouble(.3), v["sign"].toInt(), region, {}, {}};
+                       v["threshold"].toDouble(.3), v["sign"].toInt(), region, {}, v["dem"].toString()};
     return runNisar(job).value("qsar").toString();
   }
   auto product = platform7::readProduct(j.input);
@@ -24,8 +24,6 @@ QString NisarAdapter::process(const Request &j, Control &ctl, Progress tick) {
   if (j.step() == "filter") {
     check(product.type == "NISAR_RIFG", "需要 NISAR RIFG");
     auto p = radar::filterParams(j);
-    p.rifgWindow = j.roi();
-    p.rifgAmplitude = v["amplitude"].toBool();
     check(p.rifgWindow.width() >= p.goldsteinWindowSize &&
               p.rifgWindow.height() >= p.goldsteinWindowSize &&
               qint64(p.rifgWindow.width()) * p.rifgWindow.height() <= 100000000,
@@ -36,7 +34,7 @@ QString NisarAdapter::process(const Request &j, Control &ctl, Progress tick) {
   auto p = radar::unwrapParams(j, product, size);
   check(!nisar14::info(j.input).isEmpty() && !size.isEmpty(),
         "缺少 NISAR 网格");
-  p.nisarWindow = QRect(QPoint(), size);
+  p.nisarWindow = v.contains("roi") ? j.roi() : QRect(QPoint(), size);
   p.filterHistory = "NISAR RIFG · 复用滤波相位";
   return radar::unwrap(p, ctl, tick);
 }

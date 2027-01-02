@@ -3,26 +3,11 @@
 
 #include "core/Utilities/ComplexSoA.h"
 #include "core/Utilities/SimdMath.h"
-#include <QCoreApplication>
-#include <QDebug>
-#include <QFile>
-#include <QMutex>
-#include <QTextStream>
+#include "core/Logging/SincTrace.h"
 #include <QVector>
 #include <QtGlobal>
 #include <cmath>
 
-// 复用 SimdMath.h 中的 simdPathLog (inline, 定义在SimdMath.h)
-// 这里可以直接用 qDebug+文件写入
-namespace { inline void corePathLog(const QString& msg) {
-    qDebug() << msg;
-    static QMutex m; QMutexLocker lock(&m);
-    QString path = QCoreApplication::applicationDirPath() + "/profile_sinc.txt";
-    QFile f(path);
-    if (f.open(QIODevice::Append | QIODevice::WriteOnly)) {
-        QTextStream ts(&f); ts << msg << "\n";
-    }
-}}
 #include <algorithm>
 
 namespace sar {

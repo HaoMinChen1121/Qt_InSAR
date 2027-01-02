@@ -39,15 +39,14 @@ QString sentinel(const Request &j, Control &ctl, Progress tick) {
   auto dem = j.options["dem"].toString();
   if (j.key == "S1/register") {
     RegistrationParams params;
-    params.useAutomaticIwRegistration();
+    parameters::registration(params, j.options);
     params.productMode = ProductMode::TOPS_IW;
     params.masterProductPath = j.input;
     params.slaveProductPath = j.secondary;
     params.masterDisplayName = QFileInfo(j.input).completeBaseName();
     params.slaveDisplayName = QFileInfo(j.secondary).completeBaseName();
     params.outputDir = j.output;
-    params.demPath =
-        dem.isEmpty() ? qEnvironmentVariable("INSAR_TERRAIN_DEM") : dem;
+    if (dem.isEmpty()) params.demPath = qEnvironmentVariable("INSAR_TERRAIN_DEM");
     loadTerrain(params.demPath, params.terrainProfile);
     return callService<RegistrationServiceImpl>(params, ctl, tick);
   }
@@ -60,7 +59,7 @@ QString sentinel(const Request &j, Control &ctl, Progress tick) {
     params.slaveProductDisplay = reg.nativeFields["sourceSlave"].toString(
         QFileInfo(j.secondary).completeBaseName());
     params.outputDir = j.output;
-    parameters::multilook(params, j.options);
+    parameters::interferogram(params, j.options);
     params.enableDifferential = j.key == "S1/diff_ifg";
     params.demPath = dem;
     loadTerrain(dem, params.terrainProfile);
@@ -90,8 +89,7 @@ QString sentinel(const Request &j, Control &ctl, Progress tick) {
     los::Options params;
     params.input = j.input;
     params.output = j.output;
-    params.roi = j.roi();
-    params.grade = j.options["grade"].toInt(params.grade);
+    los::applyOptions(params, j.options);
     params.obs = los::observation(j.input);
     // Never synthesize a physical convention for a legacy product.
     los::factor(params.obs);

@@ -1,4 +1,5 @@
 #pragma once
+#include "domain/params/ProcessingParameters.h"
 #include "sensors/NISAR/NisarFiltered.h"
 #include "sensors/NISAR/RifgInput.h"
 #include "domain/params/FilterParams.h"
@@ -77,11 +78,10 @@ inline bool choose(QWidget *parent, QString path, FilterParams &filter,
       if (reuse)
         p.nisarWindow = r;
       else {
-        filter.rifgAmplitude = amp.currentIndex() == 1;
+        parameters::filter(filter, {{"amplitude", amp.currentIndex() == 1}, {"roi", parameters::box(r)}});
         stage::ensure(!filter.rifgAmplitude ||
                           QFileInfo(path).dir().exists("wrapped_complex.tif"),
                       "请用新版从 RIFG H5 重新提取复数数据");
-        filter.rifgWindow = r;
         if (!water.text().trimmed().isEmpty()) {
           filter.looksWindow = rifg::window(water.text(), QSize(w, h), true, 1);
           stage::ensure(r.contains(filter.looksWindow), "估计区须在滤波范围内");

@@ -1,5 +1,5 @@
 #include "algorithms/Interferometry/BaselineEstimator.h"
-#include "sensors/Sentinel1/TOPS/TopsGeometry.h"
+#include "algorithms/Geometry/TopsGeometry.h"
 #include <QtMath>
 #include <QDebug>
 #include <algorithm>

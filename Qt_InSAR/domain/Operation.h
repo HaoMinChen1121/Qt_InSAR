@@ -4,6 +4,10 @@
 #include <QStringList>
 
 namespace pipeline7 {
+inline QStringList mapLosFields() {
+  return {"referenceMode", "roi", "areas", "grade", "limit", "coherenceFile",
+          "dem", "delayFile", "asfPhase", "asfLos"};
+}
 struct Request;
 using compute::Control;
 using compute::Progress;

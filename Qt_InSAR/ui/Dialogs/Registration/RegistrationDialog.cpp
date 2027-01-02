@@ -1,4 +1,5 @@
 #include "ui/Dialogs/Registration/RegistrationDialog.h"
+#include "domain/params/ProcessingParameters.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QFormLayout>
@@ -156,12 +157,11 @@ void RegistrationDialog::setParams(const RegistrationParams& p)
 RegistrationParams RegistrationDialog::params() const
 {
     RegistrationParams p = mMetaHolder;
-    p.useAutomaticIwRegistration();
+    parameters::registration(p, {{"prefix", mOutputPrefix->text()},
+                                  {"dem", mDemPath->text().trimmed()}});
     p.masterPath = mMasterPath->text();
     p.slavePath = mSlavePath->text();
-    p.demPath = mDemPath->text().trimmed();
     p.outputDir = mOutputDir->text();
-    p.outputPrefix = mOutputPrefix->text();
 
     return p;
 }

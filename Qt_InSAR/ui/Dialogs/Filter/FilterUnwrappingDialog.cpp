@@ -55,8 +55,8 @@ void FilterUnwrappingDialog::setUnwrappingParams(const UnwrappingParams& p){
 UnwrappingParams FilterUnwrappingDialog::unwrappingParams() const{
     auto p=params;
     parameters::unwrap(p, {{"looks",looks->value()},{"threshold",coherence->value()},
-        {"minArea",minimum->value()},{"mcf",mcf->isChecked()},{"diagnostics",diagnostics->isChecked()}});
-    p.concentrationThreshold=concentration->value();
-    p.maskPath=mask->text().trimmed();p.outputDir=output->text().trimmed();
+        {"minArea",minimum->value()},{"mcf",mcf->isChecked()},{"diagnostics",diagnostics->isChecked()},
+        {"mask",mask->text().trimmed()},{"concentration",concentration->value()}});
+    p.outputDir=output->text().trimmed();
     return p;
 }

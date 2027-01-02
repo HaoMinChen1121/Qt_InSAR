@@ -1,7 +1,7 @@
 #include "io/Terrain/TerrainProfileStore.h"
 #pragma once
 #include "ui/Dialogs/Terrain/TerrainDialog.h"
-#include "algorithms/Terrain/VerticalExport.h"
+#include "services/Terrain/VerticalExport.h"
 #include <QCheckBox>
 #include <QEventLoop>
 

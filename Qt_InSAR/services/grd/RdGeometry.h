@@ -1,8 +1,8 @@
 #pragma once
 #include "services/grd/BackscatterProduct.h"
-#include "sensors/Sentinel1/TOPS/TopsGeometry.h"
+#include "algorithms/Geometry/TopsGeometry.h"
 #include "domain/spatial/UtmFootprint.h"
-#include "algorithms/Terrain/TerrainGrid.h"
+#include "io/Terrain/TerrainGrid.h"
 #include <QDateTime>
 #include <algorithm>
 

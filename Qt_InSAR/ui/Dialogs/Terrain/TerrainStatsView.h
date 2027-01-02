@@ -1,5 +1,5 @@
 #pragma once
-#include "algorithms/Terrain/TerrainStatistics.h"
+#include "io/Terrain/TerrainStatistics.h"
 #include <QCache>
 #include <QSignalBlocker>
 #include <QPainter>

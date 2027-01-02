@@ -2,7 +2,7 @@
 #include "products/ProductDirectory.h"
 #include "sensors/NISAR/RifgBaseline.h"
 #include "sensors/NISAR/RifgInput.h"
-#include "algorithms/Filtering/SceneFilter.h"
+#include "services/Filtering/SceneFilter.h"
 #include "products/Stage.h"
 
 #include "algorithms/Filtering/GoldsteinFilter.h"

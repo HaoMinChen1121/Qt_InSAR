@@ -1,4 +1,5 @@
 #pragma once
+#include "domain/params/RegionOptions.h"
 #include "io/HDF5/NisarReader.h"
 #include <QJsonArray>
 #include <QRect>
@@ -13,47 +14,7 @@
 namespace nisar68 {
 namespace ref12 {
 constexpr double tau = 6.283185307179586;
-struct Request {
-  QString mode = "input";
-  int label = 0;
-  QVector<QRect> boxes;
-  Request(QString text) {
-    text = text.simplified().toLower();
-    if (text.isEmpty())
-      return;
-    if (text == "auto" || text == "all") {
-      mode = text;
-      return;
-    }
-    auto number = [](QString s) {
-      bool ok = false;
-      int n = s.toInt(&ok);
-      Reader::require(ok && n >= 0 && n < 100000000, "参考区参数须为非负整数");
-      return n;
-    };
-    if (text.startsWith("cc ")) {
-      mode = "cc";
-      label = number(text.mid(3));
-      Reader::require(label > 0 && label < 65535,
-                      "连通域编号须在 1–65534 之间");
-      return;
-    }
-    for (auto box : text.split(';')) {
-      auto parts = box.simplified().split(' ');
-      Reader::require(
-          (parts.size() == 2 || parts.size() == 4) && boxes.size() < 64,
-          "参考区请输入列 行 [宽 高]，多个区域用英文分号分隔，最多64区");
-      QRect b(number(parts[0]), number(parts[1]),
-              parts.size() == 4 ? number(parts[2]) : 1,
-              parts.size() == 4 ? number(parts[3]) : 1);
-      Reader::require(b.isValid(), "参考区宽高须大于零");
-      boxes << b;
-    }
-    mode = boxes.size() > 1                 ? "union"
-           : boxes[0].size() == QSize(1, 1) ? "point"
-                                            : "rectangle";
-  }
-};
+using Request = parameters::NisarReference;
 inline QJsonArray boxArray(QRect r) {
   return {r.x(), r.y(), r.width(), r.height()};
 }

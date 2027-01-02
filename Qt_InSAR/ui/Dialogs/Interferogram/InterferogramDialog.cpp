@@ -301,20 +301,18 @@ void InterferogramDialog::setParams(const InterferogramParams& p)
 InterferogramParams InterferogramDialog::params() const
 {
     auto p = mInitial;
-    p.gridMode = mGridMode->currentData().toString();
-    p.gridEpsg = mGridEpsg->value();
-    p.gridReference = mGridReference->text().trimmed();
-    p.gridSwaths.clear();
-    for (auto* swath : mSwaths)
-        if (swath->isChecked()) p.gridSwaths.append(swath->text());
-    if (p.gridSwaths.size()==3) p.gridSwaths.clear();
+    QJsonArray swaths;
+    for (auto *swath : mSwaths)
+        if (swath->isChecked()) swaths.append(swath->text());
     p.masterQsarPath = mMasterQsar->text();
     p.slaveQsarPath = mSlaveQsar->text();
-    parameters::multilook(p, {{"range", mRangeLooks->value()}, {"azimuth", mAzimuthLooks->value()}});
-    p.enableAzimuthRampCorrection = mAzRampCorr->isChecked();
-    p.phaseAlign = mPhaseAlign->isChecked();
-    p.enableVisualization = mVisColor->isChecked();
-    p.enableFlatEarth = mEnableFlat->isChecked();
+    parameters::interferogram(p, {
+        {"gridMode", mGridMode->currentData().toString()}, {"epsg", mGridEpsg->value()},
+        {"gridReference", mGridReference->text().trimmed()}, {"swaths", swaths},
+        {"range", mRangeLooks->value()}, {"azimuth", mAzimuthLooks->value()},
+        {"azimuthRamp", mAzRampCorr->isChecked()}, {"phaseAlign", mPhaseAlign->isChecked()},
+        {"visualization", mVisColor->isChecked()}, {"flatEarth", mEnableFlat->isChecked()},
+        {"prefix", mOutputPrefix->text()}, {"legacyPerIw", mLegacyPerIw->isChecked()}});
     p.demPath = mDiffDemPath->text().trimmed();
     if (p.demPath != mInitial.demPath) {
         p.terrainProfile = TerrainProfile{};
@@ -327,8 +325,6 @@ InterferogramParams InterferogramDialog::params() const
     p.rangeSpacing   = mCachedRangeSpacing;
     p.prf            = mCachedPrf;
     p.outputDir = mOutputDir->text();
-    p.outputPrefix = mOutputPrefix->text();
-    p.legacyPerIwOutputs = mLegacyPerIw->isChecked();
     p.autoLoadToCanvas = mAutoLoad->isChecked();
     return p;
 }

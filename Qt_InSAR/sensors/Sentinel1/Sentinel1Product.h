@@ -6,6 +6,8 @@
 #include <QDateTime>
 #include <QMap>
 
+class SlcAnnotationReader;
+
 class Sentinel1Product : public ISarProduct {
 public:
     Sentinel1Product();
@@ -40,6 +42,8 @@ private:
     bool openDirectory(const QString& safDir);
     bool openZip(const QString& zipPath);
     bool parseManifest(const QString& manifestPath);
+    static int s1RelativeOrbit(int absOrbit);
+    bool parseAnnotationFromReader(SlcAnnotationReader& reader);
     bool parseAnnotationStream(const QString& annotationPath);
     void finalizeSensorInfo();
     void discoverMeasurementFiles(const QString& measurementDir);

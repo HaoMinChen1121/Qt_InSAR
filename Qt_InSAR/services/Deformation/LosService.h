@@ -1,5 +1,5 @@
 #pragma once
-#include "algorithms/Deformation/Los.h"
+#include "services/Deformation/Los.h"
 
 // Map-domain LOS processing shared by the dialog and registered service.
 namespace los {

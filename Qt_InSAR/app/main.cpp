@@ -8,7 +8,7 @@
 #include "app/ApplicationController.h"
 #include "core/Task/WorkerManager.h"
 #include "core/Utilities/SimdMath.h"
-#include "algorithms/Registration/steps/DataReader.h"
+#include "services/Registration/steps/DataReader.h"
 #include <qgsapplication.h>
 #include <gdal_priv.h>
 #include <QDebug>

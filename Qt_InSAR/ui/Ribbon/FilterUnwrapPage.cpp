@@ -290,9 +290,8 @@ FilterUnwrapParams MainWindow::collectFilterUnwrapParams() const
     parameters::filter(p.filter, {{"alpha",mFilterAlphaSpin->value()},
                                   {"window",mFilterWinSpin->value()}});
     p.unwrap.mode = mUnwrapMethodCombo->currentIndex();
-    p.unwrap.snaphu = mSolver646->currentIndex() == 0;
     p.unwrap.mapGrid = p.unwrap.mode == 0;
-    parameters::unwrap(p.unwrap, {{"threshold",mCohSpin->value()}});
+    parameters::unwrap(p.unwrap, {{"threshold",mCohSpin->value()}, {"snaphu",mSolver646->currentIndex()==0}});
     return p;
 }
 

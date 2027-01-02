@@ -1,5 +1,5 @@
 #pragma once
-#include "algorithms/Terrain/TerrainGrid.h"
+#include "io/Terrain/TerrainGrid.h"
 #include <QMenu>
 #include <QFormLayout>
 #include <QDialog>

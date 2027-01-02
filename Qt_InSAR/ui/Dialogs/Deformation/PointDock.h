@@ -1,6 +1,6 @@
 #pragma once
 #include "ui/Ribbon/IconManager.h"
-#include "algorithms/Deformation/LosProbe.h"
+#include "services/Deformation/LosProbe.h"
 #include <qgsmapcanvas.h>
 #include <qgsmaptoolemitpoint.h>
 #include <qgsdistancearea.h>

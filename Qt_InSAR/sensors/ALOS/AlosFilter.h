@@ -2,7 +2,7 @@
 #include "../../../InSAR_Unwrap/Experiment.h"
 #include "products/Provenance.h"
 #include "algorithms/Filtering/GoldsteinFilter.h"
-#include "algorithms/Filtering/SceneFilter.h"
+#include "services/Filtering/SceneFilter.h"
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>

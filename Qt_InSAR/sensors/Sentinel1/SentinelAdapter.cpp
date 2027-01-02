@@ -25,6 +25,8 @@ QString SentinelAdapter::process(const Request &j, Control &ctl, Progress tick) 
   }
   QSize size;
   auto p = radar::unwrapParams(j, product, size);
+  check(p.snaphu || QFileInfo(p.concentrationPath).isFile(),
+        "质量引导解缠需要相位集中度波段");
   auto d = QFileInfo(j.input).dir();
   p.radarLookup = provenance::resolve(
       d, stage::read(d.filePath("filtered_quality.json")), "radarLookup");

@@ -1,6 +1,6 @@
 #include "io/Terrain/TerrainProfileStore.h"
 #pragma once
-#include "algorithms/Terrain/TerrainGrid.h"
+#include "io/Terrain/TerrainGrid.h"
 #include <QScrollArea>
 #include "ui/Dialogs/Terrain/TerrainMetadataModel.h"
 #include "ui/Dialogs/Terrain/TerrainStatsView.h"

@@ -1,5 +1,5 @@
 #pragma once
-#include "algorithms/Terrain/TerrainRaster.h"
+#include "io/Terrain/TerrainRaster.h"
 #include <QDir>
 #include <QJsonArray>
 

@@ -6,7 +6,7 @@
 #include "core/Utilities/Version.h"
 #include "io/CEOS/AlosCeos.h"
 #include "sensors/ALOS/AlosFilter.h"
-#include "algorithms/Multilook/AlosLooks.h"
+#include "sensors/ALOS/AlosLooks.h"
 namespace alosflow {
 using stage::ensure;
 inline double effectiveLooks(int x, int y, QJsonArray lag) {

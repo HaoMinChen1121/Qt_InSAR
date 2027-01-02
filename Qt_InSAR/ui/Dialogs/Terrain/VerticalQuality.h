@@ -1,5 +1,5 @@
 #pragma once
-#include "algorithms/Terrain/VerticalAudit.h"
+#include "services/Terrain/VerticalAudit.h"
 #include <QApplication>
 #include <QClipboard>
 #include <QDialog>

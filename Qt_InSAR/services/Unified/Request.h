@@ -1,4 +1,6 @@
 #pragma once
+#include "domain/params/RegionOptions.h"
+#include "domain/params/PlanOptions.h"
 #include "domain/Polarization.h"
 #include "sensors/Sentinel1/SentinelAdapter.h"
 #include "sensors/NISAR/NisarAdapter.h"
@@ -45,10 +47,7 @@ struct Request {
   QString sensor() const { return key.section('/', 0, 0); }
   QString step() const { return key.section('/', 1, 1); }
   QRect roi() const {
-    auto a = options["roi"].toArray();
-    return a.size() == 4
-               ? QRect(a[0].toInt(), a[1].toInt(), a[2].toInt(), a[3].toInt())
-               : QRect();
+    return parameters::region(options["roi"]);
   }
   QJsonObject json() const {
     return {{"key", key},       {"input", input}, {"secondary", secondary},
@@ -79,49 +78,7 @@ struct Request {
     for (auto k : options.keys()) {
       auto v = options[k];
       check(spec.options.contains(k), "不支持的参数 " + k);
-      bool valid = false;
-      if (k == "dem" || k == "geoid")
-        valid = QDir::isAbsolutePath(v.toString());
-      else if (k == "roi") {
-        auto a = v.toArray();
-        valid = a.size() == 4;
-        for (int i = 0; i < a.size(); i++)
-          valid &= a.at(i).toInt(-1) >= (i >= 2 ? 1 : 0) &&
-                   a.at(i).toInt() < 100000000;
-      } else if (k == "frequency")
-        valid = v == "A" || v == "B";
-      else if (k == "alpha" || k == "threshold")
-        valid = v.toDouble(-1) >= 0 && v.toDouble() <= 1;
-      else if (k == "looks")
-        valid = v.toDouble() >= 1 && v.toDouble() <= 1000;
-      else if (QStringList{"qualityBands", "mcf", "diagnostics", "interpolate", "amplitude", "adaptive", "power",
-                           "slope", "multi", "autoLooks"}
-                   .contains(k))
-        valid = v.isBool();
-      else if (k == "radius")
-        valid = QList<int>{48, 96, 192, 384}.contains(v.toInt());
-      else if (k == "height")
-        valid = v.toDouble(-501) >= -500 && v.toDouble() <= 9000;
-      else if (k == "window")
-        valid = QList<int>{8, 16, 32, 64, 128}.contains(v.toInt());
-      else if (k == "sign")
-        valid = v.toInt() == 1 || v.toInt() == -1;
-      else {
-        static const QMap<QString, QPair<int, int>> ranges{
-            {"maxRegions", {256, 16384}},
-            {"range", {1, 32}},
-            {"azimuth", {1, 32}},
-            {"tile", {64, 4096}},
-            {"halo", {4, 1024}},
-            {"workers", {1, 16}},
-            {"grid", {0, 3}},
-            {"cost", {200, 400}},
-            {"minArea", {50, 10000}},
-            {"grade", {2, 5}}};
-        auto r = ranges.value(k);
-        valid = ranges.contains(k) && v.toInt(-1) >= r.first &&
-                v.toInt(-1) <= r.second;
-      }
+      bool valid = parameters::validOption(k, v, key);
       check(valid, "参数错误 " + k);
     }
     if (options.contains("tile"))
@@ -129,7 +86,8 @@ struct Request {
             "单侧重叠不能超过分块边长的四分之一");
     if (step() == "diff_ifg" || key == "ALOS1/geocode")
       check(options.contains("dem"), "必须指定 DEM");
-    if (step() == "los" || key == "NISAR/filter")
+    parameters::validateCombination(key, options);
+    if (key == "NISAR/filter")
       check(options.contains("roi"), "必须指定 roi [列,行,宽,高]，从零开始");
     if (key == "NISAR/los")
       check(options.contains("sign"), "必须确认相位符号");

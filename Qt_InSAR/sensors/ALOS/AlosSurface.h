@@ -1,6 +1,6 @@
 #pragma once
 #include "sensors/ALOS/AlosGeometry.h"
-#include "algorithms/Terrain/TerrainRaster.h"
+#include "io/Terrain/TerrainRaster.h"
 #include <QFileInfo>
 #include <QPointF>
 #include <QRect>

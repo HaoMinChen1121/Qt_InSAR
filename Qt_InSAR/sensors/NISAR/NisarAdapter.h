@@ -8,10 +8,10 @@ struct NisarAdapter {
     return {
       {"import",
        {"导入 RIFG / RUNW / GUNW", {"frequency", "threshold", "sign"}}},
-      {"los", {"RUNW / GUNW 参考区 LOS", {"frequency", "threshold", "sign", "roi"}}},
+      {"los", {"RUNW / GUNW 参考区 LOS", {"frequency", "threshold", "sign", "roi", "reference", "dem"}}},
       {"filter",
-       {"RIFG 滤波", {"roi", "amplitude", "alpha", "window", "threshold"}, false, {"import"}}},
-      {"unwrap", {"雷达解缠", {"looks", "threshold", "minArea", "mcf", "diagnostics"}, false, {"filter"}}}};
+       {"RIFG 滤波", {"roi", "looksRoi", "amplitude", "saveComplex", "alpha", "window", "threshold"}, false, {"import"}}},
+      {"unwrap", {"雷达解缠", {"looks", "threshold", "minArea", "mcf", "diagnostics", "roi"}, false, {"filter"}}}};
   }
   static QString process(const Request &, Control &, Progress);
 };

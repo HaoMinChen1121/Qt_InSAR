@@ -1,8 +1,8 @@
 #pragma once
 #include "domain/params/InterferogramParams.h"
 #include "domain/spatial/UtmFootprint.h"
-#include "algorithms/Terrain/TerrainGrid.h"
-#include "sensors/Sentinel1/TOPS/TopsGeometry.h"
+#include "io/Terrain/TerrainGrid.h"
+#include "algorithms/Geometry/TopsGeometry.h"
 #include "io/SAFE/SlcAnnotation.h"
 #include "domain/QsarProduct.h"
 #include <gdal_priv.h>

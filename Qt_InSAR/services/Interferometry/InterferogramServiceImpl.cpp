@@ -4,7 +4,7 @@
 #include "core/Utilities/Version.h"
 #include "services/Interferometry/InterferogramServiceImpl.h"
 #include "algorithms/Interferometry/PipelineContext.h"
-#include "algorithms/Interferometry/steps/IfgGenerator.h"
+#include "services/Interferometry/steps/IfgGenerator.h"
 #include "sensors/Sentinel1/TOPS/TopsarDeburst.h"
 #include "sensors/Sentinel1/TOPS/S1Output.h"
 #include "io/QSAR/QsarIO.h"

@@ -8,7 +8,7 @@ struct AlosAdapter {
     return {
       {"import", {"导入 CEOS", {}, false, {}, false}},
       {"register_ifg",
-       {"配准与干涉", {"range", "azimuth", "roi", "height", "radius"}, true, {"import"}}},
+       {"配准与干涉", {"range", "azimuth", "roi", "height", "radius", "center", "seed", "dem", "geoid"}, true, {"import"}}},
       {"diff_ifg", {"常高干涉图转差分干涉图", {"dem", "geoid"}, false, {"register_ifg"}}},
       {"filter",
        {"滤波",
@@ -19,7 +19,7 @@ struct AlosAdapter {
         {"threshold", "looks", "minArea", "tile", "halo", "workers",
          "autoLooks", "cost", "maxRegions"}, false, {"filter"}}},
       {"geocode", {"椭球高 DEM 地理编码", {"dem", "qualityBands"}, false, {"unwrap"}}},
-      {"los", {"地图参考区 LOS", {"roi", "grade"}, false, {"geocode"}, true, "qualityBands"}}};
+      {"los", {"地图参考区 LOS", mapLosFields(), false, {"geocode"}, true, "qualityBands"}}};
   }
   static QString process(const Request &, Control &, Progress);
 };

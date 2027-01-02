@@ -1,6 +1,6 @@
 #pragma once
 #include "algorithms/Terrain/HeightSolver.h"
-#include "sensors/Sentinel1/TOPS/TopsGeometry.h"
+#include "algorithms/Geometry/TopsGeometry.h"
 
 namespace s1ifg {
 // Right-looking zero Doppler. ECEF metres, velocity m/s, ellipsoid heights m.

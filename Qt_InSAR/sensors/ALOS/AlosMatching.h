@@ -3,7 +3,7 @@
 #include <map>
 #include "sensors/ALOS/AlosGeometry.h"
 #include "sensors/NISAR/NisarPair.h" // existing native separable radix-2 transform
-#include "algorithms/Terrain/TerrainRaster.h"
+#include "io/Terrain/TerrainRaster.h"
 #include <QFile>
 #include <QRect>
 #include <QStorageInfo>

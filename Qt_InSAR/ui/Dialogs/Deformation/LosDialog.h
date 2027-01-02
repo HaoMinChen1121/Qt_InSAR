@@ -146,8 +146,11 @@ inline QString dialog(QWidget* parent){
     while(d.exec()){
         try{
             ensure(confirm.isChecked(),"请确认相位物理约定");
-            o.mode76=modes.currentIndex();o.coherence76=coh76.text().trimmed();o.roi=view->roi;o.grade=grade.value();o.limit=limit.value();o.output=out.text().trimmed();
-            o.dem76=dem76.text().trimmed();o.delay76=delay76.text().trimmed();o.asfPhase=ap.text();o.asfLos=ad.text();
+            applyOptions(o, {{"referenceMode",modes.currentIndex()}, {"roi",parameters::box(view->roi)},
+                {"coherenceFile",coh76.text().trimmed()}, {"grade",grade.value()}, {"limit",limit.value()},
+                {"dem",dem76.text().trimmed()}, {"delayFile",delay76.text().trimmed()},
+                {"asfPhase",ap.text()}, {"asfLos",ad.text()}});
+            o.output=out.text().trimmed();
             ensure(!o.output.isEmpty()&&(o.mode76||o.roi.isValid()),"请选择参考点或矩形，并指定输出目录");
             o.obs["masterTime"]=m.text().trimmed();o.obs["slaveTime"]=s.text().trimmed();
             o.obs["wavelengthM"]=wave.text().toDouble();

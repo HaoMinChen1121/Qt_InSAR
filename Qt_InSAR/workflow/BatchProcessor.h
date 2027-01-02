@@ -6,7 +6,9 @@ namespace pipeline7 {
 inline QVector<Request> expandInputs(const QVector<Request> &jobs, int row,
                                      const QStringList &files, bool chain) {
   check(row >= 0 && row < jobs.size(), "请选择模板行");
-  check(!registry().value(jobs[row].key).pair, "请选择单输入步骤作为模板");
+  const bool pair = registry().value(jobs[row].key).pair;
+  if (pair)
+    check(QDir::isAbsolutePath(jobs[row].input), "批量双景请先指定固定主景");
   int end = row + 1;
   if (chain) {
     check(!dependsOnPrevious(jobs[row]), "请选择流程首行");
@@ -17,8 +19,12 @@ inline QVector<Request> expandInputs(const QVector<Request> &jobs, int row,
   for (const auto &file : files) {
     for (int i = row; i < end; ++i) {
       auto j = jobs[i];
-      if (i == row)
-        j.input = file;
+      if (i == row) {
+        if (pair) {
+          check(QDir::cleanPath(j.input) != QDir::cleanPath(file), "主景与辅景不能相同");
+          j.secondary = file;
+        } else j.input = file;
+      }
       j.validate(i > row);
       more.append(j);
     }
