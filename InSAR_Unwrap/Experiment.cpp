@@ -119,15 +119,18 @@ static QString one(const Options& o,const std::atomic_bool& stop,bool radar=fals
     auto tick=[&](int pct){check();if(o.progress)o.progress(pct);};
     tick(5);
     Grid grid;grid.radar=radar;
-    auto p=grid.load(o.phase),c=grid.load(o.coherence),v=radar&&(!production||o.validity.isEmpty())?Vec(p.size(),1):grid.load(o.validity);
-    auto scope=phaseScope::measure(p.data(),c.data(),v.data(),grid.w,grid.h,o.threshold);
+    auto tile=o.tileOnly?o.data:nullptr;
+    if(tile){grid.w=tile->w;grid.h=tile->h;require(grid.w>=8&&grid.h>=8&&qint64(grid.w)*grid.h<=40000000,"Invalid tile");}
+    auto p=tile?std::move(tile->phase):grid.load(o.phase),c=tile?std::move(tile->coh):grid.load(o.coherence),v=radar&&(!production||o.validity.isEmpty())?Vec(p.size(),1):tile?std::move(tile->valid):grid.load(o.validity);
+    require(p.size()==size_t(grid.w)*grid.h&&p.size()==v.size()&&c.size()==p.size(),"Invalid input shape");
+    auto scope=tile?QJsonObject{}:phaseScope::measure(p.data(),c.data(),v.data(),grid.w,grid.h,o.threshold);
     int waterSamples=0;double waterPower=0;
     int n=int(p.size()),land=0,excluded=0,eligible=0;
     if(radarMask)require(radarMask->size()==p.size(),"Radar dimensions changed");
     QJsonObject projection;
     Vec projectedMask;
     std::vector<unsigned char> support;
-    if(production&&radar&&!o.water.isEmpty()){
+    if(!tile&&production&&radar&&!o.water.isEmpty()){
         Dataset waterDS((GDALDataset*)GDALOpen(o.water.toUtf8(),GA_ReadOnly),GDALClose);
         require(bool(waterDS),"Cannot read water mask");
         if(waterDS->GetSpatialRef()){
@@ -137,8 +140,9 @@ static QString one(const Options& o,const std::atomic_bool& stop,bool radar=fals
             radarMask=&projectedMask;
         }
     }
-    Vec mask=radarMask?*radarMask:o.water.isEmpty()?Vec(n,1):grid.load(o.water);
-    if(production&&radar){
+    Vec mask=radarMask?*radarMask:o.water.isEmpty()?Vec(n,1):tile?std::move(tile->water):grid.load(o.water);
+    require(mask.size()==p.size(),"Mask shape");
+    if(!tile&&production&&radar){
         for(const auto& path:{o.phase,o.coherence,o.validity,radarMask?QString():o.water}){
             if(path.isEmpty())continue;
             Dataset d((GDALDataset*)GDALOpen(path.toUtf8(),GA_ReadOnly),GDALClose);

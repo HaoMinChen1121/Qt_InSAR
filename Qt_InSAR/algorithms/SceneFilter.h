@@ -46,6 +46,17 @@ Stats run(QSize size, double alpha, int patch, bool preserve, double threshold,
     co = create(cohFile, size, GDT_Float32);
   if (!complexFile.isEmpty())
     cx = create(complexFile, size, GDT_CFloat32);
+  auto cfg = compute::policy();
+  int threads = cfg.budget(cfg.filter), cudaTiles = 0;
+  QLibrary cuda;
+  using Angles = int (*)(const void *, float *, int);
+  Angles angles = nullptr;
+  if (cfg.gpu) {
+    cuda.setFileName(QCoreApplication::applicationDirPath() + "/QsarCuda.dll");
+    angles = reinterpret_cast<Angles>(cuda.resolve("qsarAngles"));
+    if (!angles)
+      qWarning() << "CUDA unavailable; CPU fallback" << cuda.errorString();
+  }
   int count = 0, total = ((size.width() + side - 1) / side) *
                          ((size.height() + side - 1) / side);
   int pixels = 0, sCells = 0, sBefore = 0, sAfter = 0;
@@ -71,14 +82,31 @@ Stats run(QSize size, double alpha, int patch, bool preserve, double threshold,
           [&](int p) { tick((100 * count + p) / total); }, preserve);
       ensure(filtered.size() == raw.size(), "Goldstein 失败，请检查 FFTW");
       std::vector<float> phase(w * h, -9999);
-      for (int i = 0; i < w * h; ++i) {
-        if (raw[i] == Z{} || !std::isfinite(std::norm(filtered[i])))
-          filtered[i] = {};
-        if (filtered[i] != Z{})
-          phase[i] = std::arg(filtered[i]);
-        else if (co)
-          d.coherence[i] = -9999;
+      std::vector<float> original(w * h);
+      bool accelerated = angles && angles(raw.data(), original.data(), w * h) &&
+                         angles(filtered.data(), phase.data(), w * h);
+      if (accelerated)
+        ++cudaTiles;
+      else if (angles) {
+        angles = nullptr;
+        qWarning() << "CUDA failed; CPU fallback";
       }
+      compute::ranges(w * h, threads, [&](int begin, int end) {
+        for (int i = begin; i < end; ++i) {
+          if (!accelerated)
+            original[i] = std::arg(raw[i]);
+          if (raw[i] == Z{} || !std::isfinite(std::norm(filtered[i])))
+            filtered[i] = {};
+          if (filtered[i] != Z{}) {
+            if (!accelerated)
+              phase[i] = std::arg(filtered[i]);
+          } else {
+            phase[i] = -9999;
+            if (co)
+              d.coherence[i] = -9999;
+          }
+        }
+      });
       auto okPixel = [&](int i) { return phase[i] != -9999; };
       auto scoped = [&](int i) {
         float c = d.coherence[i];
@@ -93,7 +121,7 @@ Stats run(QSize size, double alpha, int patch, bool preserve, double threshold,
           if (!okPixel(i))
             continue;
           ++common;
-          double d = wrap(double(phase[i]) - std::arg(raw[i]));
+          double d = wrap(double(phase[i]) - original[i]);
           change += d * d;
           if (i % w == 0 || i < w || !okPixel(i - 1) || !okPixel(i - w) ||
               !okPixel(i - w - 1))
@@ -103,7 +131,7 @@ Stats run(QSize size, double alpha, int patch, bool preserve, double threshold,
           double a = 0, b = 0;
           for (int j = 0; j < 4; ++j) {
             int u = ring[j], v = ring[j + 1];
-            double r = wrap(double(std::arg(raw[u])) - std::arg(raw[v]));
+            double r = wrap(double(original[u]) - original[v]);
             double f = wrap(double(phase[u]) - phase[v]);
             a += r;
             b += f;
@@ -158,6 +186,8 @@ Stats run(QSize size, double alpha, int patch, bool preserve, double threshold,
       qa["residueReductionPercent"] = 100. * (before - after) / before;
   }
   qa["filterTiles"] = count;
+  qa["cudaPhaseTiles"] = cudaTiles;
+  qa["phaseThreads"] = threads;
   qa["halo"] = patch;
   return {qa,
           {{"threshold", threshold},

@@ -1,4 +1,5 @@
 #include <QThreadPool>
+#include "algorithms/Compute.h"
 #include "domain/spatial/SpatialRuntime.h"
 #include "domain/Version.h"
 #include "mainwindow.h"
@@ -91,7 +92,7 @@ int main(int argc, char *argv[])
     QCoreApplication::setAttribute(Qt::AA_UseHighDpiPixmaps);
     QgsApplication app(argc, argv, true);
     auto pool=QThreadPool::globalInstance();
-    pool->setMaxThreadCount(qMin(12,pool->maxThreadCount()));
+    pool->setMaxThreadCount(compute::policy().budget());
     QCoreApplication::setApplicationVersion(INSAR_VERSION);
     QgsApplication::setApplicationName("InSAR Processor");
     QgsApplication::setPrefixPath(prefix, true);

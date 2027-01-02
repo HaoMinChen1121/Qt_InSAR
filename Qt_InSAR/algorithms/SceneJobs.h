@@ -1,5 +1,6 @@
 #pragma once
 #include "../../InSAR_Unwrap/Experiment.h"
+#include "Compute.h"
 #include "domain/Stage.h"
 #include <QCryptographicHash>
 #include <QLockFile>
@@ -21,11 +22,8 @@
 namespace sceneJobs {
 using stage::ensure;
 inline QString cacheRoot() {
-#ifdef Q_OS_WIN
-  QString root = "E:/InSAR_Cache";
-#else
-  QString root = QDir::temp().filePath("InSAR_Cache");
-#endif
+  QString root = compute::policy().path;
+  ensure(QDir::isAbsolutePath(root), "缓存目录必须为绝对路径");
   ensure(QDir().mkpath(root), "无法创建缓存，请检查磁盘及写权限 " + root);
   return root;
 }
@@ -53,10 +51,10 @@ inline Memory memory() {
 #endif
   return {};
 }
-inline int limit(Memory m, int active, int maximum, qint64 per) {
+inline int limit(Memory m, int active, int maximum, qint64 per, int goal = 80) {
   if (!m.total)
     return 1;
-  auto spare = m.available - m.total / 5;
+  auto spare = m.available - m.total * (100 - goal) / 100;
   if (spare < 0)
     return std::max(1, active - 1);
   return std::clamp(active + int(std::min<qint64>(maximum, spare / per)), 1,
@@ -68,7 +66,7 @@ inline QString digest(QString path, const std::atomic_bool &stop) {
     return {};
   QCryptographicHash hash(QCryptographicHash::Sha256);
   while (!f.atEnd()) {
-    ensure(!stop, "已取消");
+    ensure(!stop && (!compute::current || !compute::current->cancel), "已取消");
     auto chunk = f.read(1024 * 1024);
     if (chunk.isEmpty())
       return {};
@@ -135,10 +133,15 @@ inline QSemaphore &permits() {
 template <class Work, class Tick>
 void run(int n, int requested, int side, Stats &stats, Work work, Tick tick,
          const std::atomic_bool &stop) {
-  const int cap =
-      std::clamp(requested, 1,
-                 std::min(4, std::clamp(QThread::idealThreadCount(), 1, 12)));
+  auto cfg = compute::policy();
+  auto live = compute::current;
+  const int cap = std::max(
+      1, std::min({4, requested, cfg.budget(cfg.unwrap), cfg.maxJobs}));
   const qint64 per = 256LL * 1024 * 1024 + qint64(side) * side * 240;
+  compute::Cpu cpu;
+  QElapsedTimer sample;
+  sample.start();
+  cpu.sample();
   std::atomic_bool abort(false);
   std::vector<std::future<void>> active;
   active.reserve(cap);
@@ -147,7 +150,22 @@ void run(int n, int requested, int side, Stats &stats, Work work, Tick tick,
     while (done < n) {
       ensure(!stop, "已取消分块解缠");
       int count = int(active.size());
-      int target = std::min(done ? cap : 2, limit(memory(), count, cap, per));
+      if (sample.elapsed() >= 1000) {
+        cpu.sample();
+        sample.restart();
+      }
+      ensure(!live || !live->cancel, "已取消");
+      int target = cfg.automatic
+                       ? std::min((done || cpu.last >= 0) ? cap : 2,
+                                  limit(memory(), count, cap, per, cfg.mem))
+                       : cap;
+      if (cfg.automatic && cpu.last >= cfg.cpu)
+        target = std::min(target, std::max(1, count - 1));
+      if (live) {
+        if (live->paused)
+          target = 0;
+        live->target = target;
+      }
       while (next < n && int(active.size()) < target &&
              permits().tryAcquire()) {
         try {

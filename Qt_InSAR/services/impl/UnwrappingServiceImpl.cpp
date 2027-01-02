@@ -3,6 +3,7 @@
 #include "algorithms/NisarTiles.h"
 #include "algorithms/UnwrapRaster.h"
 #include "domain/Stage.h"
+#include "ui/ComputePanel.h"
 #include <QCoreApplication>
 
 UnwrappingServiceImpl::UnwrappingServiceImpl(QObject *parent)
@@ -20,6 +21,22 @@ void UnwrappingServiceImpl::execute() {
   QString output;
   try {
     if (mParams.snaphu) {
+      auto live = std::make_shared<compute::Live>();
+      compute::Bind binding(live.get());
+      struct Finish {
+        compute::Live *job;
+        ~Finish() { job->finished = true; }
+      } finish{live.get()};
+      auto monitor = [live] {
+        if (qobject_cast<QApplication *>(QCoreApplication::instance()))
+          QMetaObject::invokeMethod(
+              qApp,
+              [live] {
+                if (!live->finished)
+                  (new compute::Monitor(live))->show();
+              },
+              Qt::QueuedConnection);
+      };
       const auto &p = mParams;
       experiment::Options o;
       o.phase = p.phasePath;
@@ -53,6 +70,7 @@ void UnwrappingServiceImpl::execute() {
         o.progress = [this](int n) {
           emit progressChanged(n, QStringLiteral("NISAR · 分块解缠与接缝检查"));
         };
+        monitor();
         output = nisar14::unwrap(o, p.nisarWindow, mCancelled);
       } else {
         GDALAllRegister();
@@ -68,6 +86,8 @@ void UnwrappingServiceImpl::execute() {
           emit progressChanged(
               n, QStringLiteral("Sentinel-1 · SNAPHU 解缠与接缝检查"));
         };
+        if (!projectMask)
+          monitor();
         output = projectMask ? experiment::produce(o, mCancelled)
                              : sceneUnwrap::unwrap(o, {}, mCancelled, 2048, 128,
                                                    "S1", p.mapGrid);

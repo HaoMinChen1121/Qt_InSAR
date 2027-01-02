@@ -1668,9 +1668,13 @@ void MainWindow::createCategoryBatch(SARibbonCategory* page)
 // ========================================================================
 // 工具
 // ========================================================================
+#include "ui/ComputePanel.h"
 void MainWindow::createCategoryTools(SARibbonCategory* page)
 {
     SARibbonPanel* pnlData = page->addPanel(QStringLiteral("数据工具"));
+    auto resources=createAction(QStringLiteral("计算资源设置"),":/icon/icon/layout.svg","actComputeSettings");
+    pnlData->addLargeAction(resources);
+    connect(resources,&QAction::triggered,this,[this]{compute::settings(this);});
     QAction* actBurstExtract = createAction(QStringLiteral("Burst\n提取"), ":/icon/icon/layout.svg", "actBurstExtract");
     pnlData->addLargeAction(actBurstExtract);
     connect(actBurstExtract, &QAction::triggered, this, [this]() {

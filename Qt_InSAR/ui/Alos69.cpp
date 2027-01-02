@@ -3,6 +3,7 @@
 #include "../algorithms/AlosFlow.h"
 #include "AlosAspect.h"
 #include "AlosReview.h"
+#include "ComputePanel.h"
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -74,6 +75,12 @@ bool metadata(QTreeWidget *tree, QString path) {
   return true;
 }
 QString open(QWidget *owner, bool process) {
+  static QPointer<compute::Monitor> running;
+  if (running && !running->job->finished) {
+    running->showNormal();
+    running->raise();
+    return {};
+  }
   alosflow::Job j;
   QSettings settings;
   auto last = settings.value("alos1/last").toString();
@@ -164,8 +171,9 @@ QString open(QWidget *owner, bool process) {
     workers.addItem("自动（最多 4）", 4);
     for (int n : {1, 2, 3})
       workers.addItem(QString("最多 %1").arg(n), n);
-    workers.setToolTip("缓存 E:/InSAR_Cache，初始最多 2 "
-                       "个进程，按内存自动调节。选 1 可做串行对照。");
+    workers.setToolTip(
+        "缓存及并行上限见工具 → 计算资源设置。自动模式初始最多 2 "
+        "个进程，按内存自动调节。选 1 可做串行对照。");
     tile.addItem("自动（最大 2048）", 2048);
     for (int n : {512, 1024, 2048, 3072, 4096})
       tile.addItem(QString::number(n), n);
@@ -340,7 +348,25 @@ QString open(QWidget *owner, bool process) {
                       "取消", 0, 0, owner);
   bar.setWindowModality(Qt::ApplicationModal);
   bar.setAutoClose(false);
-  bar.show();
+  // The caller owns the project and is still on the stack during background
+  // work.
+  struct CloseGuard : QObject {
+    bool eventFilter(QObject *, QEvent *e) override {
+      if (e->type() != QEvent::Close)
+        return false;
+      e->ignore();
+      return true;
+    }
+  } guard;
+  if (j.task == 3 && owner)
+    owner->window()->installEventFilter(&guard);
+  auto live = std::make_shared<compute::Live>();
+  if (j.task == 3) {
+    live->sensor = "ALOS-1";
+    running = new compute::Monitor(live);
+    running->show();
+  } else
+    bar.show();
   std::atomic_bool stop{false};
   std::atomic_int pct{-1};
   QString err;
@@ -348,6 +374,7 @@ QString open(QWidget *owner, bool process) {
                    [&] { stop = true; });
   auto future = QtConcurrent::run([&]() -> QString {
     try {
+      compute::Bind binding(j.task == 3 ? live.get() : nullptr);
       if (j.task == 5) {
         auto report = alosaudit::check(j.a, j.b, stop, [&](int n) { pct = n; });
         if (!stop)
@@ -362,12 +389,17 @@ QString open(QWidget *owner, bool process) {
   });
   while (!future.isFinished()) {
     QApplication::processEvents();
-    if (pct >= 0 && !stop) {
+    if (live->cancel)
+      stop = true;
+    if (j.task != 3 && pct >= 0 && !stop) {
       bar.setMaximum(100);
       bar.setValue(std::min(99, pct.load()));
     }
     QThread::msleep(30);
   }
+  if (live->cancel)
+    stop = true;
+  live->finished = true;
   auto result = future.result();
   bar.close();
   if (!err.isEmpty() && !stop)

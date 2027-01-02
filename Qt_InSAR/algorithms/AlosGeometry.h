@@ -1,4 +1,5 @@
 #pragma once
+#include "Compute.h"
 // ALOS-1 PALSAR FBS/FBD L1.1, right-looking, zero-Doppler approximation.
 // CEOS DSSR + platform-position record + IMG descriptor and first line.
 // Field offsets are 0-based per ISCE2 components/isceobj/Sensor/db/alos/*.xml.
@@ -347,6 +348,9 @@ inline QJsonObject geocode(const Model &m, const QString &phaseTif,
   qint64 valid = 0;
   std::vector<double> x(w), y(w), z(w);
   std::vector<int> ok(w);
+  const auto cfg = compute::policy();
+  int threads = cfg.budget(cfg.geo);
+  std::vector<double> cols(w), rows(w);
   std::vector<float> row(w);
   std::vector<unsigned char> mask(w);
   for (int j = 0; j < h; ++j) {
@@ -362,13 +366,22 @@ inline QJsonObject geocode(const Model &m, const QString &phaseTif,
     }
     tx->Transform(w, x.data(), y.data(), nullptr, ok.data());
     std::fill(row.begin(), row.end(), fill);
-    for (int i = 0; i < w; ++i) {
-      double c, r;
-      if (!ok[i] || !mask[i] || (hasD && z[i] == dn) ||
-          !m.radar(x[i], y[i], z[i] * scale + offset, c, r))
+    compute::ranges(w, threads, [&](int begin, int end) {
+      for (int i = begin; i < end; ++i) {
+        double &c = cols[i], &r = rows[i];
+        if (!ok[i] || !mask[i] || (hasD && z[i] == dn) ||
+            !m.radar(x[i], y[i], z[i] * scale + offset, c, r)) {
+          ok[i] = 0;
+          continue;
+        }
+        c = (c - colOffset + .5) / colLooks;
+        r = (r - rowOffset + .5) / rowLooks;
+      }
+    });
+    for (int i = 0; i < w; i++) {
+      if (!ok[i])
         continue;
-      c = (c - colOffset + .5) / colLooks;
-      r = (r - rowOffset + .5) / rowLooks;
+      double c = cols[i], r = rows[i];
       if (c < 0 || c >= pw || r < 0 || r >= ph)
         continue;
       float value;
