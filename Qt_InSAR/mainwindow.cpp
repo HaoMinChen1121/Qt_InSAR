@@ -1,3 +1,4 @@
+#include "ui/WorkflowPanel.h"
 #include "domain/ProductDirectory.h"
 #include <QCursor>
 #include "ui/Alos69.h"
@@ -1621,14 +1622,16 @@ void MainWindow::createCategoryDeformation(SARibbonCategory* page)
 void MainWindow::createCategoryWorkflow(SARibbonCategory* page)
 {
     SARibbonPanel* pnl = page->addPanel(QStringLiteral("工程管理"));
-    QAction* actNew = createAction(QStringLiteral("新建工程"), ":/icon/icon/file.svg", "actNewWF");
+    QAction* actNew = createAction(QStringLiteral("添加步骤"), ":/icon/icon/file.svg", "actNewWF");
     pnl->addLargeAction(actNew);
     QAction* actSave = createAction(QStringLiteral("保存工程"), ":/icon/icon/save.svg", "actSaveWF");
     pnl->addLargeAction(actSave);
     QAction* actLoad = createAction(QStringLiteral("打开工程"), ":/icon/icon/folder-stats.svg", "actLoadWF");
     pnl->addLargeAction(actLoad);
-    QAction* actRun = createAction(QStringLiteral("运行工作流"), ":/icon/icon/folder-cog.svg", "actRunWF");
+    QAction* actRun = createAction(QStringLiteral("编辑与运行"), ":/icon/icon/folder-cog.svg", "actRunWF");
     pnl->addLargeAction(actRun);
+    connect(actNew,&QAction::triggered,this,[this]{pipeline7::showPlan(this,false,true);});
+    connect(actRun,&QAction::triggered,this,[this]{pipeline7::showPlan(this);});
 }
 
 // ========================================================================
@@ -1636,33 +1639,14 @@ void MainWindow::createCategoryWorkflow(SARibbonCategory* page)
 // ========================================================================
 void MainWindow::createCategoryBatch(SARibbonCategory* page)
 {
-    SARibbonPanel* pnlTask = page->addPanel(QStringLiteral("像对管理"));
-    QAction* actAdd = createAction(QStringLiteral("添加像对"), ":/icon/icon/save.svg", "actAddPair");
-    pnlTask->addLargeAction(actAdd);
-    QAction* actImport = createAction(QStringLiteral("导入列表"), ":/icon/icon/folder-stats.svg", "actImportList");
-    pnlTask->addLargeAction(actImport);
-    QAction* actRemove = createAction(QStringLiteral("移除"), ":/icon/icon/delete.svg", "actRemoveBatch");
-    pnlTask->addSmallAction(actRemove);
-    QAction* actClear = createAction(QStringLiteral("清空队列"), ":/icon/icon/disable.svg", "actClearBatch");
-    pnlTask->addSmallAction(actClear);
-
-    SARibbonPanel* pnlControl = page->addPanel(QStringLiteral("执行控制"));
-    QAction* actStartBatch = createAction(QStringLiteral("开始全部"), ":/icon/icon/folder-cog.svg", "actStartBatch");
-    pnlControl->addLargeAction(actStartBatch);
-    QAction* actPause = createAction(QStringLiteral("暂停"), ":/icon/icon/disable.svg", "actPause");
-    pnlControl->addSmallAction(actPause);
-    QAction* actResume = createAction(QStringLiteral("继续"), ":/icon/icon/undo.svg", "actResume");
-    pnlControl->addSmallAction(actResume);
-    QAction* actCancelBatch = createAction(QStringLiteral("取消"), ":/icon/icon/delete.svg", "actCancelBatch");
-    pnlControl->addSmallAction(actCancelBatch);
-    QAction* actRetry = createAction(QStringLiteral("重试"), ":/icon/icon/redo.svg", "actRetry");
-    pnlControl->addSmallAction(actRetry);
-
-    SARibbonPanel* pnlReport = page->addPanel(QStringLiteral("报告"));
-    QAction* actReport = createAction(QStringLiteral("导出报告"), ":/icon/icon/file.svg", "actReport");
-    pnlReport->addLargeAction(actReport);
-    QAction* actDetail = createAction(QStringLiteral("详细面板"), ":/icon/icon/layout.svg", "actDetail");
-    pnlReport->addLargeAction(actDetail);
+    auto panel=page->addPanel(QStringLiteral("处理队列"));
+    auto add=createAction(QStringLiteral("添加任务"), ":/icon/icon/save.svg", "actAddPair");
+    auto load=createAction(QStringLiteral("导入计划"), ":/icon/icon/folder-stats.svg", "actImportList");
+    auto run=createAction(QStringLiteral("队列与报告"), ":/icon/icon/folder-cog.svg", "actStartBatch");
+    for(auto action:{add,load,run})panel->addLargeAction(action);
+    connect(add,&QAction::triggered,this,[this]{pipeline7::showPlan(this,true,true);});
+    connect(load,&QAction::triggered,this,[this]{pipeline7::showPlan(this,true,false,true);});
+    connect(run,&QAction::triggered,this,[this]{pipeline7::showPlan(this,true);});
 }
 
 // ========================================================================

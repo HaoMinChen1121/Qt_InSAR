@@ -1,5 +1,6 @@
 #pragma once
 #include "NisarDisplay.h"
+#include "domain/SarProduct.h"
 #include "AlosAspect.h"
 #include "renderers/SarPowerCache.h"
 #include <QSet>
@@ -51,7 +52,31 @@ inline QColor color(int k){
     return colors[unsigned(k)%7];
 }
 using nisarView::NisarStyle;
-inline NisarStyle nisarStyle(const QFileInfo &info,QJsonObject* entry=nullptr){
+// The manifest determines the band role even when the raster is renamed.
+// Preserve legacy filename inference for standalone and older products.
+inline NisarStyle nisarStyle(const QFileInfo &info,QJsonObject* entry=nullptr,QString* sensor=nullptr,QString* role=nullptr){
+    if(entry)*entry={};
+    if(sensor)sensor->clear();
+    if(role)role->clear();
+    auto declared=platform7::productForBand(info.absoluteFilePath());
+    auto selected=platform7::bandForFile(declared,info.absoluteFilePath());
+    if(!selected.file.isEmpty()){
+        if(sensor)*sensor=declared.sensor;
+        if(role)*role=selected.role;
+        auto unit=selected.unit;
+        if(selected.role=="los"&&unit.isEmpty()&&
+           (selected.nativeFields["name"]=="los_mm"||info.fileName().endsWith("_disp_mm.tif")))unit="mm";
+        const auto style=bandStyle::fromRole(selected.role,unit);
+        if(style!=NisarStyle::None){
+            auto b=selected.nativeFields;
+            if(entry&&((style==NisarStyle::Components&&b["classes"].isArray())||
+              (style!=NisarStyle::Components&&b["p02"].isDouble()&&b["p98"].isDouble())))
+                *entry=b;
+            return style;
+        }
+        if(selected.role=="mask"||selected.role=="reason"||selected.role=="reliability"||
+           selected.role=="los"||selected.role=="interpolation_delta")return NisarStyle::None;
+    }
     const QString n=info.fileName();
     if(info.dir().exists("alos.qsar")){
         if(n=="unw_phase.tif")return NisarStyle::Unwrapped;
@@ -111,7 +136,7 @@ struct Eye:QWidget{
 class View:public QGraphicsView{
     DS ds{nullptr,GDALClose};
     DS iq{nullptr,GDALClose};
-    QString current;
+    QString current,declaredSensor;
     bool power=false,decibels=false;
     QString alignment;
     double limitLo=0,limitHi=0;
@@ -333,7 +358,16 @@ public:
         setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         if(e)e->go=[this](QPointF p){centerOn(p.x()*w,p.y()*h);};
     }
-    QString radarSensor()const{if(QFileInfo(current).fileName().startsWith("S1_",Qt::CaseInsensitive))return "Sentinel-1";return QFileInfo(current).dir().exists("alos.qsar")?"ALOS-1":"NISAR";}
+    QString classification()const{return legendText;}
+    QString radarSensor()const{
+        if(declaredSensor=="S1")return "Sentinel-1";
+        if(declaredSensor=="ALOS1")return "ALOS-1";
+        if(!declaredSensor.isEmpty())return declaredSensor.toHtmlEscaped();
+        if(QFileInfo(current).fileName().startsWith("S1_",Qt::CaseInsensitive))return "Sentinel-1";
+        if(QFileInfo(current).dir().exists("alos.qsar"))return "ALOS-1";
+        if(QFileInfo(current).fileName().startsWith("NISAR_")||QFileInfo(current).dir().exists("nisar.qsar"))return "NISAR";
+        return "SAR";
+    }
     QString nisarLegend()const{
         if(nisarMode==NisarStyle::None)return {};
         QString title;
@@ -391,6 +425,7 @@ public:
     void load(QString path){
         invalidateJobs();
         nisarMode=NisarStyle::None;
+        legendText.clear();
         if(path.isEmpty()){releaseBand();return;}
         if(aspect&&QFileInfo(current).absolutePath()!=QFileInfo(path).absolutePath())aspect->setChecked(true);
         pairs=QJsonArray();single=QJsonObject();
@@ -445,9 +480,14 @@ if(info.fileName()=="ml_phase.tif")ratio*=double(meta["azLooks"].toInt(1))/std::
         QString id=(!alignment.isEmpty()?alignment:lookup.isEmpty()?dir.absolutePath():lookup)+QString("|%1x%2").arg(w).arg(h);
         bool same=id==key;key=id;if(!same)index(lookup);
         nisarBand=QJsonObject{};
-        nisarMode=power||burst?NisarStyle::None:nisarStyle(info,&nisarBand);
+        QString role;
+        declaredSensor.clear();
+        nisarMode=power||burst?NisarStyle::None:nisarStyle(info,&nisarBand,&declaredSensor,&role);
         if(nisarMode!=NisarStyle::None){lo=0;hi=0;}
         legendText=legend(QFileInfo(path).fileName());
+        if(role=="mask")legendText=legend("_mask");
+        if(role=="reliability")legendText=legend("_reliability");
+        if(role=="reason"&&legendText.isEmpty()&&folder.exists("unwrapped.qsar"))legendText=legend("_reason");
         nd=ds->GetRasterBand(1)->GetNoDataValue(&has);
         double factor=std::max(1.,std::max(w,h)/512.);
         if(power&&limitHi>limitLo&&!eye){lo=limitLo;hi=limitHi;}else{
@@ -655,10 +695,10 @@ inline void open(QTabWidget* tabs,QStringList paths,std::function<void(QString)>
     tabs->setCurrentWidget(page);QString path=paths.first(),n=QFileInfo(path).fileName();
     page->findChild<QLabel*>("bandTitle")->setText(n);
     auto label=page->findChild<QLabel*>("classes");QString html;
-    for(auto item:legend(n).split("  ",Qt::SkipEmptyParts))
-        html+="<span style='color:"+color(item.left(1).toInt()).name()+"'>■</span> "+item.toHtmlEscaped()+"　";
     auto view=static_cast<View*>(page->findChild<QGraphicsView*>());
     view->load(path);
+    for(auto item:view->classification().split("  ",Qt::SkipEmptyParts))
+        html+="<span style='color:"+color(item.left(1).toInt()).name()+"'>■</span> "+item.toHtmlEscaped()+"　";
     const auto scale=view->nisarLegend();
     if(!scale.isEmpty())html=scale;
     label->setText(html);label->setVisible(!html.isEmpty());

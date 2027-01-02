@@ -197,6 +197,10 @@
     <ClCompile Include="ui\OverviewWidget.cpp" />
     <ClCompile Include="ui\SarMetadataPanel.cpp" />
     <ClCompile Include="ui\Alos69.cpp" />
+    <ClCompile Include="ui\WorkflowPanel.cpp" />
+    <ClCompile Include="workflow\Backend.cpp" />
+    <ClCompile Include="workflow\Radar.cpp" />
+    <ClCompile Include="workflow\Sentinel.cpp" />
     <!-- QtMoc (headers with Q_OBJECT) -->
     <QtMoc Include="mainwindow.h" />
     <QtMoc Include="ApplicationWidget.h" />
@@ -327,6 +331,9 @@
     <ClInclude Include="ui\AlosAspect.h" />
     <ClInclude Include="ui\AlosReview.h" />
     <ClInclude Include="ui\ComputePanel.h" />
+    <ClInclude Include="ui\WorkflowPanel.h" />
+    <ClInclude Include="workflow\Plan.h" />
+    <ClInclude Include="workflow\ServiceCall.h" />
     <ClInclude Include="IconManager.h" />
     <ClInclude Include="icons6528\InsarIcon.h" />
     <ClInclude Include="algorithms\RadarGeocode.h" />
@@ -493,6 +500,8 @@
     <ClInclude Include="domain\Pair75.h" />
     <ClInclude Include="domain\Phase75.h" />
     <ClInclude Include="domain\ProductDirectory.h" />
+    <ClInclude Include="domain\ProcessingStep.h" />
+    <ClInclude Include="domain\SarProduct.h" />
     <ClInclude Include="domain\params\FilterParams.h" />
     <ClInclude Include="domain\params\GeocodingParams.h" />
     <ClInclude Include="domain\params\UnwrappingParams.h" />
@@ -503,6 +512,8 @@
     <ClInclude Include="renderers\SarPowerCache.h" />
     <ClInclude Include="renderers\SarRasterSource.h" />
     <ClInclude Include="renderers\SarSpatialGrid.h" />
+    <ClInclude Include="renderers\BandStyle.h" />
+    <ClInclude Include="renderers\ProductDiagnostics.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\snaphu\snaphu.vcxproj"><Project>{2EBD242F-3665-4B9A-8E4E-CCBA951DFDC3}</Project><LinkLibraryDependencies>false</LinkLibraryDependencies></ProjectReference>

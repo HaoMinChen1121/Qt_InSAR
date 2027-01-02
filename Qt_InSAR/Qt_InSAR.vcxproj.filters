@@ -15,6 +15,7 @@
     <Filter Include="domain\terrain"><UniqueIdentifier>{8B114B6E-DAFD-50E2-9EFC-D0851E1E234F}</UniqueIdentifier></Filter>
     <Filter Include="preprocess"><UniqueIdentifier>{A1B2C3D4-E5F6-7890-ABCD-123456789ABC}</UniqueIdentifier></Filter>
     <Filter Include="renderers"><UniqueIdentifier>{A1B2C3D4-E5F6-7890-ABCD-9876543210FE}</UniqueIdentifier></Filter>
+    <Filter Include="workflow"><UniqueIdentifier>{0A84798B-DA1A-422A-A31E-C5B2A1A7C9A1}</UniqueIdentifier></Filter>
     <Filter Include="services"><UniqueIdentifier>{F6A7B8C9-D0E1-2345-FABC-456789012345}</UniqueIdentifier></Filter>
     <Filter Include="services\impl"><UniqueIdentifier>{A7B8C9D0-E1F2-3456-ABCD-567890123456}</UniqueIdentifier></Filter>
     <Filter Include="services\interferogram"><UniqueIdentifier>{C1D2E3F4-A5B6-7890-CDEF-4567890ABCDE}</UniqueIdentifier></Filter>
@@ -229,6 +230,8 @@
     <ClInclude Include="domain\Pair75.h"><Filter>domain</Filter></ClInclude>
     <ClInclude Include="domain\Phase75.h"><Filter>domain</Filter></ClInclude>
     <ClInclude Include="domain\ProductDirectory.h"><Filter>domain</Filter></ClInclude>
+    <ClInclude Include="domain\ProcessingStep.h"><Filter>domain</Filter></ClInclude>
+    <ClInclude Include="domain\SarProduct.h"><Filter>domain</Filter></ClInclude>
   </ItemGroup>
   <!-- domain\params -->
   <ItemGroup>
@@ -299,6 +302,8 @@
     <ClInclude Include="renderers\SarPowerCache.h"><Filter>renderers</Filter></ClInclude>
     <ClInclude Include="renderers\SarRasterSource.h"><Filter>renderers</Filter></ClInclude>
     <ClInclude Include="renderers\SarSpatialGrid.h"><Filter>renderers</Filter></ClInclude>
+    <ClInclude Include="renderers\BandStyle.h"><Filter>renderers</Filter></ClInclude>
+    <ClInclude Include="renderers\ProductDiagnostics.h"><Filter>renderers</Filter></ClInclude>
   </ItemGroup>
   <!-- services -->
   <ItemGroup>
@@ -426,6 +431,10 @@
     <ClCompile Include="ui\OverviewWidget.cpp"><Filter>ui</Filter></ClCompile>
     <ClCompile Include="ui\SarMetadataPanel.cpp"><Filter>ui</Filter></ClCompile>
     <ClCompile Include="ui\Alos69.cpp"><Filter>ui</Filter></ClCompile>
+    <ClCompile Include="ui\WorkflowPanel.cpp"><Filter>ui</Filter></ClCompile>
+    <ClCompile Include="workflow\Backend.cpp"><Filter>workflow</Filter></ClCompile>
+    <ClCompile Include="workflow\Radar.cpp"><Filter>workflow</Filter></ClCompile>
+    <ClCompile Include="workflow\Sentinel.cpp"><Filter>workflow</Filter></ClCompile>
     <QtMoc Include="ui\MapCanvasWidget.h"><Filter>ui</Filter></QtMoc>
     <QtMoc Include="ui\LayerPanel.h"><Filter>ui</Filter></QtMoc>
     <QtMoc Include="ui\SlcMetadataDialog.h"><Filter>ui</Filter></QtMoc>
@@ -461,6 +470,9 @@
     <ClInclude Include="ui\AlosAspect.h"><Filter>ui</Filter></ClInclude>
     <ClInclude Include="ui\AlosReview.h"><Filter>ui</Filter></ClInclude>
     <ClInclude Include="ui\ComputePanel.h"><Filter>ui</Filter></ClInclude>
+    <ClInclude Include="ui\WorkflowPanel.h"><Filter>ui</Filter></ClInclude>
+    <ClInclude Include="workflow\Plan.h"><Filter>workflow</Filter></ClInclude>
+    <ClInclude Include="workflow\ServiceCall.h"><Filter>workflow</Filter></ClInclude>
   </ItemGroup>
   <!-- ui\BurstExtract -->
   <ItemGroup>

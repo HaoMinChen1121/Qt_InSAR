@@ -1,5 +1,6 @@
 #pragma once
 #include "Version.h"
+#include "ProcessingStep.h"
 #include <QDateTime>
 #include <QDir>
 #include <QJsonDocument>
@@ -174,6 +175,8 @@ public:
           {"channel", channel},
           {"source", src},
           {"secondary", other}};
+      auto op=workflow::describe(step);
+      if(!op.code.isEmpty())record["operation"]=op.code;
       QSaveFile f(filePath("processing.json"));
       auto bytes = QJsonDocument(record).toJson();
       if (!f.open(QIODevice::WriteOnly) || f.write(bytes) != bytes.size() ||

@@ -1,4 +1,5 @@
 #pragma once
+#include "SarProduct.h"
 #include <QDirIterator>
 #include <QFile>
 #include <QJsonDocument>
@@ -12,7 +13,7 @@
 
 namespace qsarCatalog {
 struct Entry {
-    QString path,type,label,version,created,source,domain,report;
+    QString path,type,label,version,created,source,domain,report,operation,sensor;
     QStringList bands,missing,notes,outputs,history,unresolved;
     QVector<QStringList> inputs;
     QVector<int> upstream,downstream;
@@ -23,6 +24,8 @@ struct Entry {
     }
     QString details()const{
         QStringList lines{path,"类型  "+type,"空间域  "+domain,"源产品  "+source,"质量报告  "+report};
+        if(!operation.isEmpty())lines<<"处理阶段  "+operation;
+        if(!sensor.isEmpty())lines<<"卫星  "+sensor;
         lines+=notes;
         lines+=unresolved;
         for(const auto& f:missing)lines<<"缺失  "+f;
@@ -52,14 +55,24 @@ inline Entry inspect(QString file){
         {"BurstSLC","Burst 子集"},{"FilteredPhase","滤波相位"},
         {"Interferogram","干涉图"},{"UnwrappedPhase","解缠相位"},{"GeocodedPhase","地理编码"},
         {"NISAR_GUNW","NISAR GUNW"},{"NISAR_RUNW","NISAR RUNW"},{"NISAR_RIFG","NISAR RIFG"},{"LOSDisplacement","LOS 位移"},{"ASFDiagnostics","ASF 差异诊断"}};
+    auto record=productdir::origin(e.path);
+    const auto product=platform7::describeProduct(e.path,o,record);
+    e.sensor=product.sensor;
+    auto step=workflow::describe(record["stage"].toString(),e.type);
+    if(step.code.isEmpty())step=workflow::describe({},e.type);
+    e.operation=step.title;
     e.label=names.value(e.type,e.type);
-    if(!names.contains(e.type))e.notes<<"未支持的类型";
+    if(e.type.startsWith("ALOS1_")&&!workflow::describe({},e.type).code.isEmpty()){
+        e.sensor="ALOS1";e.label="ALOS-1 · "+e.operation;
+    }else if(!names.contains(e.type))e.notes<<"未支持的类型";
     bool grd=e.type=="GRDBackscatter",terrain=e.type=="Terrain";
     if(grd&&o["format"]!="QSAR-1.0")e.notes<<"后向散射格式不符";
-    e.version=o["softwareVersion"].toString(o["version"].toVariant().toString());
+    e.version=product.metadata.version;
     e.created=o["created"].toString();
     e.source=o["sourceProductRelative"].toString(o["sourcePath"].toString(o["sourceMaster"].toString()));
+    if(e.source.isEmpty())e.source=product.metadata.source;
     e.domain=o["coordinateDomain"].toString(o["radar"].toBool()?"雷达":terrain?"地形格网":grd?"原始地距":"未声明");
+    if(e.domain=="未声明"&&!product.domain.isEmpty())e.domain=product.domain;
     auto report=o["report"].toString();
     if(grd){
         auto filter=o["speckle"].toObject();
@@ -94,7 +107,7 @@ inline Entry inspect(QString file){
             auto event=item.toObject();
             if(event.isEmpty())continue;
             QStringList fields;
-            for(QString field:{"created","stage","event","version","domain","directory","source"}){
+            for(QString field:{"created","time","stage","event","name","version","softwareVersion","domain","directory","source"}){
                 auto value=event[field].toVariant().toString();
                 if(!value.isEmpty())fields<<value;
             }

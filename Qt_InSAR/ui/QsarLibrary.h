@@ -1,5 +1,6 @@
 #pragma once
 #include "domain/QsarCatalog.h"
+#include "renderers/ProductDiagnostics.h"
 #include "QsarMaintenanceDialog.h"
 #include <QDialog>
 #include <QTabWidget>
@@ -36,6 +37,8 @@ inline QStringList choose(QWidget* parent){
     auto links=new QListWidget;
     auto history=new QPlainTextEdit;history->setReadOnly(true);
     tabs->addTab(details,"成果详情");tabs->addTab(links,"关联成果");tabs->addTab(history,"处理历史");
+    auto quality=new QPlainTextEdit;quality->setReadOnly(true);
+    tabs->addTab(quality,"波段与质量");
     layout->addWidget(tabs,2);
     links->setToolTip("双击定位关联清单，清除当前搜索条件");
     auto bottom=new QHBoxLayout;layout->addLayout(bottom);
@@ -68,8 +71,17 @@ inline QStringList choose(QWidget* parent){
     };
     QObject::connect(search,&QLineEdit::textChanged,&dlg,filter);
     QObject::connect(tree,&QTreeWidget::itemSelectionChanged,&dlg,[&]{open->setEnabled(!selected().isEmpty());});
+    auto updateQuality=[&]{
+        quality->clear();
+        auto row=tree->currentItem();
+        if(!row || tabs->currentWidget()!=quality)return;
+        const int index=row->data(0,Qt::UserRole).toInt();
+        if(index<0||index>=result.items.size())return;
+        quality->setPlainText(bandStyle::qualityText(platform7::readProduct(result.items.at(index).path)));
+    };
+    QObject::connect(tabs,&QTabWidget::currentChanged,&dlg,updateQuality);
     QObject::connect(tree,&QTreeWidget::currentItemChanged,&dlg,[&](QTreeWidgetItem* row){
-        links->clear();details->clear();history->clear();
+        links->clear();details->clear();history->clear();updateQuality();
         tabs->setTabText(1,"关联成果");
         if(!row)return;
         const auto& e=result.items.at(row->data(0,Qt::UserRole).toInt());
@@ -147,6 +159,7 @@ inline QStringList choose(QWidget* parent){
     bool accepted=dlg.exec()==QDialog::Accepted;
     if(token)token->store(true);
     auto files=accepted?selected():QStringList{};
+    tabs->disconnect(&dlg);
     tree->disconnect(&dlg);
     return files;
 }
