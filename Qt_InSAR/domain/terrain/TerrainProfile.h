@@ -1,5 +1,4 @@
 #pragma once
-#include <QSettings>
 #include <QRegularExpression>
 #include <QFileInfo>
 #include <QJsonObject>
@@ -39,27 +38,7 @@ struct TerrainProfile {
         auto s=f.canonicalFilePath()+"|"+QString::number(f.size())+"|"+QString::number(f.lastModified().toMSecsSinceEpoch());
         return "terrain63/"+QString::fromLatin1(QCryptographicHash::hash(s.toUtf8(),QCryptographicHash::Sha256).toHex());
     }
-    bool save(const QString& path) const {
-        QSettings s("Qt_InSAR","Terrain");
-        s.beginGroup(key(path));
-        s.setValue("profile",json().toVariantMap());
-        s.setValue("reviewedGrid",reviewedGrid);
-        s.sync();return s.status()==QSettings::NoError;
-    }
-    static bool load(const QString& path,TerrainProfile& p){
-        if(!QFileInfo(path).isFile())return false;
-        QSettings s("Qt_InSAR","Terrain");
-        s.beginGroup(key(path));
-        auto m=s.value("profile").toMap();
-        if(m.isEmpty())return false;
-        p.reviewedGrid=s.value("reviewedGrid").toString();
-        p.kind=m["kind"].toString();p.datum=m["verticalDatum"].toString();
-        p.metres=m["metresPerUnit"].toDouble();p.grid=m["correctionGrid"].toString();
-        p.gridBlocked=m.value("gridBlocked").toBool();
-        p.userProduct=m["userProduct"].toString();
-        p.source=m["source"].toString();
-        return true;
-    }
+
 };
 
 namespace terrain {

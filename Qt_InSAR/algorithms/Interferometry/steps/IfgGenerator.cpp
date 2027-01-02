@@ -1,5 +1,5 @@
 #include "algorithms/Interferometry/steps/IfgGenerator.h"
-#include "services/Interferometry/PipelineContext.h"
+#include "algorithms/Interferometry/PipelineContext.h"
 #include "algorithms/Interferometry/DerampCore.h"
 #include "algorithms/Interferometry/RangeSpectralFilter.h"
 #include "io/GeoTIFF/GdalSlcReader.h"

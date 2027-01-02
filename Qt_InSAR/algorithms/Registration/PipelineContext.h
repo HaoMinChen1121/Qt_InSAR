@@ -5,7 +5,7 @@
 #include "sensors/Sentinel1/TOPS/TopsValidity.h"
 #include "domain/params/RegistrationParams.h"
 #include "io/ISarProduct.h"
-#include "services/Registration/types/RegistrationTypes.h"
+#include "domain/registration/RegistrationTypes.h"
 #include "domain/registration/RegistrationStrategy.h"
 
 class TerrainGrid;

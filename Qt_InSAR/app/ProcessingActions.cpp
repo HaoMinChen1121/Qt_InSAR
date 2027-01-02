@@ -1,3 +1,5 @@
+#include "domain/params/ProcessingParameters.h"
+#include "services/Unified/PreparedCall.h"
 #include "products/ProductDirectory.h"
 #include "sensors/NISAR/NisarFiltered.h"
 #include <QThreadPool>
@@ -141,8 +143,7 @@ void ApplicationController::connectProcessing()
                     nisar14::bindFiltered(u,outputPath);
                     u.nisarWindow=QRect(QPoint(),mPendingFilterBase.rifgWindow.size());
                 }else u.phasePath=QFileInfo(outputPath).dir().filePath("S1_"+u.polarization+"_ifg_filtered_phase.tif");
-                mUnwrappingSvc->setParams(mPendingUnwrapParams);
-                mUnwrapFuture=QtConcurrent::run([this]() { mUnwrappingSvc->execute(); });
+                mUnwrapFuture = pipeline7::launchService(*mUnwrappingSvc, mPendingUnwrapParams);
             } else {
                 monitor->appendLog(
                     QStringLiteral("滤波失败，停止解缠"), "#E74C3C");
@@ -169,8 +170,8 @@ void ApplicationController::connectProcessing()
 
 void ApplicationController::geocodeRadar(const QString& path,bool smooth){
     if(mGeoBusy || path.isEmpty())return;
-    mGeoBusy=true;GeocodingParams p;p.radarPhase=path;if(smooth)p.phaseSampling=GeocodingParams::PhaseSampling::ComponentBilinear;mGeocodingSvc->setParams(p);
-    mGeoFuture=QtConcurrent::run([this](){mGeocodingSvc->execute();});
+    mGeoBusy=true;
+    mGeoFuture=pipeline7::launchService(*mGeocodingSvc, parameters::geocoding(path, smooth));
 }
 
 // ──────────────────────────────────────────────────────────
@@ -188,12 +189,7 @@ void ApplicationController::onRegistrationRunRequested(const RegistrationParams&
         mOrbitSummaries.remove(path);
         if(mSarPanelPath==path)mMainWindow->sarMetadataPanel()->showOrbit({});
     }
-    mRegistrationSvc->setParams(run);
-    // SentinelDataReader 已绕过 GDAL VSI, 与画布 GeoTIFF 转换无 VSI 冲突
-    // 直接启动配准, 无需等待 mPendingLoadCount
-    mRegistrationFuture=QtConcurrent::run([this]() {
-        mRegistrationSvc->execute();
-    });
+    mRegistrationFuture = pipeline7::launchService(*mRegistrationSvc, run);
 }
 
 void ApplicationController::onInterferogramRunRequested(const InterferogramParams& params)
@@ -205,8 +201,7 @@ void ApplicationController::onInterferogramRunRequested(const InterferogramParam
     auto run=params;
     if(!run.demPath.isEmpty() && !terrain::configure(mMainWindow,run.demPath,run.terrainProfile,true))return;
     if(!run.demPath.isEmpty())mMainWindow->terrainPanel()->refreshProfile(run.demPath);
-    mInterferogramSvc->setParams(run);
-    mInterferogramFuture=QtConcurrent::run([this]() { mInterferogramSvc->execute(); });
+    mInterferogramFuture = pipeline7::launchService(*mInterferogramSvc, run);
 }
 
 void ApplicationController::onFilterUnwrapRunRequested(const FilterUnwrapParams& params)
@@ -295,8 +290,7 @@ void ApplicationController::runNextFilterUnwrap()
         p.radarLookup.clear();p.validity.clear();
         p.filterHistory=(fp.rifgAmplitude?QStringLiteral("NISAR RIFG · 原始振幅 · "):QStringLiteral("NISAR RIFG · exp(iφ) · "))+p.filterHistory;
         mMainWindow->processingMonitorPanel()->appendLog(p.filterHistory,"#4A90D9");
-        mFilterSvc->setParams(fp);
-        mUnwrapFuture=QtConcurrent::run([this](){mFilterSvc->execute();});
+        mUnwrapFuture = pipeline7::launchService(*mFilterSvc, fp);
         return;
     }
     if(product.raw().productType=="FilteredPhase"&&!nisar14::info(p.source).isEmpty()){
@@ -323,12 +317,10 @@ void ApplicationController::runNextFilterUnwrap()
         mPendingFilterPols.clear();mUnwrapBusy=false;monitor->onFinished(false,{});return;
     }
     if(p.mode<2){
-        mUnwrappingSvc->setParams(p);
-        mUnwrapFuture=QtConcurrent::run([this](){mUnwrappingSvc->execute();});
+        mUnwrapFuture = pipeline7::launchService(*mUnwrappingSvc, p);
     }else{
         fp.complexPath=product.complexIfg(p.polarization);
-        mFilterSvc->setParams(fp);
-        mUnwrapFuture=QtConcurrent::run([this](){mFilterSvc->execute();});
+        mUnwrapFuture = pipeline7::launchService(*mFilterSvc, fp);
     }
 }
 

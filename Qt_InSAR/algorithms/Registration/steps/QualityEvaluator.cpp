@@ -3,7 +3,7 @@
 #include "algorithms/Registration/steps/EsdCorrector.h"
 #include "sensors/Sentinel1/TOPS/TopsMath.h"
 #include "sensors/Sentinel1/SentinelDataReader.h"
-#include "services/Registration/PipelineContext.h"
+#include "algorithms/Registration/PipelineContext.h"
 #include "algorithms/Registration/Correlation.h"
 #include "io/GeoTIFF/GdalSlcReader.h"
 #include <QDebug>

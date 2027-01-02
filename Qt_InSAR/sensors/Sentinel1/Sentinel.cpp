@@ -1,3 +1,5 @@
+#include "io/Terrain/TerrainProfileStore.h"
+#include "domain/params/ProcessingParameters.h"
 #include "services/Unified/ServiceCall.h"
 #include "services/Deformation/LosService.h"
 #include "products/ProductReader.h"
@@ -14,7 +16,7 @@ void loadTerrain(const QString &file, TerrainProfile &profile) {
   if (file.isEmpty())
     return;
   check(QFileInfo(file).isFile() && !terrain::isTerrainQuality(file) &&
-            TerrainProfile::load(file, profile) && profile.ready(),
+            terrain::ProfileStore::load(file, profile) && profile.ready(),
         "请在 DEM / DSM 中确认并保存高程单位、垂直基准与改正格网 " + file);
   if (profile.needsGrid())
     check(QFileInfo(profile.grid).isFile(), "缺少高程改正格网 " + profile.grid);
@@ -58,8 +60,7 @@ QString sentinel(const Request &j, Control &ctl, Progress tick) {
     params.slaveProductDisplay = reg.nativeFields["sourceSlave"].toString(
         QFileInfo(j.secondary).completeBaseName());
     params.outputDir = j.output;
-    params.rangeLooks = j.options["range"].toInt(params.rangeLooks);
-    params.azimuthLooks = j.options["azimuth"].toInt(params.azimuthLooks);
+    parameters::multilook(params, j.options);
     params.enableDifferential = j.key == "S1/diff_ifg";
     params.demPath = dem;
     loadTerrain(dem, params.terrainProfile);
@@ -68,17 +69,16 @@ QString sentinel(const Request &j, Control &ctl, Progress tick) {
   if (j.key == "S1/geocode") {
     auto p = s1Product(j.input, "UnwrappedPhase", j.pol);
     check(p.domain == "radar", "地理编码需要雷达坐标解缠产品");
-    GeocodingParams params;
+    QString phase;
     for (const auto &b : p.bands) {
       if (b.role != "unwrapped" || b.polarization != j.pol ||
           QFileInfo(b.file).fileName() != "S1_" + j.pol + "_unw_phase.tif")
         continue;
-      params.radarPhase = b.file;
+      phase = b.file;
       break;
     }
-    check(!params.radarPhase.isEmpty(), "未找到 Sentinel-1 雷达解缠主相位");
-    if (j.options["interpolate"].toBool())
-      params.phaseSampling = GeocodingParams::PhaseSampling::ComponentBilinear;
+    check(!phase.isEmpty(), "未找到 Sentinel-1 雷达解缠主相位");
+    const auto params = parameters::geocoding(phase, j.options["interpolate"].toBool());
     return callService<GeocodingServiceImpl>(params, ctl, tick);
   }
   if (j.key == "S1/los") {

@@ -1,5 +1,5 @@
 #include "algorithms/Interferometry/steps/GoldsteinFilterStep.h"
-#include "services/Interferometry/PipelineContext.h"
+#include "algorithms/Interferometry/PipelineContext.h"
 #include "algorithms/Filtering/GoldsteinFilter.h"
 #include "io/GeoTIFF/GdalSlcReader.h"
 #include "domain/SarComplexTypes.h"

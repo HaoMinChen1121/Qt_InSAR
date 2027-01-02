@@ -1,5 +1,5 @@
 #include "algorithms/Registration/steps/OffsetExtractor.h"
-#include "services/Registration/PipelineContext.h"
+#include "algorithms/Registration/PipelineContext.h"
 #include <QDebug>
 
 bool OffsetExtractor::execute(PipelineContext& ctx) {

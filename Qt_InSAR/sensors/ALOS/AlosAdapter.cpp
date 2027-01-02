@@ -1,7 +1,7 @@
 #include "domain/params/ProcessingParameters.h"
 #include "sensors/ALOS/AlosAdapter.h"
 #include "services/Unified/Request.h"
-#include "sensors/ALOS/AlosFlow.h"
+#include "services/Unified/AlosService.h"
 #include "services/Deformation/LosService.h"
 
 namespace pipeline7 {
@@ -30,31 +30,10 @@ QString AlosAdapter::process(const Request &j, Control &ctl, Progress tick) {
   job.b = j.secondary;
   job.pol = j.pol;
   job.parent = j.output;
-  auto v = j.options;
-  job.dem = v["dem"].toString();
-  job.geoid = v["geoid"].toString();
-  job.qualityBands = v["qualityBands"].toBool();
-  job.strictPower = true;
-  job.height = v["height"].toDouble(1500);
-  job.radius = v["radius"].toInt(48);
-  job.multi = v["multi"].toBool(true);
-  job.maxRegions = v["maxRegions"].toInt(4096);
-  job.rangeLooks = v["range"].toInt(1);
-  job.azLooks = v["azimuth"].toInt(5);
   job.roi = j.roi();
   job.fullScene = job.roi.isEmpty();
-  parameters::commonAlos(v, job.alpha, job.patch, job.threshold, job.looks, job.minArea);
-  job.filterGrid = v["grid"].toInt();
-  job.adaptiveFilter = v["adaptive"].toBool(true);
-  job.powerCoherence = v["power"].toBool(true);
-  job.terrainSlope = v["slope"].toBool(true);
-  job.autoLooks = v["autoLooks"].toBool();
-  job.tile = v["tile"].toInt();
-  job.halo = v["halo"].toInt(128);
-  job.workers = v["workers"].toInt(16);
-  job.componentCost = v["cost"].toInt(300);
+  applyAlosOptions(job, j.options);
   compute::Live live;
-  compute::Bind bind(job.task == 3 ? &live : nullptr);
-  return alosflow::run(job, ctl.stop, [&](int n) { tick(n, j.key); });
+  return runAlos(job, ctl.stop, &live, [&](int n) { tick(n, j.key); });
 }
 } // namespace pipeline7

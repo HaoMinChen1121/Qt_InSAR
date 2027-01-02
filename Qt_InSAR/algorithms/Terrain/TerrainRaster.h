@@ -1,6 +1,6 @@
 #pragma once
-#include "domain/spatial/ReferenceModel.h"
-#include "domain/terrain/HeightEvidence.h"
+#include "io/Terrain/HeightEvidenceReader.h"
+#include "domain/terrain/TerrainMetadata.h"
 #include "domain/terrain/VerticalReference.h"
 #include <gdal_priv.h>
 #include <ogr_spatialref.h>
@@ -11,27 +11,11 @@
 #include <algorithm>
 #include <array>
 #include <QFile>
-#include "domain/terrain/GeoidCatalog.h"
+#include "io/Terrain/GeoidCatalog.h"
 #include <QJsonArray>
 
 // Each processing worker owns its dataset, transforms and bounded LRU.
 namespace terrain {
-struct Metadata {
-    HeightEvidence evidence;
-    spatial::ReferenceModel referenceModel;
-    QString xyUnit,crs,unit,vertical,verticalCode,type,pixelConvention;
-    int w=0,h=0;
-    double gt[6]{},scale=1,offset=0,noData=0;
-    bool hasNoData=false;
-    QJsonObject json() const {
-        QJsonArray geo;for(double x:gt)geo.append(x);
-        QJsonObject obj{{"xyUnit",xyUnit},{"crs",crs},{"width",w},{"height",h},{"affine",geo},{"scale",scale},
-            {"offset",offset},{"type",type},{"unit",unit},{"vertical",vertical},
-            {"verticalEPSG",verticalCode},{"pixelConvention",pixelConvention}};
-        if(hasNoData)obj["noData"]=std::isfinite(noData)?QJsonValue(noData):QJsonValue("NaN");
-        return obj;
-    }
-};
 class Raster {
     using CT=std::unique_ptr<OGRCoordinateTransformation,decltype(&OCTDestroyCoordinateTransformation)>;
     std::unique_ptr<GDALDataset,decltype(&GDALClose)> ds{nullptr,GDALClose};
@@ -156,7 +140,7 @@ public:
         m.unit=str(b->GetUnitType());m.scale=b->GetScale();m.offset=b->GetOffset();
         m.evidence=HeightEvidence{};
         auto& ev=m.evidence;
-        ev.read(path);
+        readHeightEvidence(ev,path);
         for(auto tag:{"DEM_SOURCE","VERTICAL_DATUM","HEIGHT_REFERENCE","GEOID_CORRECTION","GEOID_CORRECTION_APPLIED"}){
             ev.field(tag,str(ds->GetMetadataItem(tag)));
             ev.field(tag,str(b->GetMetadataItem(tag)));

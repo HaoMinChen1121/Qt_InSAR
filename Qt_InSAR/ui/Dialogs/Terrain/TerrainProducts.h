@@ -1,3 +1,4 @@
+#include "io/Terrain/TerrainProfileStore.h"
 #pragma once
 #include "io/Terrain/TerrainStore.h"
 #include "ui/Dialogs/Terrain/TerrainDialog.h"
@@ -58,7 +59,7 @@ public:
     }
     bool saveAs(QWidget* parent,const QString& path,QJsonObject display={}){
         TerrainProfile profile;
-        if(!TerrainProfile::load(path,profile) && !configure(parent,path,profile,false))return false;
+        if(!terrain::ProfileStore::load(path,profile) && !configure(parent,path,profile,false))return false;
         auto folder=QFileDialog::getExistingDirectory(parent,QStringLiteral("选择新目录保存 terrain.qsar（仅引用原始文件）"));
         if(folder.isEmpty())return false;
         auto target=QDir(folder).filePath("terrain.qsar");

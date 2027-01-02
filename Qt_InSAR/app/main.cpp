@@ -1,7 +1,7 @@
 #include <QIcon>
 #include <QThreadPool>
 #include "core/Compute/Compute.h"
-#include "domain/spatial/SpatialRuntime.h"
+#include "core/Utilities/SpatialRuntime.h"
 #include "core/Utilities/Version.h"
 #include "ui/mainwindow.h"
 #include "ui/Progress/ComputePanel.h"

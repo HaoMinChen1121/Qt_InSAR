@@ -3,7 +3,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QTreeWidget>
-#include "domain/BurstOverlap.h"
+#include "io/SAFE/BurstMetadataReader.h"
 #include "products/Stage.h"
 
 bool MainWindow::showBurstMetadata(const QFileInfo& file, bool hadFrames)

@@ -1,5 +1,5 @@
 #include "algorithms/Interferometry/steps/FlatEarthRemover.h"
-#include "services/Interferometry/PipelineContext.h"
+#include "algorithms/Interferometry/PipelineContext.h"
 #include "algorithms/Interferometry/steps/GeomTable.h"
 #include "io/GeoTIFF/GdalSlcReader.h"
 #include "domain/SarComplexTypes.h"

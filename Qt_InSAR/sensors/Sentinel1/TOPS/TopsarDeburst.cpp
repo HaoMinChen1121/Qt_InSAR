@@ -1,5 +1,5 @@
 #include "sensors/Sentinel1/TOPS/TopsarDeburst.h"
-#include "services/Interferometry/PipelineContext.h"
+#include "algorithms/Interferometry/PipelineContext.h"
 #include "domain/SarComplexTypes.h"
 
 #include <gdal_priv.h>

@@ -1,3 +1,4 @@
+#include "io/Terrain/TerrainProfileStore.h"
 #include "products/ProductDirectory.h"
 #include "sensors/NISAR/NisarFiltered.h"
 #include "ui/Radar/NisarDisplay.h"
@@ -161,7 +162,7 @@ void ApplicationController::connectLayerImport()
                         auto raster=qobject_cast<QgsRasterLayer*>(layer);
                         if(!raster || QFileInfo(raster->source())!=QFileInfo(path))continue;
                         TerrainProfile settings;
-                        if(!TerrainProfile::load(path,settings))continue;
+                        if(!terrain::ProfileStore::load(path,settings))continue;
                         raster->setCustomProperty("isTerrain",true);
                         raster->setCustomProperty("terrainKind",settings.kind);
                         layerPanel->focusTerrain(layer->id(),settings.kind);
@@ -282,7 +283,7 @@ void ApplicationController::connectLayerImport()
             const auto &nisarBand=display.band.nativeFields;
             const bool nisar=display.product.sensor=="NISAR";
             auto rd=rdDisplay::read(path,manifests.value(path));
-            const bool configured=QFileInfo(path).isFile() && TerrainProfile::load(path,profile);
+            const bool configured=QFileInfo(path).isFile() && terrain::ProfileStore::load(path,profile);
             const bool isTerrain=QFileInfo(path).isFile() && !terrain::TerrainProductNode::quality(path) && (configured
                 || stem.endsWith("_dem") || stem.endsWith("_dsm") || stem.endsWith("_dtm"));
             if(!configured && stem.endsWith("_dsm"))profile.kind="DSM";

@@ -1,5 +1,5 @@
 #include "algorithms/Registration/steps/PolynomialFitter.h"
-#include "services/Registration/PipelineContext.h"
+#include "algorithms/Registration/PipelineContext.h"
 #include "algorithms/Registration/PolynomialFit.h"
 #include <QDebug>
 #include <cmath>

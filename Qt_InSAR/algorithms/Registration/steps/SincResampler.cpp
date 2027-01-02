@@ -1,5 +1,5 @@
 #include "algorithms/Registration/steps/SincResampler.h"
-#include "services/Registration/PipelineContext.h"
+#include "algorithms/Registration/PipelineContext.h"
 #include "algorithms/Registration/SincInterpolator.h"
 #include "algorithms/Registration/SincInterpCore.h"
 #include "core/Utilities/ComplexSoA.h"

@@ -1,5 +1,5 @@
 #include "algorithms/Registration/steps/BurstMatcher.h"
-#include "services/Registration/PipelineContext.h"
+#include "algorithms/Registration/PipelineContext.h"
 #include <QDebug>
 #include <cmath>
 

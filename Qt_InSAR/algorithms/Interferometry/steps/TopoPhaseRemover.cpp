@@ -1,5 +1,5 @@
 #include "algorithms/Interferometry/steps/TopoPhaseRemover.h"
-#include "services/Interferometry/PipelineContext.h"
+#include "algorithms/Interferometry/PipelineContext.h"
 #include "algorithms/Interferometry/steps/GeomTable.h"
 #include "sensors/Sentinel1/TOPS/TopsarDeburst.h"
 #include "algorithms/Geometry/OrbitInterpolator.h"

@@ -1,7 +1,8 @@
+#include "domain/params/AlosJob.h"
 #include "products/ProductDirectory.h"
 #pragma once
 #include "products/Stage.h"
-#include "domain/spatial/InheritedGrid.h"
+#include "products/InheritedGrid.h"
 #include "core/Utilities/Version.h"
 #include "io/CEOS/AlosCeos.h"
 #include "sensors/ALOS/AlosFilter.h"
@@ -21,24 +22,6 @@ inline double effectiveLooks(int x, int y, QJsonArray lag) {
   };
   return count(x, lag[0].toDouble(-1)) * count(y, lag[1].toDouble(-1));
 }
-struct Job {
-  bool autoLooks = false, qualityBands = false;
-  int task = 0, rangeLooks = 1, azLooks = 1;
-  QString geoid, basePath;
-  QString a, b, parent, dem, pol = "HH";
-  QRect roi;
-  int componentCost = 300;
-  bool terrainSlope = true, multi = true;
-  bool strictPower = false;
-  bool adaptiveFilter = true, powerCoherence = true;
-  int filterGrid = 0; // 0 inherit IFG looks, 1 native, 2 1x5, 3 2x10
-  bool manual = false, fullScene = false;
-  int radius = 48;
-  QPoint seed;
-  double height = 0, alpha = .6, threshold = .30, looks = 10;
-  int patch = 32, tile = 0, minArea = 100, maxRegions = 4096, halo = 128,
-      workers = 16;
-};
 inline QString local(QString manifest, QString name) {
   ensure(!name.isEmpty() && name == QFileInfo(name).fileName() &&
              !name.contains(':') && !name.contains('\\'),

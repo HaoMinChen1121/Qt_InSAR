@@ -1,6 +1,6 @@
 #include "products/ProductDirectory.h"
 #pragma once
-#include "domain/spatial/InheritedGrid.h"
+#include "products/InheritedGrid.h"
 #include "domain/params/GeocodingParams.h"
 #include <algorithm>
 #include "products/Stage.h"

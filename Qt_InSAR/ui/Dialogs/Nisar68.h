@@ -1,7 +1,7 @@
 #include <memory>
 #include "sensors/NISAR/NisarRunwCompare.h"
 #pragma once
-#include "sensors/NISAR/NisarRun.h"
+#include "services/Unified/NisarService.h"
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QSpinBox>
@@ -218,8 +218,6 @@ inline QString open(QWidget *parent) {
       return;
     }
     QString x = a->text(), y = b->isEnabled() ? b->text() : QString(), out = dest->text();
-    QString params = band->currentText() + " " + pol->currentText() + " " +
-                     QString::number(threshold->value());
     QString ref = roi->isEnabled() ? roi->text() : QString();
     if(reference->isEnabled()){
       if(reference->currentIndex()==1)ref="auto";
@@ -229,6 +227,8 @@ inline QString open(QWidget *parent) {
     QString elevation=holder->isEnabled()?dem->text().trimmed():QString();
     QString window = i == 2 ? QString("%1 %2 %3").arg(row->value()).arg(col->value()).arg(side->value()) : QString();
     int s = !sign->isEnabled() ? 0 : sign->currentIndex() == 2 ? -1 : sign->currentIndex();
+    const pipeline7::NisarJob job{i, x, y, out, band->currentText(), pol->currentText(),
+                                  threshold->value(), s, ref, window, elevation};
     log->setPlainText("处理中，请等待完成…");
     if(i==5){
       stopCompare->store(false);
@@ -241,7 +241,7 @@ inline QString open(QWidget *parent) {
     watcher.setFuture(QtConcurrent::run([=]() -> QJsonObject {
       try {
         if(i==5)return nisar14::compareRunw(x,y,out,stopCompare.get());
-        return execute(i, x, y, out, params, s, ref, window, elevation);
+        return pipeline7::runNisar(job);
       } catch (const std::exception &e) {
         return {{"error", QString::fromUtf8(e.what())}};
       } catch (...) {

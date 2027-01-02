@@ -1,9 +1,7 @@
 #pragma once
 #include "domain/terrain/TerrainProfile.h"
 #include <QDir>
-#include <QFile>
 #include <QRegularExpression>
-#include <QXmlStreamReader>
 #include <QJsonArray>
 
 namespace terrain {
@@ -110,53 +108,6 @@ struct HeightEvidence {
                 }
             }
             notes<<"高程声明 "+v;
-        }
-    }
-    void read(const QString& path){
-        QFileInfo f(path);
-        family=familyOf(f);
-        auto stem=f.completeBaseName();
-        if(stem.endsWith("_dem",Qt::CaseInsensitive)||stem.endsWith(".dem",Qt::CaseInsensitive))stem.chop(4);
-        scene=stem;parseScene();
-        if(family.isEmpty()&&stem==f.completeBaseName()&&stem.compare("dem",Qt::CaseInsensitive)!=0)return;
-        QStringList candidates{stem+".txt",stem+".README.md.txt",stem+".xml",f.fileName()+".xml"};
-        if(family.startsWith("HyP3"))candidates<<stem+".log";
-        for(auto name:candidates){
-            QFile file(f.dir().filePath(name));
-            if(!file.exists())continue;
-            files<<name;
-            if(!file.open(QIODevice::ReadOnly)||file.size()>4194304){bad=true;continue;}
-            auto bytes=file.read(4194305);
-            if(bytes.size()!=file.size()){bad=true;continue;}
-            digests.insert(name,QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex()));
-            if(name.endsWith(".log")){parseLog(QString::fromUtf8(bytes));continue;}
-            if(name.endsWith(".xml")){
-                QXmlStreamReader xml(bytes);
-                while(!xml.atEnd()){
-                    xml.readNext();
-                    if(xml.isDTD()){bad=true;break;}
-                    if(!xml.isStartElement())continue;
-                    auto k=xml.name().toString();
-                    if(family.startsWith("HyP3")&&(k=="idAbs"||k=="statement"||k=="envirDesc"||k=="pubDate")){
-                        auto value=xml.readElementText(QXmlStreamReader::IncludeChildElements);
-                        if(k=="pubDate")details["发布日期"]=value.trimmed();
-                        else narrative(value,"XML");
-                        continue;
-                    }
-                    if(QStringList{"dem_source","demSource","geoidCorrection","geoid_correction","verticalDatum","vertical_datum","heightType"}.contains(k,Qt::CaseInsensitive))
-                        field(k,xml.readElementText());
-                }
-                if(xml.hasError())bad=true;
-            }else{
-                static const QRegularExpression kv(R"(^\s*([^:=]{1,60})[:=]\s*(.+)$)");
-                auto text=QString::fromUtf8(bytes);
-                if(family.isEmpty()&&text.contains("HyP3",Qt::CaseInsensitive))family="HyP3";
-                if(family.startsWith("HyP3")&&name.endsWith(".README.md.txt"))narrative(text,"README");
-                for(const auto& line:text.split('\n')){
-                    auto a=kv.match(line);
-                    if(a.hasMatch())field(a.captured(1),a.captured(2));
-                }
-            }
         }
     }
     bool protectedHeight()const{return !family.isEmpty()||applied||ellipsoid;}

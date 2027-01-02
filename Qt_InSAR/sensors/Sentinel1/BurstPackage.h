@@ -1,6 +1,6 @@
 #include "products/ProductDirectory.h"
 #pragma once
-#include "domain/BurstOverlap.h"
+#include "io/SAFE/BurstMetadataReader.h"
 #include "sensors/Sentinel1/BurstExtractor.h"
 #include "sensors/Sentinel1/BurstView.h"
 #include "io/SAFE/SlcAnnotationReader.h"

@@ -1,5 +1,7 @@
 #pragma once
 #include "domain/params/FilterUnwrapParams.h"
+#include "domain/params/GeocodingParams.h"
+#include "domain/params/InterferogramParams.h"
 #include <QJsonObject>
 
 namespace parameters {
@@ -31,6 +33,16 @@ inline QJsonObject defaultsFor(const QString &key) {
                          {"qualityBands", false},
                          {"grade", 2}};
     return defaults;
+}
+inline GeocodingParams geocoding(const QString &phase, bool interpolate) {
+    GeocodingParams p;
+    p.radarPhase = phase;
+    if (interpolate) p.phaseSampling = GeocodingParams::PhaseSampling::ComponentBilinear;
+    return p;
+}
+inline void multilook(InterferogramParams &p, const QJsonObject &o) {
+    p.rangeLooks = o["range"].toInt(p.rangeLooks);
+    p.azimuthLooks = o["azimuth"].toInt(p.azimuthLooks);
 }
 // Fields not represented by a step retain the professional dialog settings.
 inline void filter(FilterParams &p, const QJsonObject &o) {

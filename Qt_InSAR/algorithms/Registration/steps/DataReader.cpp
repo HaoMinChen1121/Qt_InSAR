@@ -1,5 +1,5 @@
 #include "algorithms/Registration/steps/DataReader.h"
-#include "services/Registration/PipelineContext.h"
+#include "algorithms/Registration/PipelineContext.h"
 #include "io/GeoTIFF/GdalSlcReader.h"
 #include "sensors/Sentinel1/SentinelDataReader.h"
 #include "io/GeoTIFF/TiffTiler.h"

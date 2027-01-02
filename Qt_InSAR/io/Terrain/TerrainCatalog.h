@@ -1,5 +1,6 @@
 #pragma once
-#include "io/Terrain/VerticalDecision.h"
+#include "io/Terrain/TerrainReaderFactory.h"
+#include "domain/terrain/VerticalDecision.h"
 #include <QSaveFile>
 #include <QJsonDocument>
 #include <QStandardPaths>

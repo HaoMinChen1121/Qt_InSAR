@@ -1,5 +1,5 @@
 #pragma once
-#include "io/Terrain/VerticalDecision.h"
+#include "domain/terrain/VerticalDecision.h"
 #include "domain/spatial/RasterGrid.h"
 #include "domain/spatial/SpatialReference.h"
 #include "core/Utilities/Version.h"

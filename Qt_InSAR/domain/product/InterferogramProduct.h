@@ -2,7 +2,6 @@
 #define INTERFEROGRAMPRODUCT_H
 
 #include "domain/QsarProduct.h"
-#include "io/QSAR/QsarIO.h"
 
 // Interferogram 产品: interferogram.qsar 的类型化薄包装
 // 不复制数据 — qsar (QsarProduct) 是唯一事实源
@@ -13,8 +12,7 @@ public:
     InterferogramProduct() = default;
     explicit InterferogramProduct(const QsarProduct& p) : mProduct(p) {}
 
-    static InterferogramProduct load(const QString& qsarPath)
-    { return InterferogramProduct(QsarIO::read(qsarPath)); }
+    static InterferogramProduct load(const QString& qsarPath);
 
     bool isValid() const { return !mProduct.bands.isEmpty(); }
     const QsarProduct& raw() const { return mProduct; }

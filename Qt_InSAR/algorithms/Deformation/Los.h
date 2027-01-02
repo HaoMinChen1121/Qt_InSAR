@@ -1,6 +1,6 @@
 #include "products/ProductDirectory.h"
 #pragma once
-#include "domain/spatial/InheritedGrid.h"
+#include "products/InheritedGrid.h"
 #include <gdal_priv.h>
 #include <QRect>
 #include <QRegion>

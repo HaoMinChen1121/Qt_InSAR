@@ -4,6 +4,8 @@
 #include "services/IInterferogramService.h"
 #include <atomic>
 
+namespace ifg { struct MergeContext; }
+
 class InterferogramServiceImpl : public IInterferogramService
 {
     Q_OBJECT
@@ -16,6 +18,7 @@ public:
     bool isRunning() const override;
 
 private:
+    void mergeLegacy(const ifg::MergeContext &);
     InterferogramParams mParams;
     std::atomic_bool mRunning{false};
     std::atomic_bool mCancelled{false};

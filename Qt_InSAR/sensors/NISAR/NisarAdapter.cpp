@@ -1,7 +1,7 @@
 #include "sensors/NISAR/NisarAdapter.h"
 #include "services/Unified/Radar.h"
 #include "sensors/NISAR/NisarFiltered.h"
-#include "sensors/NISAR/NisarRun.h"
+#include "services/Unified/NisarService.h"
 
 namespace pipeline7 {
 QString NisarAdapter::process(const Request &j, Control &ctl, Progress tick) {
@@ -14,12 +14,9 @@ QString NisarAdapter::process(const Request &j, Control &ctl, Progress tick) {
       auto r = j.roi();
       region = QString("%1 %2 %3 %4").arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height());
     }
-    auto param = v["frequency"].toString() + " " + j.pol + " " +
-                 QString::number(v["threshold"].toDouble(.3), 'g', 16);
-    return nisar68::execute(1, j.input, {}, j.output, param, v["sign"].toInt(),
-                            region, {})
-        .value("qsar")
-        .toString();
+    const NisarJob job{1, j.input, {}, j.output, v["frequency"].toString(), j.pol,
+                       v["threshold"].toDouble(.3), v["sign"].toInt(), region, {}, {}};
+    return runNisar(job).value("qsar").toString();
   }
   auto product = platform7::readProduct(j.input);
   check(product.error.isEmpty(), product.error);

@@ -1,5 +1,5 @@
 #include "algorithms/Interferometry/steps/PhaseVisualizer.h"
-#include "services/Interferometry/PipelineContext.h"
+#include "algorithms/Interferometry/PipelineContext.h"
 #include "algorithms/Interferometry/steps/GeomTable.h"
 #include "domain/SarComplexTypes.h"
 

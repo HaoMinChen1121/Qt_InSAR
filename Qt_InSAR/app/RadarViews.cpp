@@ -1,3 +1,4 @@
+#include "io/Terrain/TerrainProfileStore.h"
 #include "ui/Radar/NisarDisplay.h"
 #include "renderers/ProductPresentation.h"
 #include "ui/Metadata/RdMetadata.h"
@@ -149,7 +150,7 @@ void ApplicationController::displaySar(const QString& path,QString raster,bool r
 void ApplicationController::loadTerrain(const QString& path){
     if(terrain::TerrainProductNode::quality(path))return;
     TerrainProfile profile;
-    if(!TerrainProfile::load(path,profile))return;
+    if(!terrain::ProfileStore::load(path,profile))return;
     mMainWindow->setActiveTerrain(path);
     bool found=false;
     for(auto layer:QgsProject::instance()->mapLayers()){

@@ -2,7 +2,6 @@
 #define REGISTEREDSLCPRODUCT_H
 
 #include "domain/QsarProduct.h"
-#include "io/QSAR/QsarIO.h"
 
 // RegisteredSLC 产品: registered.qsar 的类型化薄包装
 // 不复制数据 — qsar (QsarProduct) 是唯一事实源
@@ -12,8 +11,7 @@ public:
     RegisteredSLCProduct() = default;
     explicit RegisteredSLCProduct(const QsarProduct& p) : mProduct(p) {}
 
-    static RegisteredSLCProduct load(const QString& qsarPath)
-    { return RegisteredSLCProduct(QsarIO::read(qsarPath)); }
+    static RegisteredSLCProduct load(const QString& qsarPath);
 
     bool isValid() const { return !mProduct.bands.isEmpty(); }
     const QsarProduct& raw() const { return mProduct; }

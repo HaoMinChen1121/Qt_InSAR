@@ -1,8 +1,8 @@
 #include "core/Utilities/Version.h"
 #pragma once
 #include "sensors/Sentinel1/TOPS/S1Radar.h"
-#include "services/Interferometry/MapPreflight.h"
-#include "domain/spatial/InheritedGrid.h"
+#include "sensors/Sentinel1/TOPS/MapPreflight.h"
+#include "products/InheritedGrid.h"
 #include "algorithms/Filtering/GoldsteinFilter.h"
 #include "domain/params/InterferogramParams.h"
 #include <QDir>

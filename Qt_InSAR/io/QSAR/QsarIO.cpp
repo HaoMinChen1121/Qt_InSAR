@@ -1,5 +1,7 @@
 #include "core/Utilities/Version.h"
 #include "io/QSAR/QsarIO.h"
+#include "domain/product/InterferogramProduct.h"
+#include "domain/product/RegisteredSLCProduct.h"
 
 #include <QFile>
 #include <QSaveFile>
@@ -541,4 +543,14 @@ QsarProduct QsarIO::read(const QString& filePath)
     resolve(m.geometry.file);
     resolve(m.quality.detailFile);
     return p;
+}
+
+RegisteredSLCProduct RegisteredSLCProduct::load(const QString& qsarPath)
+{
+    return RegisteredSLCProduct(QsarIO::read(qsarPath));
+}
+
+InterferogramProduct InterferogramProduct::load(const QString& qsarPath)
+{
+    return InterferogramProduct(QsarIO::read(qsarPath));
 }

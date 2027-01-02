@@ -1,6 +1,6 @@
 #pragma once
-#include "domain/Pair75.h"
-#include "domain/Phase75.h"
+#include "sensors/Sentinel1/PairAudit.h"
+#include "services/Diagnostics/PhaseAudit.h"
 #include "products/Provenance.h"
 #include <QCryptographicHash>
 namespace audit75 {

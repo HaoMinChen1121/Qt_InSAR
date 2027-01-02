@@ -1,3 +1,5 @@
+#include "io/Terrain/TerrainProfileStore.h"
+#include "domain/params/ProcessingParameters.h"
 #include "ui/Dialogs/Interferogram/InterferogramDialog.h"
 #include "io/SarProductFactory.h"
 
@@ -308,8 +310,7 @@ InterferogramParams InterferogramDialog::params() const
     if (p.gridSwaths.size()==3) p.gridSwaths.clear();
     p.masterQsarPath = mMasterQsar->text();
     p.slaveQsarPath = mSlaveQsar->text();
-    p.rangeLooks = mRangeLooks->value();
-    p.azimuthLooks = mAzimuthLooks->value();
+    parameters::multilook(p, {{"range", mRangeLooks->value()}, {"azimuth", mAzimuthLooks->value()}});
     p.enableAzimuthRampCorrection = mAzRampCorr->isChecked();
     p.phaseAlign = mPhaseAlign->isChecked();
     p.enableVisualization = mVisColor->isChecked();
@@ -317,7 +318,7 @@ InterferogramParams InterferogramDialog::params() const
     p.demPath = mDiffDemPath->text().trimmed();
     if (p.demPath != mInitial.demPath) {
         p.terrainProfile = TerrainProfile{};
-        TerrainProfile::load(p.demPath,p.terrainProfile);
+        terrain::ProfileStore::load(p.demPath,p.terrainProfile);
     }
     p.enableDifferential = mEnableDiff->isChecked();
     p.incidenceAngle = mCachedIncAngle;

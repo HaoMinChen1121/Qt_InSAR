@@ -1,5 +1,5 @@
 #include "algorithms/Coherence/CoherenceEstimator.h"
-#include "services/Interferometry/PipelineContext.h"
+#include "algorithms/Interferometry/PipelineContext.h"
 #include "io/GeoTIFF/GdalSlcReader.h"
 
 #include <gdal_priv.h>

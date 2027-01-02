@@ -1,3 +1,4 @@
+#include "io/Terrain/TerrainProfileStore.h"
 #include "ui/Radar/NisarDisplay.h"
 #include "renderers/ProductPresentation.h"
 #include "ui/Metadata/RdMetadata.h"
@@ -7,7 +8,7 @@
 #include <QAction>
 #include "domain/spatial/UtmFootprint.h"
 #include <QAbstractButton>
-#include "domain/spatial/PixelGrid.h"
+#include "io/GeoTIFF/PixelProbe.h"
 #include <qgssinglebandpseudocolorrenderer.h>
 #include <qgsrastershader.h>
 #include <qgscolorrampshader.h>
@@ -195,7 +196,7 @@ void ApplicationController::connectLayerEvents()
             const auto mainId=layer->id();
             auto path=layer->source();
             TerrainProfile profile;terrain::Raster input;
-            if(!TerrainProfile::load(path,profile))profile.kind=layer->customProperty("terrainKind","DEM").toString();
+            if(!terrain::ProfileStore::load(path,profile))profile.kind=layer->customProperty("terrainKind","DEM").toString();
             if(input.open(path)){
                 const auto info=terrain::TerrainReaderFactory::identify(path,input.m);
                 const auto caption=terrain::TerrainReaderFactory::shortName(path,info,profile.userProduct);

@@ -1,5 +1,5 @@
 #pragma once
-#include "domain/Audit75.h"
+#include "services/Diagnostics/ProductAudit.h"
 #include <QDialog>
 #include <QListWidget>
 #include <QTableWidget>

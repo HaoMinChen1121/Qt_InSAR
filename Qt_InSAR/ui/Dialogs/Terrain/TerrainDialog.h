@@ -1,3 +1,4 @@
+#include "io/Terrain/TerrainProfileStore.h"
 #pragma once
 #include "algorithms/Terrain/TerrainGrid.h"
 #include "ui/Dialogs/Terrain/TerrainProductNode.h"
@@ -43,7 +44,7 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& result
         QMessageBox::warning(parent,QStringLiteral("辅助图层"),QStringLiteral("质量图层不能作为高程输入，请打开对应的主高程文件。"));
         return false;
     }
-    bool known=restored || TerrainProfile::load(path,p);
+    bool known=restored || terrain::ProfileStore::load(path,p);
 
     if(!known)p=TerrainProfile{};
     Raster input;
@@ -297,7 +298,7 @@ inline bool configure(QWidget* parent,const QString& path,TerrainProfile& result
             }
         }
         if(!p.userProduct.isEmpty() && p.kind!="DEM")return warn(QStringLiteral("指定的高程产品要求 DEM 类型"));
-        if(!p.save(path))return warn(QStringLiteral("无法保存本机配置"));
+        if(!terrain::ProfileStore::save(path,p))return warn(QStringLiteral("无法保存本机配置"));
         if(p.needsGrid())GridHistory::remember(p.datum,p.grid);
         dlg.accept();
     });

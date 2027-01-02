@@ -1,6 +1,6 @@
 #include "sensors/Sentinel1/TOPS/TopsMath.h"
 #include "algorithms/Registration/steps/FineCorrelator.h"
-#include "services/Registration/PipelineContext.h"
+#include "algorithms/Registration/PipelineContext.h"
 #include "algorithms/Registration/Correlation.h"
 #include "io/GeoTIFF/GdalSlcReader.h"
 #include "sensors/Sentinel1/SentinelDataReader.h"

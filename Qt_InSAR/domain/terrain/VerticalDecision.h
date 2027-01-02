@@ -1,5 +1,6 @@
 #pragma once
-#include "io/Terrain/TerrainReaderFactory.h"
+#include "domain/terrain/TerrainMetadata.h"
+#include "domain/terrain/GeoidModels.h"
 
 namespace terrain {
 // Evidence describes the delivered raster. A recommendation never proves provenance.
@@ -45,7 +46,7 @@ struct VerticalDecision {
     }
     QJsonObject record(const TerrainProfile& p,const QString& digest)const{
         QString source=digest.isEmpty()?"none":"custom";
-        for(const auto& e:GeoidCatalog::entries())
+        for(const auto& e:GeoidModels::entries())
             if(digest==QString::fromLatin1(e.digest))source=e.gtx?"referenceGTX":"referenceGTiff";
         return {{"version",1},{"original",original},{"delivery",delivery},{"basis",basis},
             {"input",p.datum},{"target3DEPSG",4979},{"gridSource",source},{"gridSha256",digest},

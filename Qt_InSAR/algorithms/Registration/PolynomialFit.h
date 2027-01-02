@@ -1,7 +1,7 @@
 #ifndef REG_POLYNOMIALFIT_H
 #define REG_POLYNOMIALFIT_H
 
-#include "services/Registration/types/RegistrationTypes.h"
+#include "domain/registration/RegistrationTypes.h"
 #include <QVector>
 
 /// 联合最小二乘拟合 (所有Burst的OffsetPoint一起参与)

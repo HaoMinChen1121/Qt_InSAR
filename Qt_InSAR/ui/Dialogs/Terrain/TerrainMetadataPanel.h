@@ -1,3 +1,4 @@
+#include "io/Terrain/TerrainProfileStore.h"
 #pragma once
 #include "algorithms/Terrain/TerrainGrid.h"
 #include <QScrollArea>
@@ -45,7 +46,7 @@ public:
         for(auto it=loaded.cbegin();it!=loaded.cend();++it){
             const auto product=products.find(it.value());
             TerrainProfile settings;
-            TerrainProfile::load(it.value(),settings);
+            terrain::ProfileStore::load(it.value(),settings);
             auto item=new QListWidgetItem(settings.kind+"  ·  "+captions.value(it.key(),QFileInfo(it.value()).fileName())+
                 "  ·  "+settings.datum+"\n"+it.value(),list);
             item->setToolTip(product?product->manifest:QStringLiteral("本机引用"));
@@ -91,7 +92,7 @@ public:
         if(layerId.isEmpty()||path.isEmpty()||QFileInfo(loaded.value(layerId))!=QFileInfo(path))return false;
         TerrainProfile saved;
         terrain::Raster input;
-        if(!TerrainProfile::load(path,saved)||!input.open(path)){
+        if(!terrain::ProfileStore::load(path,saved)||!input.open(path)){
             safety->setText("无法重新读取地形配置，请重新打开产品核验");
             return false;
         }

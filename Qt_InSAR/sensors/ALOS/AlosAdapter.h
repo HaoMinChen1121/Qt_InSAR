@@ -1,5 +1,5 @@
 #pragma once
-#include "services/Unified/Operation.h"
+#include "domain/Operation.h"
 
 namespace pipeline7 {
 struct AlosAdapter {

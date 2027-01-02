@@ -1,5 +1,5 @@
 #pragma once
-#include "domain/terrain/GeoidCatalog.h"
+#include "io/Terrain/GeoidCatalog.h"
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFileDialog>

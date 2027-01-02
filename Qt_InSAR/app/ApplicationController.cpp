@@ -1,6 +1,6 @@
 #include "app/ApplicationController.h"
 #include "core/Task/WorkerManager.h"
-#include "domain/spatial/PixelGrid.h"
+#include "io/GeoTIFF/PixelProbe.h"
 #include "renderers/Sentinel1RasterProvider.h"
 #include "renderers/InSarTiffRasterProvider.h"
 #include "sensors/Sentinel1/SentinelZipProduct.h"

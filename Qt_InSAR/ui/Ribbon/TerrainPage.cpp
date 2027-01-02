@@ -1,3 +1,4 @@
+#include "io/Terrain/TerrainProfileStore.h"
 #include "ui/mainwindow.h"
 #include "SARibbonCategory.h"
 #include "SARibbonPanel.h"
@@ -147,7 +148,7 @@ void MainWindow::createCategoryTerrain(SARibbonCategory* terrainPage)
             return;
         }
         TerrainProfile profile;
-        if (!TerrainProfile::load(path, profile) && !terrain::configure(this, path, profile, false))
+        if (!terrain::ProfileStore::load(path, profile) && !terrain::configure(this, path, profile, false))
             return;
         mAppController->loadTerrain(path);
     });
@@ -244,7 +245,7 @@ void MainWindow::runVerticalQuality(bool batch, double lon, double lat)
         QMessageBox::information(this, "垂直转换质检", "请先选中地形产品。");
         return;
     }
-    if (!TerrainProfile::load(file, p) || !p.ready()) {
+    if (!terrain::ProfileStore::load(file, p) || !p.ready()) {
         QMessageBox::information(this, "垂直转换质检", "请先核实高程基准、单位及格网并保存高程设置。");
         return;
     }

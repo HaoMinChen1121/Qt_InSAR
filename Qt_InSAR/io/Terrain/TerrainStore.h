@@ -1,4 +1,5 @@
 #pragma once
+#include "io/Terrain/TerrainReaderFactory.h"
 #include "domain/terrain/TerrainProduct.h"
 #include "algorithms/Terrain/TerrainGrid.h"
 #include <QJsonDocument>

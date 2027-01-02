@@ -1,7 +1,7 @@
 #include "domain/params/ProcessingParameters.h"
 #include "ui/Dialogs/Alos69.h"
 #include "sensors/ALOS/AlosAudit.h"
-#include "sensors/ALOS/AlosFlow.h"
+#include "services/Unified/AlosService.h"
 #include "ui/Radar/AlosAspect.h"
 #include "ui/Radar/AlosReview.h"
 #include "ui/Progress/ComputePanel.h"
@@ -516,30 +516,24 @@ QString open(QWidget *owner, bool process) {
         return v.size() == n ? v : QVector<int>();
       };
       j.task = task.currentIndex() == 4 ? 6 : task.currentIndex() + 1;
-      j.geoid = geoid->isEnabled() ? geoid->text().trimmed() : QString();
-      j.filterGrid = gridMode.currentIndex();
-      j.rangeLooks = rx.value();
-      j.azLooks = ay.value();
       j.a = a->text().trimmed();
       j.b = b->text().trimmed();
       j.parent = out->text().trimmed();
       j.pol = pol.currentText();
-      j.dem = dem->isEnabled() ? dem->text().trimmed() : QString();
       j.manual = j.task == 1 && manual.isChecked();
-      j.height = height.value();
-      j.terrainSlope = terrainSlope.isChecked();
-      j.multi = multi.isChecked();
-      j.adaptiveFilter = adaptiveFilter.isChecked();
-      j.strictPower = true;
-      j.componentCost = cost.currentText().toInt();
-      j.powerCoherence = powerCoherence.isChecked();
-      parameters::commonAlos({{"alpha",alpha.value()},{"window",patch.currentText().toInt()},
-          {"threshold",threshold.value()},{"looks",looks.value()},{"minArea",area.currentText().toInt()}}, j.alpha, j.patch, j.threshold, j.looks, j.minArea);
-      j.autoLooks = autoLooks.isChecked();
-      j.workers = workers.currentData().toInt();
-      j.tile = tile.currentData().toInt();
-      j.halo = halo.currentText().toInt();
-      j.maxRegions = limit.currentText().toInt();
+      pipeline7::applyAlosOptions(j, {
+          {"dem", dem->isEnabled() ? dem->text().trimmed() : QString()},
+          {"geoid", geoid->isEnabled() ? geoid->text().trimmed() : QString()},
+          {"grid", gridMode.currentIndex()}, {"range", rx.value()}, {"azimuth", ay.value()},
+          {"height", height.value()}, {"radius", j.task == 1 ? search.currentText().toInt() : 48},
+          {"slope", terrainSlope.isChecked()}, {"multi", multi.isChecked()},
+          {"adaptive", adaptiveFilter.isChecked()}, {"cost", cost.currentText().toInt()},
+          {"power", powerCoherence.isChecked()}, {"alpha", alpha.value()},
+          {"window", patch.currentText().toInt()}, {"threshold", threshold.value()},
+          {"looks", looks.value()}, {"minArea", area.currentText().toInt()},
+          {"autoLooks", autoLooks.isChecked()}, {"workers", workers.currentData().toInt()},
+          {"tile", tile.currentData().toInt()}, {"halo", halo.currentText().toInt()},
+          {"maxRegions", limit.currentText().toInt()}});
       if (j.task == 3 && j.tile && j.halo > j.tile / 4) {
         QMessageBox::warning(&d, "解缠",
                              "单侧重叠不能超过解缠块边长的四分之一。");
@@ -547,7 +541,6 @@ QString open(QWidget *owner, bool process) {
       }
       if (j.task == 1) {
         j.fullScene = scope.currentIndex() == 1;
-        j.radius = search.currentText().toInt();
         j.roi = {};
         if (scope.currentIndex() == 2) {
           auto v = parse(roi.text(), 4);
@@ -607,14 +600,13 @@ QString open(QWidget *owner, bool process) {
   QString err;
   auto future = QtConcurrent::run([&]() -> QString {
     try {
-      compute::Bind binding(j.task == 3 ? live.get() : nullptr);
       if (j.task == 5) {
         auto report = alosaudit::check(j.a, j.b, stop, [&](int n) { pct = n; });
         if (!stop)
           stage::save(j.parent, report);
         return {};
       }
-      return alosflow::run(j, stop, [&](int n) { pct = n; });
+      return pipeline7::runAlos(j, stop, live.get(), [&](int n) { pct = n; });
     } catch (const std::exception &e) {
       err = QString::fromUtf8(e.what());
       return {};

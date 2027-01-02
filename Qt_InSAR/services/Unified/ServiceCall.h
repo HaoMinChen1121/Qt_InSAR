@@ -1,6 +1,6 @@
 #pragma once
 #include "services/Unified/Request.h"
-#include "services/IProcessingService.h"
+#include "services/Unified/PreparedCall.h"
 
 namespace pipeline7 {
 // These services execute synchronously in the caller's worker thread.
@@ -28,9 +28,9 @@ QString callService(const Params &params, Control &ctl, Progress tick) {
         path = result;
       },
       Qt::DirectConnection);
-  service.setParams(params);
+  auto invoke = prepareService(service, params);
   check(!ctl.stop, "操作已取消");
-  service.execute();
+  invoke();
   check(success && !path.isEmpty(),
         error.isEmpty() ? QString("服务未生成成果") : error);
   return path;

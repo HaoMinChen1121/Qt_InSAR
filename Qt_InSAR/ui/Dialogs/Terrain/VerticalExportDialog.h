@@ -1,3 +1,4 @@
+#include "io/Terrain/TerrainProfileStore.h"
 #pragma once
 #include "ui/Dialogs/Terrain/TerrainDialog.h"
 #include "algorithms/Terrain/VerticalExport.h"
@@ -7,7 +8,7 @@
 namespace terrain {
 inline QString showVerticalExport(QWidget* parent,QString path){
     ExportOptions o;o.path=path;
-    if(path.isEmpty()||!TerrainProfile::load(path,o.input)||!o.input.ready()){
+    if(path.isEmpty()||!terrain::ProfileStore::load(path,o.input)||!o.input.ready()){
         QMessageBox::information(parent,"高程转换","请先选择主高程并完成高程设置。");return {};
     }
     QDialog dlg(parent);dlg.setWindowTitle("DEM / DSM · 高程转换与标准化输出");
@@ -65,7 +66,7 @@ inline QString showVerticalExport(QWidget* parent,QString path){
         .arg(r.quality["valid"].toDouble(),0,'f',0).arg(r.quality["noData"].toDouble(),0,'f',0)
         .arg(r.quality["minM"].toDouble(),0,'f',3).arg(r.quality["maxM"].toDouble(),0,'f',3).arg(r.file));
     if(!load->isChecked())return {};
-    if(!r.output.save(r.file)){QMessageBox::warning(parent,"自动加载","成果已写入，本机配置保存失败，请打开 terrain.qsar。");return {};}
+    if(!terrain::ProfileStore::save(r.file,r.output)){QMessageBox::warning(parent,"自动加载","成果已写入，本机配置保存失败，请打开 terrain.qsar。");return {};}
     return r.file;
 }
 }

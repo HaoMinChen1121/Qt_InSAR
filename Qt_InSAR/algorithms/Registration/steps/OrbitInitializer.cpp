@@ -1,5 +1,5 @@
 #include "algorithms/Registration/steps/OrbitInitializer.h"
-#include "services/Registration/PipelineContext.h"
+#include "algorithms/Registration/PipelineContext.h"
 #include "algorithms/Geometry/OrbitInterpolator.h"
 #include <QDebug>
 #include <QStringList>

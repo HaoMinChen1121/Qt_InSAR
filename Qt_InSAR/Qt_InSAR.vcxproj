@@ -113,7 +113,22 @@
     <ResourceCompile><AdditionalIncludeDirectories>$(ProjectDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ResourceCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="services\Interferometry\InterferogramMerge.cpp" />
+    <ClCompile Include="io\SAFE\SlcAnnotationDetails.cpp" />
     <ClCompile Include="algorithms\Coherence\CoherenceEstimator.cpp" />
+    <ClInclude Include="io\Terrain\TerrainProfileStore.h" />
+    <ClInclude Include="io\Terrain\HeightEvidenceReader.h" />
+    <ClInclude Include="io\SAFE\BurstMetadataReader.h" />
+    <ClInclude Include="io\GeoTIFF\PixelProbe.h" />
+    <ClInclude Include="domain\terrain\GeoidModels.h" />
+    <ClInclude Include="services\Unified\PreparedCall.h" />
+    <ClInclude Include="services\Unified\NisarService.h" />
+    <ClInclude Include="services\Unified\AlosService.h" />
+    <ClInclude Include="services\Interferometry\MergeContext.h" />
+    <ClInclude Include="sensors\ALOS\AlosMatching.h" />
+    <ClInclude Include="domain\terrain\TerrainMetadata.h" />
+    <ClInclude Include="domain\params\AlosJob.h" />
+    <ClInclude Include="algorithms\Unwrapping\MosaicGraph.h" />
     <ClInclude Include="algorithms\Coherence\CoherenceEstimator.h" />
     <ClInclude Include="algorithms\Deformation\AsfDiagnostics.h" />
     <ClInclude Include="algorithms\Deformation\AsfReview.h" />
@@ -221,7 +236,7 @@
     <ClInclude Include="core\Utilities\ComplexSoA.h" />
     <ClInclude Include="core\Utilities\ProfileStats.h" />
     <ClInclude Include="core\Utilities\SimdMath.h" />
-    <ClInclude Include="domain\Audit75.h" />
+    <ClInclude Include="services\Diagnostics\ProductAudit.h" />
     <ClInclude Include="domain\BaselineInfo.h" />
     <ClInclude Include="domain\BurstOverlap.h" />
     <ClInclude Include="domain\CoherenceMap.h" />
@@ -229,8 +244,8 @@
     <ClInclude Include="domain\Interferogram.h" />
     <ClInclude Include="domain\InterferometricPair.h" />
     <ClInclude Include="domain\OrbitInfo.h" />
-    <ClInclude Include="domain\Pair75.h" />
-    <ClInclude Include="domain\Phase75.h" />
+    <ClInclude Include="sensors\Sentinel1\PairAudit.h" />
+    <ClInclude Include="services\Diagnostics\PhaseAudit.h" />
     <ClInclude Include="domain\PhaseScope.h" />
     <ClInclude Include="domain\ProcessingStep.h" />
     <ClInclude Include="domain\QsarProduct.h" />
@@ -258,15 +273,15 @@
     <ClInclude Include="domain\registration\RegistrationStrategy.h" />
     <ClInclude Include="domain\spatial\CanvasTransform.h" />
     <ClInclude Include="domain\spatial\CoordinateService.h" />
-    <ClInclude Include="domain\spatial\InheritedGrid.h" />
+    <ClInclude Include="products\InheritedGrid.h" />
     <ClInclude Include="domain\spatial\PixelGrid.h" />
     <ClInclude Include="domain\spatial\RasterGrid.h" />
     <ClInclude Include="domain\spatial\ReferenceModel.h" />
     <ClInclude Include="domain\spatial\SpatialReference.h" />
-    <ClInclude Include="domain\spatial\SpatialRuntime.h" />
+    <ClInclude Include="core\Utilities\SpatialRuntime.h" />
     <ClInclude Include="domain\spatial\UtmFootprint.h" />
     <ClInclude Include="domain\spatial\ViewPolicy.h" />
-    <ClInclude Include="domain\terrain\GeoidCatalog.h" />
+    <ClInclude Include="io\Terrain\GeoidCatalog.h" />
     <ClInclude Include="domain\terrain\HeightEvidence.h" />
     <ClInclude Include="domain\terrain\TerrainProduct.h" />
     <ClInclude Include="domain\terrain\TerrainProfile.h" />
@@ -323,7 +338,7 @@
     <ClInclude Include="io\Terrain\TerrainCatalog.h" />
     <ClInclude Include="io\Terrain\TerrainReaderFactory.h" />
     <ClInclude Include="io\Terrain\TerrainStore.h" />
-    <ClInclude Include="io\Terrain\VerticalDecision.h" />
+    <ClInclude Include="domain\terrain\VerticalDecision.h" />
     <ClInclude Include="products\ProductDirectory.h" />
     <ClInclude Include="products\ProductManager.h" />
     <ClInclude Include="products\ProductReader.h" />
@@ -420,10 +435,10 @@
     <QtMoc Include="services\IUnwrappingService.h" />
     <ClCompile Include="services\Interferometry\InterferogramServiceImpl.cpp" />
     <QtMoc Include="services\Interferometry\InterferogramServiceImpl.h" />
-    <ClInclude Include="services\Interferometry\MapPreflight.h" />
-    <ClInclude Include="services\Interferometry\PipelineContext.h" />
-    <ClInclude Include="services\Registration\OrbitPair.h" />
-    <ClInclude Include="services\Registration\PipelineContext.h" />
+    <ClInclude Include="sensors\Sentinel1\TOPS\MapPreflight.h" />
+    <ClInclude Include="algorithms\Interferometry\PipelineContext.h" />
+    <ClInclude Include="sensors\Sentinel1\OrbitPair.h" />
+    <ClInclude Include="algorithms\Registration\PipelineContext.h" />
     <ClCompile Include="services\Registration\RegistrationServiceImpl.cpp" />
     <QtMoc Include="services\Registration\RegistrationServiceImpl.h" />
     <ClCompile Include="services\Registration\strategy\PipelineBuilder.cpp" />
@@ -432,9 +447,9 @@
     <ClInclude Include="services\Registration\strategy\ProductDetector.h" />
     <ClCompile Include="services\Registration\strategy\StrategyFactory.cpp" />
     <ClInclude Include="services\Registration\strategy\StrategyFactory.h" />
-    <ClInclude Include="services\Registration\types\RegistrationTypes.h" />
+    <ClInclude Include="domain\registration\RegistrationTypes.h" />
     <ClInclude Include="services\Deformation\LosService.h" />
-    <ClInclude Include="services\Unified\Operation.h" />
+    <ClInclude Include="domain\Operation.h" />
     <ClCompile Include="services\Unified\ProcessingService.cpp" />
     <ClInclude Include="services\Unified\ProcessingService.h" />
     <ClCompile Include="services\Unified\Radar.cpp" />

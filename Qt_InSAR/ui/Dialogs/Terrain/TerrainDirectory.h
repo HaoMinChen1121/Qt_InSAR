@@ -1,3 +1,4 @@
+#include "io/Terrain/TerrainProfileStore.h"
 #pragma once
 #include "ui/Dialogs/Terrain/TerrainDialog.h"
 #include <QFileDialog>
@@ -100,10 +101,10 @@ inline bool prepareSelection(QWidget* parent,const QString& path,const QString& 
     }
     TerrainProfile profile;
     if(!id.inferred())return configure(parent,path,profile,false);
-    if(TerrainProfile::load(path,profile))return true;
+    if(terrain::ProfileStore::load(path,profile))return true;
     profile.kind=id.spec.value("surface").toString();
     profile.source=id.title()+QStringLiteral("（规格推断）");
-    if(profile.save(path))return true;
+    if(terrain::ProfileStore::save(path,profile))return true;
     QMessageBox::warning(parent,QStringLiteral("高程产品"),QStringLiteral("无法保存本机设置 ")+path);
     return false;
 }

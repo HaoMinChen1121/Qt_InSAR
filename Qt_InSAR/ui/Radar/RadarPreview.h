@@ -5,7 +5,7 @@
 #include "core/Cache/SarPowerCache.h"
 #include <QSet>
 #include <QPainterPath>
-#include "domain/BurstOverlap.h"
+#include "io/SAFE/BurstMetadataReader.h"
 #include "products/Provenance.h"
 #include <QGraphicsView>
 #include <QGraphicsScene>

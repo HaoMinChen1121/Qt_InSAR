@@ -1,3 +1,5 @@
+#include "io/Terrain/TerrainProfileStore.h"
+#include "domain/params/ProcessingParameters.h"
 #include "ui/mainwindow.h"
 #include "SARibbonCategory.h"
 #include "SARibbonPanel.h"
@@ -49,7 +51,7 @@ void MainWindow::createCategoryInterferogram(SARibbonCategory* page)
         if (!f.isEmpty()) {
             mIfgParams.demPath = f;
             mIfgParams.terrainProfile = TerrainProfile{};
-            TerrainProfile::load(f, mIfgParams.terrainProfile);
+            terrain::ProfileStore::load(f, mIfgParams.terrainProfile);
         }
     });
 
@@ -59,8 +61,7 @@ void MainWindow::createCategoryInterferogram(SARibbonCategory* page)
     pnlExec->addLargeAction(actExecIfg);
     connect(actExecIfg, &QAction::triggered, this, [this, prefilter]() {
         mIfgParams.prefilter = prefilter->isChecked();
-        mIfgParams.rangeLooks = mIfgRgSpin->value();
-        mIfgParams.azimuthLooks = mIfgAzSpin->value();
+        parameters::multilook(mIfgParams, {{"range", mIfgRgSpin->value()}, {"azimuth", mIfgAzSpin->value()}});
         if (mIfgParams.masterQsarPath.isEmpty() || mIfgParams.slaveQsarPath.isEmpty()) {
             QMessageBox::warning(this, QStringLiteral("提示"),
                                  QStringLiteral("请在高级参数中指定原始主影像和已配准的辅影像 QSAR"));
@@ -73,8 +74,7 @@ void MainWindow::createCategoryInterferogram(SARibbonCategory* page)
     pnlExec->addSmallAction(actAdvIfg);
     connect(actAdvIfg, &QAction::triggered, this, [this, refCombo]() {
         InterferogramDialog dlg(this);
-        mIfgParams.rangeLooks = mIfgRgSpin->value();
-        mIfgParams.azimuthLooks = mIfgAzSpin->value();
+        parameters::multilook(mIfgParams, {{"range", mIfgRgSpin->value()}, {"azimuth", mIfgAzSpin->value()}});
         dlg.setParams(mIfgParams);
         if (dlg.exec() == QDialog::Accepted) {
             mIfgParams = dlg.params();
