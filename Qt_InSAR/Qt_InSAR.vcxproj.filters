@@ -103,6 +103,8 @@
     <ClInclude Include="algorithms\NisarTiles.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\RifgBaseline.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\RifgInput.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\SceneFilter.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\SceneUnwrap.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\AlosAudit.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\AlosCeos.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\AlosFilter.h"><Filter>algorithms</Filter></ClInclude>

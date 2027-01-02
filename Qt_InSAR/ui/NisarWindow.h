@@ -63,7 +63,7 @@ inline bool choose(QWidget *parent, QString path, FilterParams &filter,
     water.setPlaceholderText("可选，已知失相干区的列 行 宽 高，仅用于估计");
     form.addRow("独立视数样区", &water);
   }
-  QLabel note("首次请用中心选区。整景滤波需要较多内存。解缠采用高级参数中的 "
+  QLabel note("整景滤波与解缠均自动分块。解缠采用高级参数中的 "
               "NCORRLOOKS 假设值。");
   note.setWordWrap(true);
   form.addRow(&note);

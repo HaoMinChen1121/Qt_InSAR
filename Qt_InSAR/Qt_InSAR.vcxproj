@@ -232,6 +232,8 @@
     <ClInclude Include="algorithms\NisarTiles.h" />
     <ClInclude Include="algorithms\RifgBaseline.h" />
     <ClInclude Include="algorithms\RifgInput.h" />
+    <ClInclude Include="algorithms\SceneFilter.h" />
+    <ClInclude Include="algorithms\SceneUnwrap.h" />
     <ClInclude Include="algorithms\AlosAudit.h" />
     <ClInclude Include="algorithms\AlosCeos.h" />
     <ClInclude Include="algorithms\AlosFilter.h" />

@@ -60,7 +60,9 @@ bool metadata(QTreeWidget *tree, QString path) {
   for (auto key :
        {"validFraction", "overlapPixels", "localAnchors", "rootFailures",
         "bracketRoots", "validPixels", "meanCoherence", "fitRmsPx", "inliers",
-        "phaseReference", "snaphuRewrapRMSE", "looksAssumed"})
+        "phaseReference", "snaphuRewrapRMSE", "looksAssumed", "tileCount",
+        "tileRows", "tileColumns", "halo", "regions", "weakPairs",
+        "cycleConflicts"})
     if (report.contains(key))
       add(key, report[key].toVariant().toString());
   add("质量报告", QFileInfo(path).dir().filePath("report.json"));
@@ -92,7 +94,7 @@ QString open(QWidget *owner, bool process) {
     QFormLayout l(&d);
     QComboBox task, pol;
     task.addItems({"双景配准与干涉图 · 两份 SLC", "Goldstein 滤波 · IFG",
-                   "SNAPHU 解缠 · FILTERED", "地理编码 · UNW",
+                   "SNAPHU 整景自动分块解缠 · FILTERED", "地理编码 · UNW",
                    "复用常高 IFG · DEM 差分"});
     pol.addItems({"HH", "HV"});
     l.addRow("处理阶段", &task);
@@ -156,6 +158,18 @@ QString open(QWidget *owner, bool process) {
     l.addRow("FFT 边长", &patch);
     l.addRow("相干阈值", &threshold);
     l.addRow("有效视数（假设值）", &looks);
+    QComboBox tile, halo;
+    tile.addItem("自动（最大 2048）", 2048);
+    for (int n : {512, 1024, 2048, 3072, 4096})
+      tile.addItem(QString::number(n), n);
+    halo.addItems({"32", "64", "128", "256"});
+    halo.setCurrentText("128");
+    auto layout = new QHBoxLayout;
+    layout->addWidget(&tile);
+    layout->addWidget(&halo);
+    l.addRow("解缠块边长 / 单侧重叠（像元）", layout);
+    tile.setToolTip("按输入尺寸均分为若干块。内存紧张可选 1024。");
+    halo.setToolTip("每块向相邻区域扩展的像元数，最多为块边长的四分之一。");
     auto update = [&] {
       int t = task.currentIndex();
       b->parentWidget()->setEnabled(!t);
@@ -191,6 +205,8 @@ QString open(QWidget *owner, bool process) {
       ay.setEnabled(!t || t == 4);
       alpha.setEnabled(t == 1);
       patch.setEnabled(t == 1);
+      tile.setEnabled(t == 2);
+      halo.setEnabled(t == 2);
       looks.setEnabled(t == 2);
       threshold.setEnabled(t == 2);
     };
@@ -274,6 +290,13 @@ QString open(QWidget *owner, bool process) {
       j.patch = patch.currentText().toInt();
       j.threshold = threshold.value();
       j.looks = looks.value();
+      j.tile = tile.currentData().toInt();
+      j.halo = halo.currentText().toInt();
+      if (j.task == 3 && j.halo > j.tile / 4) {
+        QMessageBox::warning(&d, "解缠",
+                             "单侧重叠不能超过解缠块边长的四分之一。");
+        return;
+      }
       if (j.task == 1) {
         j.fullScene = scope.currentIndex() == 1;
         j.radius = search.currentText().toInt();
