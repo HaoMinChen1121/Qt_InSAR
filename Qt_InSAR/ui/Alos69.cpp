@@ -1,7 +1,7 @@
 #include "Alos69.h"
-#include "AlosAspect.h"
 #include "../algorithms/AlosAudit.h"
 #include "../algorithms/AlosFlow.h"
+#include "AlosAspect.h"
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -34,12 +34,13 @@ bool metadata(QTreeWidget *tree, QString path) {
   add("文件", path);
   add("轨道模型", m.contains("geometry") ? "右视 · 零多普勒近似"
                                          : m["geometryWarning"].toString());
-  auto scale=spacing(m);
-  if(scale.range>0){
-    add("地距采样估计 (m)",QString::number(scale.range,'f',3));
-    add("方位采样估计 (m)",QString::number(scale.azimuth,'f',3));
-    add("显示高宽比系数",QString::number(scale.ratio(),'f',5));
-  }else add("显示比例","几何不可用，按原始行列显示");
+  auto scale = spacing(m);
+  if (scale.range > 0) {
+    add("地距采样估计 (m)", QString::number(scale.range, 'f', 3));
+    add("方位采样估计 (m)", QString::number(scale.azimuth, 'f', 3));
+    add("显示高宽比系数", QString::number(scale.ratio(), 'f', 5));
+  } else
+    add("显示比例", "几何不可用，按原始行列显示");
   auto geo = m["geometry"].toObject();
   if (!geo.isEmpty()) {
     add("首行 UTC", geo["firstLineUTC"].toString());
@@ -108,8 +109,16 @@ QString open(QWidget *owner, bool process) {
          dem = path("椭球高 DEM（米）", "", 1),
          out = path("输出父目录", settings.value("alos1/out").toString(), 2);
     l.addRow("极化", &pol);
+    QComboBox scope, search;
+    scope.addItems(
+        {"中心 2048 × 2048", "整景（全景）· 主景完整范围", "自定义选区"});
+    search.addItems({"48", "96", "192", "384"});
+    search.setToolTip(
+        "配准拟合失败时，若初始半径小于 192，将自动扩大至 192 像元重试一次。");
+    l.addRow("配准范围", &scope);
+    l.addRow("搜索半径（像元）", &search);
     QLineEdit roi, seed("0 0");
-    roi.setPlaceholderText("从 0 起算，空白取中心 2048 × 2048");
+    roi.setPlaceholderText("从 0 起算，输入列 行 宽 高");
     QCheckBox manual("手动初值，仅配准与干涉，保留平地和地形相位");
     QDoubleSpinBox height, alpha, threshold, looks;
     height.setRange(-500, 9000);
@@ -132,7 +141,27 @@ QString open(QWidget *owner, bool process) {
     auto update = [&] {
       int t = task.currentIndex();
       b->parentWidget()->setEnabled(!t);
-      roi.setEnabled(!t);
+      scope.setEnabled(!t);
+      search.setEnabled(!t);
+      roi.setEnabled(!t && scope.currentIndex() == 2);
+      if (scope.currentIndex() != 2) {
+        roi.clear();
+        QJsonObject meta;
+        if (a->text().endsWith(".qsar", Qt::CaseInsensitive))
+          meta = stage::read(a->text())["alos"].toObject();
+        int w = meta["width"].toInt(), h = meta["height"].toInt();
+        if (!t && w > 0 && h > 0) {
+          int x = scope.currentIndex() ? w : std::min(2048, w),
+              y = scope.currentIndex() ? h : std::min(2048, h);
+          roi.setPlaceholderText(QString("%1 %2 %3 %4")
+                                     .arg((w - x) / 2)
+                                     .arg((h - y) / 2)
+                                     .arg(x)
+                                     .arg(y));
+        } else
+          roi.setPlaceholderText(t ? "沿用输入范围" : "请选择主景 alos.qsar");
+      } else
+        roi.setPlaceholderText("从 0 起算，输入列 行 宽 高");
       manual.setEnabled(!t);
       seed.setEnabled(!t && manual.isChecked());
       dem->parentWidget()->setEnabled(t == 3 || (!t && !manual.isChecked()));
@@ -144,6 +173,10 @@ QString open(QWidget *owner, bool process) {
     };
     QObject::connect(&task, QOverload<int>::of(&QComboBox::currentIndexChanged),
                      &d, update);
+    QObject::connect(&scope,
+                     QOverload<int>::of(&QComboBox::currentIndexChanged), &d,
+                     update);
+    QObject::connect(a, &QLineEdit::textChanged, &d, update);
     QObject::connect(&manual, &QCheckBox::toggled, &d, update);
     QObject::connect(dem, &QLineEdit::textChanged, &d, update);
     task.setCurrentIndex(std::max(
@@ -207,7 +240,10 @@ QString open(QWidget *owner, bool process) {
       j.threshold = threshold.value();
       j.looks = looks.value();
       if (j.task == 1) {
-        if (!roi.text().trimmed().isEmpty()) {
+        j.fullScene = scope.currentIndex() == 1;
+        j.radius = search.currentText().toInt();
+        j.roi = {};
+        if (scope.currentIndex() == 2) {
           auto v = parse(roi.text(), 4);
           if (v.isEmpty() || v[2] < 128 || v[3] < 128) {
             QMessageBox::warning(&d, "选区", "请输入列 行 宽 高，边长至少 128");
@@ -231,7 +267,9 @@ QString open(QWidget *owner, bool process) {
   }
   if (j.task != 5)
     settings.setValue("alos1/out", j.parent);
-  QProgressDialog bar("ALOS-1 · 正在处理", "取消", 0, 0, owner);
+  QProgressDialog bar(j.task == 1 ? "ALOS-1 · 配准与干涉图生成"
+                                  : "ALOS-1 · 正在处理",
+                      "取消", 0, 0, owner);
   bar.setWindowModality(Qt::ApplicationModal);
   bar.setAutoClose(false);
   bar.show();

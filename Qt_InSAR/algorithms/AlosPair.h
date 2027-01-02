@@ -4,6 +4,7 @@
 #include "TerrainRaster.h"
 #include <QFile>
 #include <QRect>
+#include <QStorageInfo>
 #include <QTemporaryDir>
 #include <array>
 #include <atomic>
@@ -305,9 +306,9 @@ inline QJsonObject pair(QString reference, QString secondary, QRect roi,
   update(0);
   auto a = openSlc(reference), b = openSlc(secondary);
   int w = roi.width(), h = roi.height();
-  require(w >= 128 && h >= 128 && qint64(w) * h <= 100000000 &&
+  require(w >= 128 && h >= 128 && qint64(w) * h <= 300000000 &&
               bounds(a.get()).contains(roi),
-          "ALOS 选区须在主影像内，边长至少 128 且不超过一亿像元");
+          "ALOS 选区须在主影像内，边长至少 128 且不超过三亿像元");
   require(radius >= 2 && radius <= 512 && std::abs(double(seed.x())) < 1e7 &&
               std::abs(double(seed.y())) < 1e7,
           "ALOS 搜索半径或初始偏移无效");
@@ -372,27 +373,68 @@ inline QJsonObject pair(QString reference, QString secondary, QRect roi,
   };
   std::vector<Tie> ties;
   int n = std::clamp(std::min(w, h) / 3, 48, 128) & ~1;
-  for (int j = 0; j < 5; ++j)
-    for (int i = 0; i < 5; ++i) {
-      update(15 + j * 5 + i);
-      int x = n / 2 + (w - n) * i / 4, y = n / 2 + (h - n) * j / 4;
-      Tie t{x / (w - 1.) - .5, y / (h - 1.) - .5, 0, 0, 0};
-      QPointF d = predict(t.u, t.v);
-      if (!std::isfinite(d.x()))
-        continue;
-      if (match(a.get(), b.get(), x + roi.x(), y + roi.y(),
-                seed.x() + qRound(d.x()), seed.y() + qRound(d.y()), n, radius,
-                t)) {
-        t.x -= d.x();
-        t.y -= d.y();
-        ties.push_back(t);
+  const int cols = w > 4096 ? 7 : 5, rows = h > 8192 ? 11 : h > 4096 ? 7 : 5;
+  int used = 0, geometryPoints = 0, attempts = 0;
+  double rms = 0;
+  Affine fit;
+  const int initialRadius = radius;
+  for (;;) {
+    ++attempts;
+    geometryPoints = 0;
+    ties.clear();
+    for (int j = 0; j < rows; ++j)
+      for (int i = 0; i < cols; ++i) {
+        update((attempts == 1 ? 15 : 28) +
+               (attempts == 1 ? 13 : 12) * (j * cols + i) / (rows * cols));
+        // Cell centres avoid zero-padded borders and missing slave overlap.
+        int x = n / 2 + int((w - n) * (i + .5) / cols),
+            y = n / 2 + int((h - n) * (j + .5) / rows);
+        Tie t{x / (w - 1.) - .5, y / (h - 1.) - .5, 0, 0, 0};
+        auto d = predict(t.u, t.v);
+        if (!std::isfinite(d.x()) || !std::isfinite(d.y()))
+          continue;
+        ++geometryPoints;
+        if (match(a.get(), b.get(), x + roi.x(), y + roi.y(),
+                  seed.x() + qRound(d.x()), seed.y() + qRound(d.y()), n, radius,
+                  t)) {
+          t.x -= d.x();
+          t.y -= d.y();
+          ties.push_back(t);
+        }
       }
+    try {
+      fit = robustFit(ties, used, rms);
+      break;
+    } catch (const std::runtime_error &e) {
+      if (geometryPoints >= 5 && radius < 192) {
+        radius = 192;
+        continue;
+      }
+      auto msg = QString("配准失败，网格 %1 点，几何有效 %2 点，匹配 %3 "
+                         "点，搜索半径 %4 像元。")
+                     .arg(rows * cols)
+                     .arg(geometryPoints)
+                     .arg(int(ties.size()))
+                     .arg(radius);
+      msg +=
+          geometryPoints < 5
+              ? QString(
+                    "请检查双景轨道、DEM 覆盖及高程基准，或先不带 DEM 测试。")
+              : QString::fromUtf8(e.what());
+      throw std::runtime_error(msg.toUtf8().constData());
     }
-  int used;
-  double rms;
-  auto fit = robustFit(ties, used, rms);
+  }
   QDir dir(outputDir);
   require(!outputDir.isEmpty() && dir.mkpath("."), "ALOS 输出目录创建失败");
+  const qint64 outputBytes =
+      qint64((w + 255) / 256) * ((h + 255) / 256) * 256 * 256 * 16;
+  QStorageInfo store(dir.absolutePath());
+  if (store.isValid() && store.isReady() && store.bytesAvailable() >= 0 &&
+      store.bytesAvailable() < outputBytes + 16777216)
+    throw std::runtime_error(QString("输出空间不足，预计至少 %1 MiB")
+                                 .arg(outputBytes / 1048576 + 16)
+                                 .toUtf8()
+                                 .constData());
   QTemporaryDir tmp(dir.absoluteFilePath(".pair-XXXXXX"));
   require(tmp.isValid(), "ALOS 暂存目录创建失败");
   QStringList names{"wrapped_phase_rad.tif", "coherence.tif",
@@ -534,6 +576,13 @@ inline QJsonObject pair(QString reference, QString secondary, QRect roi,
       {"validFraction", double(valid) / (w * h)},
       {"ties", int(ties.size())},
       {"searchRadius", radius},
+      {"initialRadius", initialRadius},
+      {"attempts", attempts},
+      {"fullScene", roi == bounds(a.get())},
+      {"controlGrid", QJsonArray{cols, rows}},
+      {"geometryPoints", geometryPoints},
+      {"tileSize", 256},
+      {"halo", 3},
       {"seed", QJsonArray{seed.x(), seed.y()}},
       {"controls", controls},
       {"controlFields",

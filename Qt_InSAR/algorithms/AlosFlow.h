@@ -10,7 +10,8 @@ struct Job {
   int task = 0;
   QString a, b, parent, dem, pol = "HH";
   QRect roi;
-  bool manual = false;
+  bool manual = false, fullScene = false;
+  int radius = 48;
   QPoint seed;
   double height = 0, alpha = .6, threshold = .30, looks = 10;
   int patch = 32;
@@ -105,12 +106,17 @@ inline QString run(Job j, std::atomic_bool &stop,
                  m["mode"] == n["mode"] && m["direction"] == n["direction"],
              "请选择不同日期、同轨同帧、同方向同模式的 ALOS-1 SLC");
       int w = m["width"].toInt(), h = m["height"].toInt();
-      if (j.roi.isNull())
-        j.roi = QRect((w - 2048) / 2, (h - 2048) / 2, 2048, 2048);
+      ensure(w >= 128 && h >= 128 && w <= 1000000 && h <= 1000000,
+             "主景尺寸无效");
+      if (j.fullScene)
+        j.roi = QRect(0, 0, w, h);
+      else if (j.roi.isNull()) {
+        int x = std::min(w, 2048), y = std::min(h, 2048);
+        j.roi = QRect((w - x) / 2, (h - y) / 2, x, y);
+      }
       ensure(QRect(0, 0, w, h).contains(j.roi) && j.roi.width() >= 128 &&
-                 j.roi.height() >= 128 && j.roi.width() <= 4096 &&
-                 j.roi.height() <= 4096,
-             "选区超界或边长不在 128 至 4096 之间");
+                 j.roi.height() >= 128,
+             "选区超出主景或边长小于 128");
       alosgeo::Model ref, sec;
       if (!j.manual) {
         ensure(m.contains("geometry") && n.contains("geometry"),
@@ -122,7 +128,7 @@ inline QString run(Job j, std::atomic_bool &stop,
       report =
           alos::pair(member(j.a, "amplitude", j.pol),
                      member(j.b, "amplitude", j.pol), j.roi, tmp.path(), &stop,
-                     progress, j.seed, 48, j.manual ? nullptr : &ref,
+                     progress, j.seed, j.radius, j.manual ? nullptr : &ref,
                      j.manual ? nullptr : &sec, j.height, j.dem);
       m["secondary"] = b;
       m["secondarySource"] = j.b;
