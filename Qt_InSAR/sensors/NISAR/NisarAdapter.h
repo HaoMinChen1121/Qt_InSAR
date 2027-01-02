@@ -8,9 +8,10 @@ struct NisarAdapter {
     return {
       {"import",
        {"导入 RIFG / RUNW / GUNW", {"frequency", "threshold", "sign"}}},
+      {"los", {"RUNW / GUNW 参考区 LOS", {"frequency", "threshold", "sign", "roi"}}},
       {"filter",
        {"RIFG 滤波", {"roi", "amplitude", "alpha", "window", "threshold"}}},
-      {"unwrap", {"雷达解缠", {"looks", "threshold", "minArea"}}}};
+      {"unwrap", {"雷达解缠", {"looks", "threshold", "minArea", "mcf", "diagnostics"}}}};
   }
   static QString process(const Request &, Control &, Progress);
 };

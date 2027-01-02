@@ -1,3 +1,4 @@
+#include "domain/params/ProcessingParameters.h"
 #include "services/Unified/Radar.h"
 #include "services/Unified/ServiceCall.h"
 #include "services/Filtering/FilterServiceImpl.h"
@@ -11,9 +12,7 @@ FilterParams filterParams(const Request &j) {
   p.inputProductId = j.input;
   p.outputDir = j.output;
   p.polarization = j.pol;
-  p.goldsteinAlpha = v["alpha"].toDouble(.6);
-  p.goldsteinWindowSize = v["window"].toInt(32);
-  p.coherenceThreshold = v["threshold"].toDouble(.30);
+  parameters::filter(p, v);
   return p;
 }
 
@@ -30,9 +29,7 @@ UnwrappingParams unwrapParams(const Request &j,
   p.polarization = j.pol;
   p.outputDir = j.output;
   p.source = j.input;
-  p.looks = v["looks"].toDouble(23.8);
-  p.coherenceThreshold = v["threshold"].toDouble(.30);
-  p.minRegionSize = v["minArea"].toInt(100);
+  parameters::unwrap(p, v);
   p.filterHistory = "复用已有滤波相位";
   for (const auto &b : product.bands) {
     if (b.polarization != j.pol)

@@ -38,8 +38,13 @@ inline void publish(QDir dir,QString name,QString kind,QString source,bool radar
         {"productType",kind},{"sourceMaster",QFileInfo(source).dir().dirName()},
         {"sourceProduct",source},{"created",now},{"bands",bands},{"radar",radar},{"report",quality}};
     provenance::stamp(dir,root,kind,source,radar);
+    if(report.value("sensor")=="ALOS1" && !radar){
+        root["sensor"]="ALOS1";
+        root["coordinateDomain"]="map";
+        for(auto key:{"observation","unit"}) if(report.contains(key))root[key]=report.value(key);
+    }
     if(kind=="GeocodedPhase"){
-        QJsonObject context{{"version",1},{"role","calculation/output"},{"gridSource","parentRadarLookup"}};
+        QJsonObject context{{"version",1},{"role","calculation/output"},{"gridSource",report.value("gridSource").toString("parentRadarLookup")}};
         for(auto k:{"targetEPSG","crs","geoTransform","width","height","pixelRegistration","geolocationMode","geocodingModel"})
             if(report.contains(k))context[k]=report.value(k);
         report["spatialReference"]=context;
@@ -60,7 +65,7 @@ inline void publish(QDir dir,QString name,QString kind,QString source,bool radar
         auto grid=report["outputGrid"].toObject();
         auto context=report["spatialReference"].toObject();
         context["version"]=1;context["role"]="calculation/output";
-        context["gridSource"]=kind=="GeocodedPhase"?"parentRadarLookup":"geocodedPhase";
+        context["gridSource"]=kind=="GeocodedPhase"?report.value("gridSource").toString("parentRadarLookup"):"geocodedPhase";
         context["crs"]=grid["wkt"];
         context["targetEPSG"]=grid["epsg"].toInt()>0?grid.value("epsg"):QJsonValue(QJsonValue::Null);
         for(auto k:{"width","height","geoTransform","pixelRegistration","mode"})context[k]=grid.value(k);

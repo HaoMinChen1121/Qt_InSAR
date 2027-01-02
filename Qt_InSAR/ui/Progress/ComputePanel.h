@@ -2,6 +2,7 @@
 #include "core/Task/SceneJobs.h"
 #include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QCloseEvent>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -76,8 +77,9 @@ inline void settings(QWidget *parent) {
   timer.start(1000);
   Policy p = policy();
   QCheckBox multi("启用多线程计算"), automatic("自动调节解缠并行数"),
-      clean("成功后清理解缠缓存"), resume("复用已校验分块，支持断点续算"),
-      gpu("尝试 CUDA 相位提取（实验性，失败回退 CPU）");
+      clean("成功后清理解缠缓存"), resume("复用已校验分块，支持断点续算");
+  QComboBox phaseBackend;
+  phaseBackend.addItems({"CPU", "CUDA · 每块抽检，失败回退 CPU", "CUDA · 逐像元校验，失败回退 CPU"});
   form.addRow(&multi);
   form.addRow(&automatic);
   QCheckBox guard("启用解缠内存保护（内存不足时限制派发）");
@@ -121,7 +123,7 @@ inline void settings(QWidget *parent) {
   });
   form.addRow(&clean);
   form.addRow(&resume);
-  form.addRow(&gpu);
+  form.addRow("滤波相位提取", &phaseBackend);
   form.addRow(
       new QLabel("新任务生效。关闭保护后仅监测内存，高并行可能导致换页或内存不足。"));
   auto load = [&] {
@@ -131,7 +133,7 @@ inline void settings(QWidget *parent) {
     refreshGuard();
     clean.setChecked(p.clean);
     resume.setChecked(p.resume);
-    gpu.setChecked(p.gpu);
+    phaseBackend.setCurrentIndex(!p.gpu ? 0 : (p.verifyAllAngles ? 2 : 1));
     threads->setValue(p.threads);
     initial->setValue(p.initial);
     floorBox.setValue(p.floorGB);
@@ -166,7 +168,8 @@ inline void settings(QWidget *parent) {
     p.memoryGuard = guard.isChecked();
     p.clean = clean.isChecked();
     p.resume = resume.isChecked();
-    p.gpu = gpu.isChecked();
+    p.gpu = phaseBackend.currentIndex() != 0;
+    p.verifyAllAngles = phaseBackend.currentIndex() == 2;
     p.threads = threads->value();
     p.initial = initial->value();
     p.floorGB = floorBox.value();

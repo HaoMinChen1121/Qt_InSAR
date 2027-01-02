@@ -190,6 +190,14 @@
     <ClInclude Include="algorithms\Unwrapping\QualityUnwrap.h" />
     <ClInclude Include="algorithms\Unwrapping\SceneUnwrap.h" />
     <ClInclude Include="algorithms\Unwrapping\UnwrapRaster.h" />
+    <ClCompile Include="app\LayerEvents.cpp" />
+    <ClCompile Include="app\LayerImport.cpp" />
+    <ClCompile Include="app\ProcessingActions.cpp" />
+    <ClCompile Include="app\ProductSelection.cpp" />
+    <ClCompile Include="app\RadarViews.cpp" />
+    <ClCompile Include="app\SpatialProject.cpp" />
+    <ClInclude Include="core\Compute\PhaseBackend.h" />
+    <ClInclude Include="domain\params\ProcessingParameters.h" />
     <ClCompile Include="app\ApplicationController.cpp" />
     <QtMoc Include="app\ApplicationController.h" />
     <ClInclude Include="app\Configuration\GisRuntime.h" />

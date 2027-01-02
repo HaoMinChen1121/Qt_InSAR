@@ -293,7 +293,8 @@ inline QJsonObject geocode(const Model &m, const QString &phaseTif,
                            const QString &demTif, const QString &outTif,
                            int colOffset = 0, int rowOffset = 0,
                            int colLooks = 1, int rowLooks = 1,
-                           std::atomic_bool *cancel = nullptr) {
+                           std::atomic_bool *cancel = nullptr,
+                           const QStringList &quality = {}) {
   m.validate();
   auto check = [&]() { require(!cancel || !cancel->load(), "地理编码已取消"); };
   check();
@@ -341,6 +342,31 @@ inline QJsonObject geocode(const Model &m, const QString &phaseTif,
               result->SetProjection(dem->GetProjectionRef()) == CE_None &&
               result->GetRasterBand(1)->SetNoDataValue(fill) == CE_None,
           "输出栅格创建失败");
+  // Reuse exactly the same radar samples. Never interpolate labels or masks.
+  std::vector<DS> sources, outputs;
+  std::vector<std::vector<quint32>> codes;
+  QStringList names;
+  if (!quality.isEmpty()) {
+    const QString suffix = "_unw_phase_geo.tif";
+    require(quality.size() == 3 && outTif.endsWith(suffix), "缺少地图质量层");
+    QStringList roles{"mask", "reliability", "conncomp"};
+    for (int k = 0; k < 3; ++k) {
+      auto srcBand = open(quality[k]);
+      require(srcBand->GetRasterXSize() == pw && srcBand->GetRasterYSize() == ph,
+              "质量层与相位尺寸不一致");
+      QString name = outTif.left(outTif.size()-suffix.size()) + "_" + roles[k] + "_geo.tif";
+      require(!QFile::exists(name), "质量层已存在");
+      QString tmp = dir.filePath(QFileInfo(name).fileName());
+      DS geo(driver->Create(tmp.toUtf8(), w, h, 1, k==2 ? GDT_UInt32 : GDT_Byte, nullptr), GDALClose);
+      require(geo && geo->SetGeoTransform(gt)==CE_None &&
+              geo->SetProjection(dem->GetProjectionRef())==CE_None &&
+              geo->GetRasterBand(1)->SetNoDataValue(0)==CE_None,"无法创建质量层");
+      sources.push_back(std::move(srcBand));
+      outputs.push_back(std::move(geo));
+      codes.emplace_back(w);
+      names.append(name);
+    }
+  }
   auto p = phase->GetRasterBand(1), d = dem->GetRasterBand(1);
   int hasP, hasD;
   double pn = p->GetNoDataValue(&hasP), dn = d->GetNoDataValue(&hasD);
@@ -366,6 +392,7 @@ inline QJsonObject geocode(const Model &m, const QString &phaseTif,
     }
     tx->Transform(w, x.data(), y.data(), nullptr, ok.data());
     std::fill(row.begin(), row.end(), fill);
+    for (auto &line : codes) std::fill(line.begin(), line.end(), 0);
     compute::ranges(w, threads, [&](int begin, int end) {
       for (int i = begin; i < end; ++i) {
         double &c = cols[i], &r = rows[i];
@@ -390,10 +417,16 @@ inline QJsonObject geocode(const Model &m, const QString &phaseTif,
               "读取解缠相位失败");
       if (std::isfinite(value) && (!hasP || value != float(pn)) &&
           value != fill) {
+        for (size_t k = 0; k < sources.size(); ++k)
+          require(sources[k]->GetRasterBand(1)->RasterIO(GF_Read, int(c), int(r), 1, 1,
+                    &codes[k][i], 1, 1, GDT_UInt32, 0, 0)==CE_None, "读取质量层失败");
         row[i] = value;
         ++valid;
       }
     }
+    for (size_t k = 0; k < outputs.size(); ++k)
+      require(outputs[k]->GetRasterBand(1)->RasterIO(GF_Write, 0, j, w, 1, codes[k].data(),
+               w, 1, GDT_UInt32, 0, 0)==CE_None, "写入质量层失败");
     require(result->GetRasterBand(1)->RasterIO(GF_Write, 0, j, w, 1, row.data(),
                                                w, 1, GDT_Float32, 0,
                                                0) == CE_None,
@@ -401,8 +434,13 @@ inline QJsonObject geocode(const Model &m, const QString &phaseTif,
   }
   require(valid > 0, "DEM 与有效解缠区域不相交");
   CPLErrorReset();
+  outputs.clear();
   result.reset();
   check();
+  require(CPLGetLastErrorType() < CE_Failure, "刷新地理编码结果失败");
+  // All outputs are inside the caller's private product transaction.
+  for (const auto &name : names)
+    require(QFile::rename(dir.filePath(QFileInfo(name).fileName()), name), "保存质量层失败");
   require(CPLGetLastErrorType() < CE_Failure && QFile::rename(temp, outTif),
           "保存地理编码结果失败");
   return {{"file", outTif},

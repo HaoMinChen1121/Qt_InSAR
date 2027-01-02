@@ -1,4 +1,5 @@
 #pragma once
+#include "core/Compute/PhaseBackend.h"
 #include "algorithms/Filtering/GoldsteinFilter.h"
 #include "algorithms/Unwrapping/SceneUnwrap.h"
 namespace sceneFilter {
@@ -55,15 +56,7 @@ Stats run(QSize size, double alpha, int patch, bool preserve, double threshold,
   int proposals = 0, rollback = 0;
   auto cfg = compute::policy();
   int threads = cfg.budget(cfg.filter), cudaTiles = 0;
-  QLibrary cuda;
-  using Angles = int (*)(const void *, float *, int);
-  Angles angles = nullptr;
-  if (cfg.gpu) {
-    cuda.setFileName(QCoreApplication::applicationDirPath() + "/QsarCuda.dll");
-    angles = reinterpret_cast<Angles>(cuda.resolve("qsarAngles"));
-    if (!angles)
-      qWarning() << "CUDA unavailable; CPU fallback" << cuda.errorString();
-  }
+  compute::PhaseBackend backend(cfg.gpu, cfg.verifyAllAngles);
   int count = 0, total = ((size.width() + side - 1) / side) *
                          ((size.height() + side - 1) / side);
   int pixels = 0, sCells = 0, sBefore = 0, sAfter = 0;
@@ -153,14 +146,8 @@ Stats run(QSize size, double alpha, int patch, bool preserve, double threshold,
       }
       std::vector<float> phase(w * h, -9999);
       std::vector<float> original(w * h);
-      bool accelerated = angles && angles(raw.data(), original.data(), w * h) &&
-                         angles(filtered.data(), phase.data(), w * h);
-      if (accelerated)
-        ++cudaTiles;
-      else if (angles) {
-        angles = nullptr;
-        qWarning() << "CUDA failed; CPU fallback";
-      }
+      bool accelerated = backend.extract(raw.data(), filtered.data(), original.data(), phase.data(), w*h);
+      if (accelerated) ++cudaTiles;
       compute::ranges(w * h, threads, [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
           if (!accelerated)
@@ -269,6 +256,7 @@ Stats run(QSize size, double alpha, int patch, bool preserve, double threshold,
       qa["residueReductionPercent"] = 100. * (before - after) / before;
   }
   qa["filterTiles"] = count;
+  qa["phaseBackend"] = backend.report();
   qa["cudaPhaseTiles"] = cudaTiles;
   qa["phaseThreads"] = threads;
   qa["halo"] = patch;

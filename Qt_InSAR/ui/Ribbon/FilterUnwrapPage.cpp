@@ -1,3 +1,4 @@
+#include "domain/params/ProcessingParameters.h"
 #include "ui/mainwindow.h"
 #include "SARibbonCategory.h"
 #include "SARibbonPanel.h"
@@ -286,12 +287,12 @@ FilterUnwrapParams MainWindow::collectFilterUnwrapParams() const
                                     ? QString()
                                     : mFilterPolCombo->currentText();
     }
-    p.filter.goldsteinAlpha = mFilterAlphaSpin->value();
-    p.filter.goldsteinWindowSize = mFilterWinSpin->value();
+    parameters::filter(p.filter, {{"alpha",mFilterAlphaSpin->value()},
+                                  {"window",mFilterWinSpin->value()}});
     p.unwrap.mode = mUnwrapMethodCombo->currentIndex();
     p.unwrap.snaphu = mSolver646->currentIndex() == 0;
     p.unwrap.mapGrid = p.unwrap.mode == 0;
-    p.unwrap.coherenceThreshold = mCohSpin->value();
+    parameters::unwrap(p.unwrap, {{"threshold",mCohSpin->value()}});
     return p;
 }
 

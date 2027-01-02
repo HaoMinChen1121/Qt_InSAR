@@ -8,9 +8,10 @@ inline QString run(const Options& o,std::function<bool(int)> progress=[](int){re
     auto root=stage::read(o.input);
     ensure(root["productType"]=="GeocodedPhase"&&!root["radar"].toBool(),"Select geocoded.qsar");
     ensure(root["coordinateDomain"]!="radar"&&root["unit"].toString("rad")=="rad","Expected map phase in radians");
+    const QString sensor=root["sensor"]=="ALOS1"?"ALOS1":"S1";
     auto file=band(o.input,"unw_phase");
     auto pol=QFileInfo(file).fileName().section('_',1,1);
-    ensure(pol=="VV"||pol=="VH"||pol=="HH"||pol=="HV","Missing S1 map phase");
+    ensure(pol=="VV"||pol=="VH"||pol=="HH"||pol=="HV","Missing map phase");
     Raster phase(file),mask(band(o.input,"mask"),&phase),grade(band(o.input,"reliability"),&phase);
     auto target=spatial::inheritedGrid(phase.ds.get(),root["outputGrid"].toObject());
     auto ccPath=band(o.input,"conncomp");
@@ -114,10 +115,10 @@ inline QString run(const Options& o,std::function<bool(int)> progress=[](int){re
     ensure(!ap||!commonRefs.empty(),"参考区与 ASF 没有共同有效像元，请检查范围及参考区");
     double ref=quantile(refs,.5),ar=ap?quantile(asfRefs,.5):0,cr=ap?quantile(commonRefs,.5):0;
     ensure(QDir().mkpath(o.output),"Invalid output directory");
-    productdir::Run dir(o.output,"S1","07_LOS",o.input);ensure(dir.isValid(),"Cannot create output");
+    productdir::Run dir(o.output,sensor,"07_LOS",o.input);ensure(dir.isValid(),"Cannot create output");
     QJsonArray bands;std::vector<DS> out;
     auto create=[&](QString tag,QString type,bool real=false){
-        auto name="S1_"+pol+"_los_"+tag+".tif";
+        auto name=sensor+"_"+pol+"_los_"+tag+".tif";
         DS ds(GetGDALDriverManager()->GetDriverByName("GTiff")->Create(dir.filePath(name).toUtf8(),w,h,1,real?GDT_Float32:GDT_Byte,nullptr),GDALClose);
         ensure(ds&&ds->SetGeoTransform(phase.gt)==CE_None&&ds->SetSpatialRef(phase.ds->GetSpatialRef())==CE_None,"Cannot create "+name);
         if(target["pixelRegistration"]=="Point")
@@ -126,7 +127,9 @@ inline QString run(const Options& o,std::function<bool(int)> progress=[](int){re
         if(type=="displacement")ds->SetMetadataItem("LOS_POSITIVE","toward_satellite");
         if(real){b->SetNoDataValue(NAN);b->SetUnitType("mm");}
         else b->SetNoDataValue(0);
-        bands.append(stage::band(name,pol,type,w,h,out.empty()));out.push_back(std::move(ds));
+        auto entry=stage::band(name,pol,type,w,h,out.empty());
+        if(sensor=="ALOS1")entry.remove("subSwath");
+        bands.append(entry);out.push_back(std::move(ds));
     };
     create("disp_mm","displacement",true);create("mask","mask");create("reliability","grade");
     create("reason","reason");create("reference","reference");
@@ -253,6 +256,7 @@ inline QString run(const Options& o,std::function<bool(int)> progress=[](int){re
         cmp["asfReferenceMm"]=ar;cmp["localCommonReferenceRad"]=cr;cmp["commonReferencePixels"]=double(asfRefs.size());
         qa["localMinusASF"]=cmp;
     }
+    if(sensor=="ALOS1")qa["sensor"]=sensor;
     stage::publish(QDir(dir.path()),"displacement","LOSDisplacement",o.input,false,bands,qa);
     auto path=dir.filePath("displacement.qsar");
     auto manifest=stage::read(path);manifest["observation"]=o.obs;manifest["unit"]="mm";

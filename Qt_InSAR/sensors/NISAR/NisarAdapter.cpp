@@ -6,11 +6,18 @@
 namespace pipeline7 {
 QString NisarAdapter::process(const Request &j, Control &ctl, Progress tick) {
   const auto &v = j.options;
-  if (j.step() == "import") {
+  if (j.step() == "import" || j.step() == "los") {
+    QString region;
+    if (j.step() == "los") {
+      nisar68::Reader input(j.input);
+      check(input.kind == "RUNW" || input.kind == "GUNW", "LOS 需要 RUNW 或 GUNW");
+      auto r = j.roi();
+      region = QString("%1 %2 %3 %4").arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height());
+    }
     auto param = v["frequency"].toString() + " " + j.pol + " " +
                  QString::number(v["threshold"].toDouble(.3), 'g', 16);
     return nisar68::execute(1, j.input, {}, j.output, param, v["sign"].toInt(),
-                            {}, {})
+                            region, {})
         .value("qsar")
         .toString();
   }

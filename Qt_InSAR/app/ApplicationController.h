@@ -84,6 +84,11 @@ public:
 private:
     void createServices();
     void wireConnections();
+    void connectProcessing();
+    void connectSpatialControls();
+    void connectRadarViews();
+    void connectLayerImport();
+    void connectLayerEvents();
     void displaySar(const QString& path,QString raster={},bool reload=false);
     void rebuildCanvasLayers();
     // 滤波→解缠链: 逐极化推进 (filter finished → unwrap → 下一极化)

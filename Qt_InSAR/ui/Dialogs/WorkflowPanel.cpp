@@ -1,3 +1,4 @@
+#include "domain/params/ProcessingParameters.h"
 #include "ui/Dialogs/WorkflowPanel.h"
 #include "core/Utilities/Version.h"
 #include "workflow/Plan.h"
@@ -97,6 +98,8 @@ bool editStep(QWidget *owner, Request &j, bool allowLink) {
                                       {"looks", "有效视数"},
                                       {"autoLooks", "试验性视数估算"},
                                       {"minArea", "连通域最小面积"},
+                                      {"mcf", "使用 MCF 初始化"},
+                                      {"diagnostics", "保留诊断栅格"},
                                       {"maxRegions", "每块最大域数"},
                                       {"tile", "分块边长（空为自动）"},
                                       {"workers", "最大并行数"},
@@ -111,6 +114,7 @@ bool editStep(QWidget *owner, Request &j, bool allowLink) {
                                       {"sign", "相位转 LOS"},
                                       {"amplitude", "采用复数振幅"},
                                       {"interpolate", "同域双线性插值"},
+                                      {"qualityBands", "生成含质量层的地图 QSAR（供 LOS）"},
                                       {"grade", "最低可靠等级"}};
   QMap<QString, std::function<QJsonValue()>> values;
   auto update = [&](bool changed) {
@@ -118,29 +122,7 @@ bool editStep(QWidget *owner, Request &j, bool allowLink) {
     auto spec = registry().value(key);
     other->setEnabled(spec.pair);
     out->setEnabled(key != "S1/geocode");
-    bool alos = key.startsWith("ALOS1/");
-    QJsonObject defaults{{"range", alos ? 1 : 20},
-                         {"azimuth", alos ? 5 : 4},
-                         {"height", 1500},
-                         {"radius", 48},
-                         {"alpha", .6},
-                         {"threshold", .30},
-                         {"window", 32},
-                         {"looks", alos ? 10. : 23.8},
-                         {"autoLooks", false},
-                         {"minArea", 100},
-                         {"maxRegions", 4096},
-                         {"workers", 16},
-                         {"halo", 128},
-                         {"cost", 300},
-                         {"power", true},
-                         {"multi", true},
-                         {"slope", true},
-                         {"adaptive", true},
-                         {"grid", 0},
-                         {"amplitude", false},
-                         {"interpolate", false},
-                         {"grade", 2}};
+    const auto defaults = parameters::defaultsFor(key);
     QString msg = "单步可独立运行。输入 $prev 引用上一行成功生成的成果。";
     if (key == "S1/geocode")
       msg = "输出沿用源产品所在目录。";
@@ -150,8 +132,10 @@ bool editStep(QWidget *owner, Request &j, bool allowLink) {
       msg = "RUNW / GUNW 必须确认相位符号。RIFG 无需设置符号。";
     if (key == "S1/register" || key == "S1/ifg" || key == "S1/diff_ifg")
       msg = "按原服务处理共同极化。使用 DEM 前请在本机确认高程基准。";
-    if (key == "S1/los" || key == "NISAR/filter")
+    if (key.endsWith("/los") || key == "NISAR/filter")
       msg = "必须填写选区，行列从 0 开始。LOS 采用该参考区中位数。";
+    if (key == "NISAR/los")
+      msg = "输入 RUNW 或 GUNW HDF5，确认频组、符号及零起始参考区。沿用输入网格。";
     if (key == "ALOS1/geocode")
       msg = "请提供已转换为椭球高的 DEM。";
     hint.setText(msg);

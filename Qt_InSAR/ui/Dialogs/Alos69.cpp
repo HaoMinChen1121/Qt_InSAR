@@ -1,3 +1,4 @@
+#include "domain/params/ProcessingParameters.h"
 #include "ui/Dialogs/Alos69.h"
 #include "sensors/ALOS/AlosAudit.h"
 #include "sensors/ALOS/AlosFlow.h"
@@ -532,16 +533,13 @@ QString open(QWidget *owner, bool process) {
       j.strictPower = true;
       j.componentCost = cost.currentText().toInt();
       j.powerCoherence = powerCoherence.isChecked();
-      j.alpha = alpha.value();
-      j.patch = patch.currentText().toInt();
-      j.threshold = threshold.value();
+      parameters::commonAlos({{"alpha",alpha.value()},{"window",patch.currentText().toInt()},
+          {"threshold",threshold.value()},{"looks",looks.value()},{"minArea",area.currentText().toInt()}}, j.alpha, j.patch, j.threshold, j.looks, j.minArea);
       j.autoLooks = autoLooks.isChecked();
-      j.looks = looks.value();
       j.workers = workers.currentData().toInt();
       j.tile = tile.currentData().toInt();
       j.halo = halo.currentText().toInt();
       j.maxRegions = limit.currentText().toInt();
-      j.minArea = area.currentText().toInt();
       if (j.task == 3 && j.tile && j.halo > j.tile / 4) {
         QMessageBox::warning(&d, "解缠",
                              "单侧重叠不能超过解缠块边长的四分之一。");

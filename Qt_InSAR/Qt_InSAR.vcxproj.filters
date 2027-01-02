@@ -153,6 +153,14 @@
     <ClInclude Include="algorithms\Unwrapping\QualityUnwrap.h"><Filter>algorithms\Unwrapping</Filter></ClInclude>
     <ClInclude Include="algorithms\Unwrapping\SceneUnwrap.h"><Filter>algorithms\Unwrapping</Filter></ClInclude>
     <ClInclude Include="algorithms\Unwrapping\UnwrapRaster.h"><Filter>algorithms\Unwrapping</Filter></ClInclude>
+    <ClCompile Include="app\LayerEvents.cpp"><Filter>app</Filter></ClCompile>
+    <ClCompile Include="app\LayerImport.cpp"><Filter>app</Filter></ClCompile>
+    <ClCompile Include="app\ProcessingActions.cpp"><Filter>app</Filter></ClCompile>
+    <ClCompile Include="app\ProductSelection.cpp"><Filter>app</Filter></ClCompile>
+    <ClCompile Include="app\RadarViews.cpp"><Filter>app</Filter></ClCompile>
+    <ClCompile Include="app\SpatialProject.cpp"><Filter>app</Filter></ClCompile>
+    <ClInclude Include="core\Compute\PhaseBackend.h"><Filter>core\Compute</Filter></ClInclude>
+    <ClInclude Include="domain\params\ProcessingParameters.h"><Filter>domain\params</Filter></ClInclude>
     <ClCompile Include="app\ApplicationController.cpp"><Filter>app</Filter></ClCompile>
     <QtMoc Include="app\ApplicationController.h"><Filter>app</Filter></QtMoc>
     <ClInclude Include="app\Configuration\GisRuntime.h"><Filter>app\Configuration</Filter></ClInclude>

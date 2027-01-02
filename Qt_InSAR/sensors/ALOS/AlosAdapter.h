@@ -18,7 +18,8 @@ struct AlosAdapter {
        {"解缠",
         {"threshold", "looks", "minArea", "tile", "halo", "workers",
          "autoLooks", "cost", "maxRegions"}}},
-      {"geocode", {"椭球高 DEM 地理编码", {"dem"}}}};
+      {"geocode", {"椭球高 DEM 地理编码", {"dem", "qualityBands"}}},
+      {"los", {"地图参考区 LOS", {"roi", "grade"}}}};
   }
   static QString process(const Request &, Control &, Progress);
 };

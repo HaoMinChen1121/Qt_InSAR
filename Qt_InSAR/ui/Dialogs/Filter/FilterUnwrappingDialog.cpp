@@ -1,3 +1,4 @@
+#include "domain/params/ProcessingParameters.h"
 #include "ui/Dialogs/Filter/FilterUnwrappingDialog.h"
 #include <QDialogButtonBox>
 #include <QFormLayout>
@@ -52,8 +53,10 @@ void FilterUnwrappingDialog::setUnwrappingParams(const UnwrappingParams& p){
     minimum->setValue(p.minRegionSize);mask->setText(p.maskPath);output->setText(p.outputDir);
 }
 UnwrappingParams FilterUnwrappingDialog::unwrappingParams() const{
-    auto p=params;p.looks=looks->value();p.mcf=mcf->isChecked();p.diagnostics=diagnostics->isChecked();
-    p.coherenceThreshold=coherence->value();p.concentrationThreshold=concentration->value();
-    p.minRegionSize=minimum->value();p.maskPath=mask->text().trimmed();p.outputDir=output->text().trimmed();
+    auto p=params;
+    parameters::unwrap(p, {{"looks",looks->value()},{"threshold",coherence->value()},
+        {"minArea",minimum->value()},{"mcf",mcf->isChecked()},{"diagnostics",diagnostics->isChecked()}});
+    p.concentrationThreshold=concentration->value();
+    p.maskPath=mask->text().trimmed();p.outputDir=output->text().trimmed();
     return p;
 }

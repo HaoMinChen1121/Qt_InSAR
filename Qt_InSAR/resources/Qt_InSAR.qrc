@@ -1,4 +1,5 @@
 <RCC>
+    <qresource prefix="/brand"><file>app.ico</file></qresource>
     <qresource prefix="/icon">
         <file>icon/save.svg</file>
         <file>icon/file.svg</file>
@@ -31,7 +32,6 @@
         <file>icon/test2.svg</file>
         <file>icon/SA.svg</file>
         <file>icon/InSar.svg</file>
-        <file>icon/app.png</file>
         <file>icon/gallery/Adobe.svg</file>
         <file>icon/gallery/Document-File.svg</file>
         <file>icon/gallery/Download-File.svg</file>

@@ -25,7 +25,7 @@ struct Policy {
       filter = 0, unwrap = 0, geo = 0;
   double floorGB = 2.5;
   bool memoryGuard = false;
-  bool multi = true, automatic = true, clean = true, resume = true, gpu = false;
+  bool multi = true, automatic = true, clean = true, resume = true, gpu = false, verifyAllAngles = false;
   QString path = defaultPath();
   int budget(int requested = 0) const {
     int n = qMax(1, QThread::idealThreadCount());
@@ -59,6 +59,7 @@ struct Policy {
     FIELD(resume);
     FIELD(path);
     FIELD(gpu);
+    FIELD(verifyAllAngles);
     threads = std::clamp(threads, 1, 18);
     initial = std::clamp(initial, 1, 16);
     maxJobs = std::clamp(maxJobs, 1, 16);

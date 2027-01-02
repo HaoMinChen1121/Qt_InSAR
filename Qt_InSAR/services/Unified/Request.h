@@ -88,7 +88,7 @@ struct Request {
         valid = v.toDouble(-1) >= 0 && v.toDouble() <= 1;
       else if (k == "looks")
         valid = v.toDouble() >= 1 && v.toDouble() <= 1000;
-      else if (QStringList{"interpolate", "amplitude", "adaptive", "power",
+      else if (QStringList{"qualityBands", "mcf", "diagnostics", "interpolate", "amplitude", "adaptive", "power",
                            "slope", "multi", "autoLooks"}
                    .contains(k))
         valid = v.isBool();
@@ -123,9 +123,11 @@ struct Request {
             "单侧重叠不能超过分块边长的四分之一");
     if (step() == "diff_ifg" || key == "ALOS1/geocode")
       check(options.contains("dem"), "必须指定 DEM");
-    if (key == "S1/los" || key == "NISAR/filter")
+    if (step() == "los" || key == "NISAR/filter")
       check(options.contains("roi"), "必须指定 roi [列,行,宽,高]，从零开始");
-    if (key == "NISAR/import")
+    if (key == "NISAR/los")
+      check(options.contains("sign"), "必须确认相位符号");
+    if (key == "NISAR/import" || key == "NISAR/los")
       check(options.contains("frequency"), "请确认频组 A 或 B");
   }
 };

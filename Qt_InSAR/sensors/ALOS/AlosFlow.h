@@ -1,6 +1,7 @@
 #include "products/ProductDirectory.h"
 #pragma once
 #include "products/Stage.h"
+#include "domain/spatial/InheritedGrid.h"
 #include "core/Utilities/Version.h"
 #include "io/CEOS/AlosCeos.h"
 #include "sensors/ALOS/AlosFilter.h"
@@ -21,7 +22,7 @@ inline double effectiveLooks(int x, int y, QJsonArray lag) {
   return count(x, lag[0].toDouble(-1)) * count(y, lag[1].toDouble(-1));
 }
 struct Job {
-  bool autoLooks = false;
+  bool autoLooks = false, qualityBands = false;
   int task = 0, rangeLooks = 1, azLooks = 1;
   QString geoid, basePath;
   QString a, b, parent, dem, pol = "HH";
@@ -45,6 +46,32 @@ inline QString local(QString manifest, QString name) {
   QFileInfo f(QFileInfo(manifest).dir(), name);
   ensure(f.isFile() && !f.isSymLink(), "产品成员缺失 " + name);
   return f.absoluteFilePath();
+}
+inline QJsonObject observation(const QJsonObject &m) {
+  if (m["manual"].toBool() || m["dem"].toString().isEmpty()) return {};
+  auto a = m["geometry"].toObject();
+  auto b = m["secondaryTiming"].toObject();
+  auto legacy = m["secondarySource"].toString();
+  if (b.isEmpty() && QFileInfo(legacy).isFile()) {
+    try {
+      auto source = stage::read(legacy);
+      auto other = source["alos"].toObject();
+      if (source["productType"] == "ALOS1_SLC" && other["sceneId"] == m["secondary"])
+        b = other["geometry"].toObject();
+    } catch (const std::exception &) { return {}; }
+  }
+  auto utc = [](QJsonObject g) {
+    double sec = g["t0"].toDouble();
+    if (!(sec > 0 && sec < 1e10)) return QString();
+    return QDateTime::fromMSecsSinceEpoch(qRound64(sec*1000), Qt::UTC).toString(Qt::ISODateWithMs);
+  };
+  QString master = utc(a), slave = utc(b);
+  double w = a["wavelength"].toDouble();
+  if (master.isEmpty() || slave.isEmpty() || master == slave || !(w>.2 && w<.3) ||
+      std::abs(w-b["wavelength"].toDouble())>1e-6) return {};
+  return {{"masterTime",master},{"slaveTime",slave},{"wavelengthM",w},
+          {"order","master*conj(slave)"},{"flatEarthRemoved",true},
+          {"topographicPhaseRemoved",true}};
 }
 inline QString member(QString path, QString type, QString pol) {
   for (auto v : stage::read(path)["bands"].toArray()) {
@@ -216,6 +243,10 @@ inline QString run(Job j, std::atomic_bool &stop,
                           j.height, j.dem, j.geoid, saved);
       m["secondary"] = b;
       m["secondarySource"] = j.b;
+      if (n["geometry"].isObject()) {
+        auto g = n["geometry"].toObject();
+        m["secondaryTiming"] = QJsonObject{{"t0", g["t0"]}, {"wavelength", g["wavelength"]}};
+      }
       m["manual"] = j.manual;
       m["dem"] = j.dem;
       m["heightM"] = j.height;
@@ -228,13 +259,45 @@ inline QString run(Job j, std::atomic_bool &stop,
       if (j.task == 4) {
         ensure(!j.dem.isEmpty() && m.contains("geometry"),
                "地理编码需要轨道模型与椭球高 DEM");
-        path = dir.filePath("ALOS1_" + j.pol + "_unwrapped_rad.tif");
+        QString prefix = "ALOS1_" + j.pol + "_";
+        path = dir.filePath(prefix + (j.qualityBands ? "unw_phase_geo.tif" : "unwrapped_rad.tif"));
+        QStringList sources;
+        if (j.qualityBands)
+          for (auto type : {"mask","grade","components"})
+            sources << member(j.a, type, j.pol);
         report = alosgeo::geocode(
             alosgeo::fromJson(m["geometry"].toObject()), p, j.dem, path,
             m["col"].toInt(), m["row"].toInt(), m["gridRangeLooks"].toInt(1),
-            m["gridAzLooks"].toInt(1), &stop);
+            m["gridAzLooks"].toInt(1), &stop, sources);
         report["dem"] = j.dem;
         kind = "GEO";
+        if (j.qualityBands) {
+          std::unique_ptr<GDALDataset,decltype(&GDALClose)> ds(
+              static_cast<GDALDataset*>(GDALOpen(path.toUtf8(), GA_ReadOnly)), GDALClose);
+          auto grid = spatial::inheritedGrid(ds.get(), {});
+          auto mapBand = [&](QString suffix, QString type, QString label) {
+            auto entry = stage::band(prefix + suffix + "_geo.tif", j.pol, type,
+                                    ds->GetRasterXSize(), ds->GetRasterYSize(), bands.isEmpty());
+            entry.remove("subSwath");
+            entry["unit"] = bands.isEmpty() ? "rad" : "ID";
+            entry["label"] = j.pol + " " + label;
+            bands.append(entry);
+          };
+          mapBand("unw_phase","phase","解缠相位");
+          mapBand("mask","mask","掩膜");
+          mapBand("reliability","grade","可靠等级");
+          mapBand("conncomp","components","连通域");
+          report["outputGrid"] = grid;
+          report["gridSource"] = "demGrid";
+          report["sensor"] = "ALOS1";
+          auto obs = observation(m);
+          report["losReady"] = !obs.isEmpty();
+          if (!obs.isEmpty()) report["observation"] = obs;
+          ensure(!stop.load(), "已取消");
+          stage::publish(dir, "geocoded", "GeocodedPhase", j.a, false, bands, report);
+          tmp.setAutoRemove(false);
+          return dir.filePath("geocoded.qsar");
+        }
       } else {
         auto c = member(j.a, "coherence", j.pol);
         if (j.task == 2) {

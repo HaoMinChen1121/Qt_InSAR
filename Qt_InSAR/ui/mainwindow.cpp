@@ -28,7 +28,7 @@ void MainWindow::initUI()
 {
     setWindowTitle(QStringLiteral("InSAR数据处理系统  V" INSAR_VERSION "[*]"));
     setWindowModified(true);
-    setWindowIcon(QIcon(":/icon/icon/app.png"));
+    setWindowIcon(QApplication::windowIcon());
 
     initMapCanvas();
     initLayerPanel();

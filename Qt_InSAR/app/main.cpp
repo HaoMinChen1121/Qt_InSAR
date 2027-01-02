@@ -1,3 +1,4 @@
+#include <QIcon>
 #include <QThreadPool>
 #include "core/Compute/Compute.h"
 #include "domain/spatial/SpatialRuntime.h"
@@ -38,6 +39,7 @@ int main(int argc, char *argv[])
     QgsApplication::setApplicationName("InSAR Processor");
     QgsApplication::setPrefixPath(prefix, true);
     QgsApplication::initQgis();
+    QgsApplication::setWindowIcon(QIcon(":/brand/app.ico"));
     qInfo().noquote()<<spatial::runtimeReport();
 
     // 清空 profiling 文件 (在 QApp 创建之后)
