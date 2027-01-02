@@ -355,8 +355,10 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
         r.height(), o.threshold, core.translated(-r.topLeft()));
     // Prioritize many residues, with an extra penalty for dense residues.
     double residues = s["residues"].toDouble();
+    double fragmented =
+        std::max(0., s["pixels"].toDouble() - s["cells"].toDouble());
     info[i].cost =
-        s["pixels"].toDouble() +
+        (alosReport ? 3. * fragmented : 0.) + s["pixels"].toDouble() +
         100 * residues * (1 + 50 * residues / std::max(1, s["cells"].toInt()));
   }
   std::stable_sort(order.begin(), order.end(),

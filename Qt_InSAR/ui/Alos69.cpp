@@ -61,6 +61,19 @@ bool metadata(QTreeWidget *tree, QString path) {
   if (report.contains("adaptiveGoldstein"))
     add("滤波模式", report["adaptiveGoldstein"].toBool() ? "自适应 Goldstein"
                                                          : "固定 Goldstein");
+  if (report.contains("powerSource"))
+    add("功率来源", report["powerSource"].toString());
+  if (report.contains("componentCost"))
+    add("可靠域代价阈值", QString::number(report["componentCost"].toInt()));
+  if (report.contains("slowestSolve")) {
+    auto slow = report["slowestSolve"].toObject();
+    add("最慢块 / 中位耗时比",
+        QString("R%1 C%2 · %3 s / %4 倍")
+            .arg(slow["row"].toInt())
+            .arg(slow["column"].toInt())
+            .arg(slow["solverStageMs"].toDouble() / 1000, 0, 'f', 1)
+            .arg(report["maxToMedianSolve"].toDouble(), 0, 'f', 2));
+  }
   if (report["powerFallback"].toBool())
     add("相干性回退", "缺少功率栅格，使用原始相干性均值");
   auto scopeQA = report["filterCandidateScope"].toObject();
@@ -82,7 +95,8 @@ bool metadata(QTreeWidget *tree, QString path) {
     add("小域剔除像元", QString::number(report["smallCoreRemoved"].toInt()));
     add("其他排除像元",
         QString::number(report["unclassifiedExcludedCore"].toInt()));
-    add("高残差加密行数", QString::number(report["extraTileRows"].toInt()));
+    if (report.contains("extraTileRows"))
+      add("困难区加密行数", QString::number(report["extraTileRows"].toInt()));
     if (!report["exclusionCountsMatch"].toBool())
       add("统计警告", "排除原因合计不一致");
   }
@@ -258,7 +272,7 @@ QString open(QWidget *owner, bool process) {
     l.addRow(&manual);
     l.addRow("辅减主 Δ列 Δ行", &seed);
     QCheckBox adaptiveFilter("按局部相干性调节 Goldstein 强度"),
-        powerCoherence("多视采用双景功率归一化（旧产品自动回退）");
+        powerCoherence("多视采用双景功率归一化（缺功率时从主景重建）");
     adaptiveFilter.setChecked(true);
     powerCoherence.setChecked(true);
     l.addRow(&adaptiveFilter);
@@ -285,7 +299,11 @@ QString open(QWidget *owner, bool process) {
     layout->addWidget(&workers);
     l.addRow("块边长 / 单侧重叠 / 并行", layout);
     tile.setToolTip("自动按影像尺寸和并行名额均分，优先求解残差密集的分块。");
-    QComboBox limit, area;
+    QComboBox limit, area, cost;
+    cost.addItems({"300", "250", "350"});
+    cost.setToolTip(
+        "300 为标准值，250 放宽连通约束，可能引入整周错误，350 更严格");
+    l.addRow("SNAPHU 可靠域代价阈值", &cost);
     limit.addItems({"256", "1024", "4096"});
     limit.setCurrentText("4096");
     area.addItems({"50", "100", "200", "500"});
@@ -335,6 +353,7 @@ QString open(QWidget *owner, bool process) {
       alpha.setEnabled(t == 1);
       patch.setEnabled(t == 1);
       tile.setEnabled(t == 2);
+      cost.setEnabled(t == 2);
       limit.setEnabled(t == 2);
       area.setEnabled(t == 2);
       workers.setEnabled(t == 2);
@@ -420,6 +439,8 @@ QString open(QWidget *owner, bool process) {
       j.manual = j.task == 1 && manual.isChecked();
       j.height = height.value();
       j.adaptiveFilter = adaptiveFilter.isChecked();
+      j.strictPower = true;
+      j.componentCost = cost.currentText().toInt();
       j.powerCoherence = powerCoherence.isChecked();
       j.alpha = alpha.value();
       j.patch = patch.currentText().toInt();

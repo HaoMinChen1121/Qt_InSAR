@@ -12,6 +12,8 @@ struct Job {
   QString geoid, basePath;
   QString a, b, parent, dem, pol = "HH";
   QRect roi;
+  int componentCost = 300;
+  bool strictPower = false;
   bool adaptiveFilter = true, powerCoherence = true;
   int filterGrid = 0; // 0 inherit IFG looks, 1 native, 2 1x5, 3 2x10
   bool manual = false, fullScene = false;
@@ -241,13 +243,28 @@ inline QString run(Job j, std::atomic_bool &stop,
           bool power = j.powerCoherence && rx * ay > 1 &&
                        inputDir.exists("master_power.tif") &&
                        inputDir.exists("secondary_power.tif");
+          QString masterIq;
+          if (j.powerCoherence && rx * ay > 1 && !power &&
+              (j.strictPower || !root["source"].toString().isEmpty())) {
+            QString path = root["source"].toString();
+            ensure(QFileInfo(path).isFile(),
+                   "缺少双景功率与主景，请重建干涉图或取消功率归一化");
+            auto parent = stage::read(path);
+            ensure(parent["productType"] == "ALOS1_SLC" &&
+                       !m["sceneId"].toString().isEmpty() &&
+                       parent["alos"].toObject()["sceneId"] == m["sceneId"],
+                   "主景身份不匹配，请重建干涉图");
+            masterIq = member(path, "amplitude", j.pol);
+            power = true;
+          }
           if (rx * ay > 1) {
             work.reset(
                 new QTemporaryDir(alosproc::detail::stagePath(tmp.path())));
             ensure(work->isValid(), "无法创建多视缓存");
             alos::looks(QDir(work->path()), rx, ay, stop,
                         local(j.a, "wrapped_complex.tif"), c, &looksQuality,
-                        power);
+                        power, masterIq,
+                        QPoint(m["col"].toInt(), m["row"].toInt()));
             p = work->filePath("ml_phase.tif");
             c = work->filePath("ml_coherence.tif");
           }
@@ -261,6 +278,11 @@ inline QString run(Job j, std::atomic_bool &stop,
           m["height"] = report["height"];
           report["gridRangeLooks"] = rx;
           report["gridAzLooks"] = ay;
+          report["powerSource"] =
+              power ? (masterIq.isEmpty() ? "双景功率栅格"
+                                          : "主景 IQ 与复数干涉图重建")
+                    : (rx * ay > 1 ? "原相干性均值" : "原网格");
+          report["localCarrierEnabled"] = j.adaptiveFilter && j.alpha > 0;
           report["powerFallback"] = j.powerCoherence && rx * ay > 1 && !power;
           report["coherenceSource"] =
               power ? "normalized complex IFG / SLC powers, 3x3 multilook cells"
@@ -273,14 +295,16 @@ inline QString run(Job j, std::atomic_bool &stop,
           kind = "UNW";
           report = alosproc::unwrap(p, c, tmp.path(), j.a, j.pol, j.threshold,
                                     j.looks, stop, progress, j.tile, j.halo,
-                                    j.workers, j.minArea, j.maxRegions);
+                                    j.workers, j.minArea, j.maxRegions,
+                                    j.componentCost);
           auto prior =
               stage::read(QFileInfo(j.a).dir().filePath("report.json"));
-          for (auto key : {"filterCandidateScope", "adaptiveGoldstein",
-                           "spectralSmoothing", "powerFallback",
-                           "filterQuality", "multilookQuality",
-                           "gridRangeLooks", "gridAzLooks", "phaseSource",
-                           "coherenceSource", "filterAlpha", "filterWindow"})
+          for (auto key :
+               {"filterCandidateScope", "adaptiveGoldstein",
+                "spectralSmoothing", "powerFallback", "powerSource",
+                "localCarrierEnabled", "filterQuality", "multilookQuality",
+                "gridRangeLooks", "gridAzLooks", "phaseSource",
+                "coherenceSource", "filterAlpha", "filterWindow"})
             if (prior.contains(key))
               report[key] = prior.value(key);
           report["looksSource"] =

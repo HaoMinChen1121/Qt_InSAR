@@ -131,6 +131,7 @@ std::vector<std::complex<float>> goldsteinFilter(
     // Accumulate into output directly. Saves 8 bytes/pixel on full scenes.
     std::vector<float> accW(static_cast<size_t>(w) * h, 0.0f);
 
+    std::vector<std::complex<float>> axisX(patch),axisY(patch);
     std::vector<std::complex<float>> patchBuf(static_cast<size_t>(patch) * patch);
 
     const int step = patch / 2;   // 50% 重叠
@@ -178,6 +179,32 @@ std::vector<std::complex<float>> goldsteinFilter(
                     if(samples)
                         exponent=std::clamp(alpha*(1.+1.6*(.65-sumC/samples)),0.,1.);
 
+                    // Estimate a local carrier only on supported, directionally stable fringes.
+                    bool flatten=false;
+                    if(samples>=patch*patch/2 && alpha>0){
+                        std::complex<double> dx{},dy{};
+                        int nx=0,ny=0;
+                        for(int y=0;y<patch;++y) for(int x=0;x<patch;++x){
+                            int i=y*patch+x;
+                            auto edge=[&](int j,std::complex<double>& sum,int& count){
+                                auto z=patchBuf[i]*std::conj(patchBuf[j]);
+                                float m=std::abs(z);
+                                if(m>0){sum+=z/m;++count;}
+                            };
+                            if(x)edge(i-1,dx,nx);
+                            if(y)edge(i-patch,dy,ny);
+                        }
+                        flatten=std::min(nx,ny)>=patch*patch/4 && std::abs(dx)>.30*nx &&
+                            std::abs(dy)>.30*ny && std::hypot(std::arg(dx),std::arg(dy))>.12;
+                        if(flatten){
+                            for(int k=0;k<patch;++k){
+                                axisX[k]=std::polar(1.f,float(k*std::arg(dx)));
+                                axisY[k]=std::polar(1.f,float(k*std::arg(dy)));
+                            }
+                            for(int y=0;y<patch;++y) for(int x=0;x<patch;++x)
+                                patchBuf[y*patch+x]*=std::conj(axisX[x]*axisY[y]);
+                        }
+                    }
                     // FFT → 谱幅度平滑^α 加权 → IFFT
                     std::memcpy(ctx.fftBuf.data(), patchBuf.data(),
                                 sizeof(std::complex<float>) * static_cast<size_t>(patch) * patch);
@@ -213,7 +240,8 @@ std::vector<std::complex<float>> goldsteinFilter(
                             const long gi = static_cast<long>(gr) * w + gc;
                             if (invalid[gi]) continue;
                             const float wt = wv * static_cast<float>(blendWeight1D(c, patch));
-                            const auto& v = ctx.fftBuf[static_cast<size_t>(r) * patch + c];
+                            auto v = ctx.fftBuf[static_cast<size_t>(r) * patch + c];
+                            if(flatten)v*=axisX[c]*axisY[r];
                             out[gi] += std::complex<float>(v.real() * norm * wt, v.imag() * norm * wt);
                             accW[gi] += wt;
                         }

@@ -87,6 +87,7 @@ struct Cache {
                     o.looks,
                     o.minimumPixels,
                     o.maxComponents,
+                    o.componentCost,
                     o.diagnostics,
                     o.mcf,
                     map,

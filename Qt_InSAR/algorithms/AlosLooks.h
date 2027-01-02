@@ -3,7 +3,8 @@
 namespace alos {
 inline void looks(QDir dir, int rx, int ay, std::atomic_bool &stop,
                   QString source = {}, QString coherence = {},
-                  QJsonObject *qa = nullptr, bool usePower = false) {
+                  QJsonObject *qa = nullptr, bool usePower = false,
+                  QString masterIq = {}, QPoint origin = {}) {
   using namespace pair690;
   require(rx >= 1 && rx <= 32 && ay >= 1 && ay <= 32, "多视参数无效");
   auto src =
@@ -43,8 +44,14 @@ inline void looks(QDir dir, int rx, int ay, std::atomic_bool &stop,
                   ds->GetRasterBand(1)->GetRasterDataType() == GDT_Float32,
               "功率栅格缺失或不匹配");
     };
-    load(master, "master_power.tif");
-    load(secondary, "secondary_power.tif");
+    if (!masterIq.isEmpty()) {
+      master = openSlc(masterIq);
+      require(bounds(master.get()).contains(QRect(origin, QSize(w, h))),
+              "主景范围与干涉图不匹配");
+    } else {
+      load(master, "master_power.tif");
+      load(secondary, "secondary_power.tif");
+    }
     ma.resize(w * ay);
     mb.resize(w * ay);
     ring.resize(nx * 3);
@@ -89,7 +96,18 @@ inline void looks(QDir dir, int rx, int ay, std::atomic_bool &stop,
             "写入归一化相干性失败");
   };
   for (int j = 0; j < ny; j++) {
-    if (usePower) {
+    require(!stop, "已取消");
+    auto block = read(src.get(), QRect(0, j * ay, w, ay));
+    if (usePower && !masterIq.isEmpty()) {
+      auto ref =
+          read(master.get(), QRect(origin.x(), origin.y() + j * ay, w, ay));
+      for (int k = 0; k < w * ay; ++k) {
+        ma[k] = std::norm(ref[k]);
+        mb[k] = ma[k] > 0
+                    ? float(std::norm(std::complex<double>(block[k])) / ma[k])
+                    : 0;
+      }
+    } else if (usePower) {
       auto readPower = [&](Dataset &ds, std::vector<float> &dst) {
         require(ds->GetRasterBand(1)->RasterIO(GF_Read, 0, j * ay, w, ay,
                                                dst.data(), w, ay, GDT_Float32,
@@ -100,7 +118,7 @@ inline void looks(QDir dir, int rx, int ay, std::atomic_bool &stop,
       readPower(secondary, mb);
     }
     require(!stop, "已取消");
-    auto block = read(src.get(), QRect(0, j * ay, w, ay));
+
     if (co)
       require(co->GetRasterBand(1)->RasterIO(GF_Read, 0, j * ay, w, ay,
                                              values.data(), w, ay, GDT_Float32,
@@ -119,7 +137,11 @@ inline void looks(QDir dir, int rx, int ay, std::atomic_bool &stop,
               int k = y * w + i * rx + x;
               if (!(ma[k] > 0 && mb[k] > 0 && std::isfinite(ma[k]) &&
                     std::isfinite(mb[k])))
-                continue;
+                require(false, "有效干涉样本缺少功率，请重建干涉图");
+              double product = double(ma[k]) * mb[k];
+              require(std::abs(product - std::norm(std::complex<double>(c))) <=
+                          .001 * product,
+                      "双景功率与复数干涉图不一致，请重建干涉图");
               aa += ma[k];
               bb += mb[k];
             }

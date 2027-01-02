@@ -14,6 +14,12 @@
 #include <stdexcept>
 
 namespace alosproc {
+inline bool difficult(int pixels, int cells, int residues) {
+  if (cells < 2048 || pixels < cells)
+    return false;
+  double d = double(residues) / cells;
+  return d >= .009 || (d >= .005 && cells < .85 * pixels);
+}
 namespace detail {
 inline void ensure(bool valid, const char *msg) {
   if (!valid)
@@ -120,7 +126,7 @@ inline QJsonObject unwrap(QString phase, QString coherence, QString outDir,
                           double looks, std::atomic_bool &cancel,
                           std::function<void(int)> progress = {}, int tile = 0,
                           int halo = 128, int workers = 16, int minArea = 100,
-                          int maxRegions = 4096) {
+                          int maxRegions = 4096, int componentCost = 300) {
   using detail::ensure;
   GDALAllRegister();
   auto p = detail::openRadar(phase), c = detail::openRadar(coherence);
@@ -154,6 +160,8 @@ inline QJsonObject unwrap(QString phase, QString coherence, QString outDir,
          "连通域参数超出范围");
   o.minimumPixels = minArea;
   o.maxComponents = maxRegions;
+  ensure(componentCost >= 200 && componentCost <= 400, "可靠域代价参数无效");
+  o.componentCost = componentCost;
   QElapsedTimer sampling;
   sampling.start();
   const bool automatic = tile == 0;
@@ -165,6 +173,8 @@ inline QJsonObject unwrap(QString phase, QString coherence, QString outDir,
     tile = adaptiveEdge(p->GetRasterXSize(), p->GetRasterYSize(), workerBudget,
                         halo);
   QJsonObject report;
+  QJsonObject plan{{"extraTileRows", 0}, {"componentCost", componentCost}};
+  QJsonArray probes;
   // Split dense rows as a whole so the four-neighbour overlap graph stays
   // rectangular.
   int w = p->GetRasterXSize(), h = p->GetRasterYSize();
@@ -178,12 +188,13 @@ inline QJsonObject unwrap(QString phase, QString coherence, QString outDir,
         int top = int(qint64(row) * h / ny),
             end = int(qint64(row + 1) * h / ny);
         double worst = 0;
+        bool split = false;
         for (int col = 0; col < nx; ++col) {
           ensure(!cancel && (!compute::current || !compute::current->cancel),
                  "已取消");
           int x = int(qint64(col) * w / nx),
               right = int(qint64(col + 1) * w / nx);
-          int cells = 0, residues = 0;
+          int pixels = 0, cells = 0, residues = 0;
           for (int k : {1, 3, 5, 7}) {
             QRect r(x, top + (end - top) * k / 8 - 8, right - x, 16);
             auto ph =
@@ -192,23 +203,54 @@ inline QJsonObject unwrap(QString phase, QString coherence, QString outDir,
                 sceneFilter::read(c->GetRasterBand(1), r, GDT_Float32, -9999.f);
             auto s = phaseScope::measure(ph.data(), co.data(), nullptr,
                                          r.width(), r.height(), threshold);
+            pixels += s["pixels"].toInt();
             cells += s["cells"].toInt();
             residues += s["residues"].toInt();
           }
+          bool hard = difficult(pixels, cells, residues);
+          split |= hard;
+          probes.append(QJsonObject{{"row", row + 1},
+                                    {"column", col + 1},
+                                    {"pixels", pixels},
+                                    {"cells", cells},
+                                    {"residues", residues},
+                                    {"hard", hard}});
           if (cells >= 2048)
             worst = std::max(worst, double(residues) / cells);
         }
         samples.append(worst);
-        if (worst >= .04)
+        if (split)
           o.rowCuts.push_back(top + (end - top) / 2);
         o.rowCuts.push_back(end);
       }
-      report["sampledRowMaxResidueDensity"] = samples;
-      report["extraTileRows"] = int(o.rowCuts.size()) - ny;
+      plan["sampledRowMaxResidueDensity"] = samples;
+      plan["extraTileRows"] = int(o.rowCuts.size()) - ny;
     }
   }
   auto sampleMs = sampling.elapsed();
   sceneUnwrap::unwrap(o, {}, cancel, tile, halo, "ALOS1", false, &report);
+  for (auto k : plan.keys())
+    report[k] = plan.value(k);
+  report["difficultySamples"] = probes;
+  std::vector<double> times;
+  QJsonObject slow;
+  for (auto t : report["tileTiming"].toArray()) {
+    auto v = t.toObject();
+    if (v["reused"].toBool() || v["solverStageMs"].toDouble() <= 0)
+      continue;
+    double ms = v["solverStageMs"].toDouble();
+    times.push_back(ms);
+    if (ms > slow["solverStageMs"].toDouble())
+      slow = v;
+  }
+  if (!times.empty()) {
+    std::sort(times.begin(), times.end());
+    double median =
+        .5 * (times[times.size() / 2] + times[(times.size() - 1) / 2]);
+    report["medianSolveMs"] = median;
+    report["slowestSolve"] = slow;
+    report["maxToMedianSolve"] = times.back() / median;
+  }
   QString a = "unw_phase.tif", b = "conncomp.tif";
   report["residueSamplingMs"] = double(sampleMs);
   report["elapsedMs"] = report["elapsedMs"].toDouble() + sampleMs;

@@ -19,6 +19,7 @@ struct Options {
     bool nativeRadar=false,diagnostics=false;
     int minimumPixels=100;
     int maxComponents=256;
+    int componentCost=300;
     std::vector<int> rowCuts;
     QRect ownedCore;
     QJsonObject *componentStats=nullptr;

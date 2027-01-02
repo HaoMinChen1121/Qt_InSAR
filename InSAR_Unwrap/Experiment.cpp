@@ -194,6 +194,8 @@ static QString one(const Options& o,const std::atomic_bool& stop,bool radar=fals
     cfg+=o.mcf?"MCF\n":"MST\n";
     if(o.tileOnly&&o.absoluteComponents){
         // Keep the same minimum irrespective of tile area. Post-check after masking.
+        require(o.componentCost>=200 && o.componentCost<=400,"Invalid CONNCOMPTHRESH");
+        cfg+="CONNCOMPTHRESH "+QByteArray::number(o.componentCost)+"\n";
         cfg+="VERBOSE TRUE\nMINCONNCOMPFRAC "+QByteArray::number(std::min(1.,double(o.minimumPixels)/n),'g',15)+"\nMAXNCOMPS "+QByteArray::number(o.maxComponents)+"\n";
     }
     require(o.looks>0&&std::isfinite(o.looks),"Invalid NCORRLOOKS");
