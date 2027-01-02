@@ -1,3 +1,4 @@
+#include "ProductDirectory.h"
 #pragma once
 #include <QTemporaryDir>
 #include "Provenance.h"
@@ -85,7 +86,7 @@ inline QString portable(QString product,QString dest){
     auto report=read(info.dir().filePath(quality));
     auto bands=root["bands"].toArray();
     ensure(!bands.isEmpty()&&!report.isEmpty(),"Incomplete metadata");
-    QTemporaryDir out(QDir(dest).filePath("QSAR_"+kind+"_XXXXXX"));
+    productdir::Run out(dest,"QSAR","09_COPY_"+kind,product);
     ensure(out.isValid(),"Cannot create destination");
     auto copy=[&](QFileInfo from){
         ensure(from.isFile()&&!from.isSymLink()&&QFile::copy(from.absoluteFilePath(),out.filePath(from.fileName()))&&

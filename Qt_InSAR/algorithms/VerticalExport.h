@@ -1,3 +1,4 @@
+#include "../domain/ProductDirectory.h"
 #pragma once
 #include "dataaccess/terrain/TerrainStore.h"
 #include <QTemporaryDir>
@@ -59,7 +60,7 @@ inline ExportResult exportHeight(const ExportOptions& o,ExportProgress& progress
                 output.SetCompoundCS(("WGS 84 horizontal + "+o.target+" height").toUtf8().constData(),&horizontal,&vertical)==OGRERR_NONE,"无法创建复合坐标系");
         }
         check(!o.parent.isEmpty()&&QDir(o.parent).exists(),"输出目录不存在");
-        QTemporaryDir dir(QDir(o.parent).filePath("DEM_CONVERT_XXXXXX"));
+        productdir::Run dir(o.parent,"DEM","01_CONVERT",o.path,{},o.target);
         check(dir.isValid(),"无法建立成果目录");
         auto file=dir.filePath("height_"+o.target+".tif");
         auto tmp=o.cog?dir.filePath("working.tif"):file;

@@ -1,3 +1,4 @@
+#include "../../domain/ProductDirectory.h"
 #include "domain/Stage.h"
 #include "domain/Version.h"
 #include "algorithms/TerrainGrid.h"
@@ -132,7 +133,7 @@ void RegistrationServiceImpl::execute() {
         const auto root=mParams.outputDir.isEmpty()
             ? QDir(auxdata::Settings::load().cache).filePath("reports") : mParams.outputDir;
         QDir().mkpath(root);
-        QTemporaryDir dir(QDir(root).filePath("baseline_XXXXXX"));
+        productdir::Run dir(root,"S1","00_BASELINE",mProd,sProd);
         if(!dir.isValid() || !diagnostics.save(dir.path())){
             emit errorOccurred(QStringLiteral("无法写入基线报告 ")+root);
             mRunning=false;emit finished(false,{});return;
@@ -191,6 +192,11 @@ void RegistrationServiceImpl::execute() {
     int succeeded = 0; QString lastOut;
     QString lastCoarseMethod = QStringLiteral("FFT");
     QVector<QualityReport> pairQuality;                 // 逐成功 pair 质量 (metadata.quality 汇总)
+    QStringList regPol;
+    for(const auto &item:pairs)if(!regPol.contains(item.m.polarization))regPol<<item.m.polarization;
+    regPol.sort();
+    productdir::Run registration(mParams.outputDir.isEmpty()?QDir::tempPath():mParams.outputDir,"S1","01_COREG",mProd,sProd,regPol.join("_"));
+    if(!registration.isValid()){mRunning=false;emit errorOccurred("无法创建配准目录");emit finished(false,{});return;}
     QVector<QVector<BurstRegResult>> pairBurstResults;  // 逐成功 pair ESD 结果 (metadata.tops)
     QVector<int> okPairIdx;                             // 成功 pair 在 pairs 中的索引
     for (int i = 0; i < pairs.size(); ++i) {
@@ -201,9 +207,7 @@ void RegistrationServiceImpl::execute() {
 
         QString pairName = QStringLiteral("%1of%2_%3_%4")
             .arg(i+1).arg(pairs.size()).arg(pairs[i].m.subSwath).arg(pairs[i].m.polarization);
-        QString outPath = mParams.outputDir.isEmpty()
-            ? QDir::tempPath() + "/" + prefix + "_" + pairName + "_reg.tif"
-            : mParams.outputDir + "/" + prefix + "_" + pairName + "_reg.tif";
+        QString outPath = registration.path() + "/" + prefix + "_" + pairName + "_reg.tif";
 
         const auto productMode = ProductMode::TOPS_IW;
         RegistrationStrategy strat = StrategyFactory::create(productMode, ProcessingLevel::High);
@@ -509,9 +513,7 @@ void RegistrationServiceImpl::execute() {
             b.subSwath = sw; b.polarization = pol;
             // 输出路径
             QString pn = QStringLiteral("%1of%2_%3_%4").arg(i+1).arg(pairs.size()).arg(sw).arg(pol);
-            QString op = mParams.outputDir.isEmpty()
-                ? QDir::tempPath() + "/" + prefix + "_" + pn + "_reg.tif"
-                : mParams.outputDir + "/" + prefix + "_" + pn + "_reg.tif";
+            QString op = registration.path() + "/" + prefix + "_" + pn + "_reg.tif";
             // rasterSize 在 Sentinel1Product 中未填充, 从输出文件获取真实尺寸
             { GdalSlcReader rd; if (rd.open(op)) { b.width = rd.width(); b.height = rd.height(); rd.close(); } }
             b.file = QFileInfo(op).fileName();
@@ -647,7 +649,7 @@ void RegistrationServiceImpl::execute() {
             }
         }
         emit progressChanged(100, QStringLiteral("配准完成 (%1/%2对)").arg(succeeded).arg(pairs.size()));
-        emit finished(true, lastOut);
+        registration.setAutoRemove(false);emit finished(true, lastOut);
     } else {
         emit errorOccurred(QStringLiteral("所有波段对配准失败"));
         emit finished(false, {});

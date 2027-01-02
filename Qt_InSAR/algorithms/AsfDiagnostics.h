@@ -1,3 +1,4 @@
+#include "../domain/ProductDirectory.h"
 #pragma once
 #include "domain/spatial/CoordinateService.h"
 #include "LosProbe.h"
@@ -415,7 +416,7 @@ inline void run(Result &r, const std::atomic_bool &cancel) {
             ensure(!std::isfinite(v) || (v >= 0 && v <= 1), "相干性越界");
     }
     analyze(r, grade, dem, coh, cancel);
-    QTemporaryDir tmp(QDir(c.out).filePath("S1_ASF_XXXXXX"));
+    productdir::Run tmp(c.out,"S1","08_ASF_COMPARE",c.input);
     ensure(tmp.isValid(), "无法创建输出目录");
     QDir out(tmp.path());
     QJsonArray bands;

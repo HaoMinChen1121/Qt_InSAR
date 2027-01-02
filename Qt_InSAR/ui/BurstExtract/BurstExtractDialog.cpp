@@ -178,7 +178,7 @@ BurstExtractDialog::BurstExtractDialog(QWidget* parent)
         auto* grpInfo = new QGroupBox(QStringLiteral("说明"));
         auto* vInfo = new QVBoxLayout(grpInfo);
         auto* lblInfo = new QLabel(
-            QStringLiteral("输出: {输出目录}/S1_BURST_独立目录/{角色}_{采集日期}_{子条带}_{极化}_B{NN}.tif (CFloat32 复数) + 同名 .json 元数据\n"
+            QStringLiteral("输出: {输出目录}/S1_影像组/00_BURST_v001/{角色}_{采集日期}_{子条带}_{极化}_B{NN}.tif (CFloat32 复数) + 同名 .json 元数据\n"
                            "例: Master_20211118_IW2_VV_B05.tif (日期未知时省略日期段)\n"
                            "源产品全程只读, 不做任何修改; 每次输出新目录，保留原成果。含 burst.qsar、质量报告、幅度、有效掩膜及可用的覆盖多边形。"));
         lblInfo->setWordWrap(true);

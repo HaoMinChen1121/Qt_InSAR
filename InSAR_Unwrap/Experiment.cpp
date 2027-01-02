@@ -1,3 +1,4 @@
+#include "../Qt_InSAR/domain/ProductDirectory.h"
 #include "../Qt_InSAR/domain/PhaseScope.h"
 #include "Experiment.h"
 #include "../Qt_InSAR/domain/Provenance.h"
@@ -163,7 +164,7 @@ static QString one(const Options& o,const std::atomic_bool& stop,bool radar=fals
     Vec asf;
     if(!o.asf.isEmpty())asf=grid.load(o.asf);
     check();
-    QTemporaryDir dir(QDir(o.output).absoluteFilePath(production?"S1_UNW_XXXXXX":"unwrap645_XXXXXX"));
+    productdir::Run dir(o.output,"S1",production?"05_UNWRAP":"05_UNWRAP_TEST",o.source.isEmpty()?o.phase:o.source,{},o.productPol);
     require(dir.isValid(),"Cannot create run directory");
     if(radar&&!production)dir.setAutoRemove(false);
     auto file=[&](QString name){return dir.filePath(name);};
@@ -403,7 +404,7 @@ QString run(const Options& o,const std::atomic_bool& stop){
     require(!o.sweep||o.radarPhase.isEmpty(),"Radar comparison requires one threshold");
     if(!o.sweep&&o.radarPhase.isEmpty())return one(o,stop);
     GDALAllRegister();
-    QTemporaryDir batch(QDir(o.output).absoluteFilePath("compare645_XXXXXX"));
+    productdir::Run batch(o.output,"S1","08_UNWRAP_COMPARE",o.source.isEmpty()?o.phase:o.source);
     require(!o.output.isEmpty()&&batch.isValid(),"Select output directory");
     batch.setAutoRemove(false);
     Options sub=o;sub.output=batch.path();sub.sweep=false;

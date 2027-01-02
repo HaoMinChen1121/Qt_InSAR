@@ -1,13 +1,14 @@
+#include "../domain/ProductDirectory.h"
 #pragma once
-#include "NisarRadarGrid.h"
-#include "NisarRunwCompare.h"
 #include "NisarCatalog.h"
 #include "NisarCompare.h"
 #include "NisarPair.h"
 #include "NisarPhysics.h"
 #include "NisarProducts.h"
+#include "NisarRadarGrid.h"
 #include "NisarReader.h"
 #include "NisarReference.h"
+#include "NisarRunwCompare.h"
 #include <QDateTime>
 #include <QJsonDocument>
 #include <QSaveFile>
@@ -18,7 +19,30 @@ inline QJsonObject execute(int mode, QString a, QString b, QString dest,
                            QString window, QString demPath = {}) {
   if (mode == 0)
     return Reader(a).inventory();
-  QTemporaryDir dir(QDir(dest).absoluteFilePath("NISAR_XXXXXX"));
+  QString product, scene;
+  if (mode == 1) {
+    Reader input(a);
+    product = input.kind;
+    QStringList dates;
+    for (auto key :
+         {"referenceZeroDopplerStartTime", "secondaryZeroDopplerStartTime"}) {
+      if (input.has(input.id + key)) {
+        auto day =
+            QDate::fromString(input.text(input.id + key).left(10), Qt::ISODate);
+        if (day.isValid())
+          dates << day.toString("yyyyMMdd");
+      }
+    }
+    if (dates.size() == 2)
+      scene = dates.join("_");
+  }
+  productdir::Run dir(
+      dest, "NISAR",
+      mode == 1   ? "00_" + product
+      : mode == 3 ? QString("08_COMPARE")
+                  : QString("01_RSLC_IFG"),
+      a, mode == 1 ? QString() : b,
+      mode == 3 ? QString() : param.simplified().section(" ", 0, 1), {}, scene);
   auto check = Reader::require;
   check(dir.isValid(), "输出目录不可写");
   QString out = dir.path();
@@ -55,8 +79,9 @@ inline QJsonObject execute(int mode, QString a, QString b, QString dest,
       check(r.kind != "RIFG" || request.mode == "input",
             "RIFG 仅提供缠绕相位，请清空 LOS 参考区");
       result = products(r, out, f, pol, t, sign, {});
-      if (r.kind=="RIFG" || r.kind=="RUNW")
-        result["radarGrid"] = nisar14::radarGrid(r, f, result["source_phase"].toString());
+      if (r.kind == "RIFG" || r.kind == "RUNW")
+        result["radarGrid"] =
+            nisar14::radarGrid(r, f, result["source_phase"].toString());
       result["source"] = r.inventory();
       if (!demPath.isEmpty())
         result["diagnostic_dem"] = demPath;

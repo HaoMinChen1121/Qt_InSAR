@@ -1,3 +1,4 @@
+#include "domain/ProductDirectory.h"
 #include <QCursor>
 #include "ui/Alos69.h"
 #include "ui/NisarWindow.h"
@@ -1335,14 +1336,16 @@ void MainWindow::createCategoryFilterUnwrap(SARibbonCategory* page)
         QFileInfo info(f);QDir dir=info.dir();auto root=stage::read(f);
         QStringList paths;
         if(!info.isSymLink()&&!QFileInfo(dir.absolutePath()).isSymLink()&&root["format"].toString()=="QSAR-1.0"){
-            if(info.fileName()=="geocoded.qsar"&&dir.dirName().startsWith("S1_GEO_")&&root["productType"].toString()=="GeocodedPhase"){
-                QStringList allow{"geocoded.qsar","geocoded_quality.json"};
+            const auto runInfo=productdir::origin(f);
+            const bool namedS1=runInfo["sensor"].toString()=="S1"&&runInfo["directory"].toString()==dir.dirName();
+            if(info.fileName()=="geocoded.qsar"&&(dir.dirName().startsWith("S1_GEO_")||(namedS1&&runInfo["stage"].toString()=="06_GEOCODE"))&&root["productType"].toString()=="GeocodedPhase"){
+                QStringList allow{"geocoded.qsar","geocoded_quality.json"};if(namedS1)allow<<"processing.json";
                 for(auto b:root["bands"].toArray())allow<<b.toObject()["file"].toString();
                 bool ok=true;
                 for(auto e:dir.entryInfoList(QDir::NoDotAndDotDot|QDir::AllEntries|QDir::Hidden|QDir::System))
                     if(!e.isFile()||e.isSymLink()||!allow.contains(e.fileName()))ok=false;
                 if(ok)paths<<dir.absolutePath();
-            }else if(info.fileName()=="unwrapped.qsar"&&dir.dirName().startsWith("S1_UNW_")&&dir.exists("unwrap_quality.json")){
+            }else if(info.fileName()=="unwrapped.qsar"&&(dir.dirName().startsWith("S1_UNW_")||(namedS1&&runInfo["stage"].toString()=="05_UNWRAP"))&&dir.exists("unwrap_quality.json")){
                 for(auto n:{"phase.bin","mask.bin","corr.bin","cc.bin","result.bin"}){
                     QFileInfo e(dir.filePath(n));if(e.isFile()&&!e.isSymLink())paths<<e.absoluteFilePath();
                 }

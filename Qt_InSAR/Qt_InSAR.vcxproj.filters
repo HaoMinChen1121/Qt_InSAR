@@ -224,6 +224,7 @@
     <ClInclude Include="domain\Audit75.h"><Filter>domain</Filter></ClInclude>
     <ClInclude Include="domain\Pair75.h"><Filter>domain</Filter></ClInclude>
     <ClInclude Include="domain\Phase75.h"><Filter>domain</Filter></ClInclude>
+    <ClInclude Include="domain\ProductDirectory.h"><Filter>domain</Filter></ClInclude>
   </ItemGroup>
   <!-- domain\params -->
   <ItemGroup>

@@ -1,3 +1,4 @@
+#include "../domain/ProductDirectory.h"
 #pragma once
 #include "domain/spatial/InheritedGrid.h"
 #include "domain/params/GeocodingParams.h"
@@ -63,8 +64,8 @@ inline QString run(const QString& path,const std::function<void(int)>& tick,bool
     };
     std::vector<float> phase(rw*rh);
     check(src->GetRasterBand(1)->RasterIO(GF_Read,0,0,rw,rh,phase.data(),rw,rh,GDT_Float32,0,0)==CE_None,"相位读取失败");
-    QTemporaryDir dir(fi.absolutePath()+"/S1_GEO_XXXXXX");check(dir.isValid(),"无法创建输出目录");
     const QString pol=fi.fileName().section('_',1,1),prefix="S1_"+pol+"_";
+    productdir::Run dir(fi.absolutePath(),"S1","06_GEOCODE",path,{},pol);check(dir.isValid(),"无法创建输出目录");
     auto name=[&](QString suffix){return fi.dir().filePath(prefix+suffix+".tif");};
     QString offsetPath;
     DS offsets(nullptr,GDALClose);

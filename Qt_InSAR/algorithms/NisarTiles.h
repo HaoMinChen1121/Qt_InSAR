@@ -1,3 +1,4 @@
+#include "../domain/ProductDirectory.h"
 #pragma once
 #include "../../InSAR_Unwrap/Experiment.h"
 #include "domain/Stage.h"
@@ -203,7 +204,7 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
   meta["radarWindow"] = QJsonArray{window.at(0).toInt() + roi.x(),
                                    window.at(1).toInt() + roi.y(), w, h};
   QString prefix = "NISAR_" + freq + "_" + o.productPol + "_";
-  QTemporaryDir out(QDir(o.output).filePath("NISAR_UNW_XXXXXX")),
+  productdir::Run out(o.output,"NISAR","05_UNWRAP",o.source,{},freq+"_"+o.productPol); QTemporaryDir
       tmp(QDir(o.output).filePath("NISAR_work_XXXXXX"));
   ensure(out.isValid() && tmp.isValid(), "无法创建解缠工作目录");
   auto crop = [&](QString path, QRect r, QString name) -> QString {

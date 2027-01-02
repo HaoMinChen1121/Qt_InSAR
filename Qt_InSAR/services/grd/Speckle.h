@@ -1,3 +1,4 @@
+#include "../../domain/ProductDirectory.h"
 #pragma once
 #include "BackscatterProduct.h"
 #include <algorithm>
@@ -98,7 +99,7 @@ inline QString run(QString manifest,QString bandPath,QString folder,Options o,gr
         validity=mask->GetRasterBand(1);
     }
     require(validity&&QDir(folder).exists(),"缺少掩膜或输出目录");
-    QTemporaryDir tmp(QDir(folder).absoluteFilePath(".speckle-XXXXXX"));
+    productdir::Run tmp(folder,"S1","04_GRD_FILTER",manifest);
     require(tmp.isValid(),"无法创建临时目录");
     QString file=QFileInfo(b.path).fileName(),maskName="filtered_valid.tif";
     require(file.compare(maskName,Qt::CaseInsensitive)!=0,"文件名冲突");
@@ -142,9 +143,9 @@ inline QString run(QString manifest,QString bandPath,QString folder,Options o,gr
         {"damping",o.damping},{"parent",product.manifest},{"parentRelative",QDir(tmp.path()).relativeFilePath(product.manifest)},{"domain","linear power"},{"coverage",double(lin.count)/w/h}};
     save(tmp.filePath("speckle_quality.json"),root);
     save(tmp.filePath("filtered.qsar"),root);
-    QString dest=QDir(folder).absoluteFilePath("GRD_FILTER_"+QUuid::createUuid().toString(QUuid::WithoutBraces).left(12));
+    QString dest=tmp.path();
     require(!progress.cancel,"已取消");
-    require(QDir().rename(tmp.path(),dest),"无法提交滤波成果");
+
     tmp.setAutoRemove(false);progress.percent=100;return dest+"/filtered.qsar";
 }
 }

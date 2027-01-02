@@ -1,3 +1,4 @@
+#include "domain/ProductDirectory.h"
 #include "ui/NisarDisplay.h"
 #include "domain/Stage.h"
 #include "../IconManager.h"
@@ -260,11 +261,15 @@ void LayerPanel::registerRadar(QString product,QStringList paths,bool activate){
     group->setIcon(1, IconManager::icon(productName=="burst.qsar" ? "sar/radar" :
         productName=="filtered.qsar" ? "process/filter" :
         productName=="unwrapped.qsar" ? "process/timeline" : "process/ripple"));
-    group->setText(1,(productName=="burst.qsar"?tr("Burst 提取"):productName=="filtered.qsar"?tr("滤波"):productName=="unwrapped.qsar"?tr("解缠"):tr("干涉图"))+" · "+QFileInfo(product).dir().dirName().right(6));group->setText(2,tr("雷达"));
+    group->setText(1,(productName=="burst.qsar"?tr("Burst 提取"):productName=="filtered.qsar"?tr("滤波"):productName=="unwrapped.qsar"?tr("解缠"):tr("干涉图"))+" · "+productdir::caption(QFileInfo(product).dir()));group->setText(2,tr("雷达"));
     auto manifest=stage::read(product);
     const bool nisar=manifest["nisar"].isObject()||manifest["productType"].toString().startsWith("NISAR_");
-    if(manifest["alos"].isObject())group->setText(1,manifest["alos"].toObject()["title"].toString());
-    if(nisar)group->setText(1,nisarView::group(manifest)+" · "+QFileInfo(product).dir().dirName().right(6));
+    if(manifest["alos"].isObject()){
+        auto title=manifest["alos"].toObject()["title"].toString();
+        if(QFileInfo(product).dir().exists("processing.json"))title+=" · "+productdir::caption(QFileInfo(product).dir());
+        group->setText(1,title);
+    }
+    if(nisar)group->setText(1,nisarView::group(manifest)+" · "+productdir::caption(QFileInfo(product).dir()));
     group->setToolTip(1,product);group->setData(0,RadarRole,product);
     group->setFlags(Qt::ItemIsEnabled|Qt::ItemIsSelectable);
     group->setBackground(1,QColor("#d9efed"));

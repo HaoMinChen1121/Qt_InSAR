@@ -1,3 +1,4 @@
+#include "../domain/ProductDirectory.h"
 #pragma once
 #include "domain/spatial/InheritedGrid.h"
 #include <gdal_priv.h>
@@ -237,7 +238,7 @@ inline QString run(const Options& o,std::function<bool(int)> progress=[](int){re
     ensure(!ap||!commonRefs.empty(),"参考区与 ASF 没有共同有效像元，请检查范围及参考区");
     double ref=quantile(refs,.5),ar=ap?quantile(asfRefs,.5):0,cr=ap?quantile(commonRefs,.5):0;
     ensure(QDir().mkpath(o.output),"Invalid output directory");
-    QTemporaryDir dir(QDir(o.output).filePath("S1_LOS_XXXXXX"));ensure(dir.isValid(),"Cannot create output");
+    productdir::Run dir(o.output,"S1","07_LOS",o.input);ensure(dir.isValid(),"Cannot create output");
     QJsonArray bands;std::vector<DS> out;
     auto create=[&](QString tag,QString type,bool real=false){
         auto name="S1_"+pol+"_los_"+tag+".tif";

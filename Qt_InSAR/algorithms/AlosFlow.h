@@ -1,3 +1,4 @@
+#include "../domain/ProductDirectory.h"
 #pragma once
 #include "../domain/Stage.h"
 #include "../domain/Version.h"
@@ -80,7 +81,14 @@ inline QString run(Job j, std::atomic_bool &stop,
   ensure(j.task >= 0 && j.task <= 4 && !j.parent.isEmpty() &&
              QDir().mkpath(j.parent),
          "请选择可写输出目录");
-  QTemporaryDir tmp(QDir(j.parent).filePath("ALOS1_XXXXXX"));
+  productdir::Run tmp(j.parent, "ALOS1",
+                      j.task == 1 && !j.dem.isEmpty()
+                          ? QString("02_DIFF_IFG")
+                          : QStringList{"00_SLC", "01_COREG_IFG", "04_FILTER",
+                                        "05_UNWRAP", "06_GEOCODE"}
+                                .at(j.task),
+                      j.a, j.task == 1 ? j.b : QString(),
+                      j.task ? j.pol : QString());
   ensure(tmp.isValid(), "无法创建成果目录");
   QDir dir(tmp.path());
   QString path = dir.filePath("alos.qsar");

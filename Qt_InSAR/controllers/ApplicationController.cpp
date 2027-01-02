@@ -1,3 +1,4 @@
+#include "domain/ProductDirectory.h"
 #include "algorithms/NisarFiltered.h"
 #include "ui/NisarDisplay.h"
 #include "ui/RdMetadata.h"
@@ -555,7 +556,7 @@ void ApplicationController::wireConnections()
                         mPendingGroupName=tr("地理编码 · ")+label+" · "+QFileInfo(f).dir().dirName();
                     }
                     if(qsar.productType=="NISAR_GUNW"){
-                        const QString base=nisarView::group(root)+" · "+QFileInfo(f).dir().dirName().right(6);
+                        const QString base=nisarView::group(root)+" · "+productdir::caption(QFileInfo(f).dir());
                         mPendingGroupName=base;
                         for(int n=2;QgsProject::instance()->layerTreeRoot()->findGroup(mPendingGroupName);++n)
                             mPendingGroupName=base+" ("+QString::number(n)+")";

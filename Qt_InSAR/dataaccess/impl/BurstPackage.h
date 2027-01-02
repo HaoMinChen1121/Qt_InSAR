@@ -1,3 +1,4 @@
+#include "../../domain/ProductDirectory.h"
 #pragma once
 #include "domain/BurstOverlap.h"
 #include "BurstExtractor.h"
@@ -114,7 +115,7 @@ inline QString publish(const Band& b,const QVector<int>& sel,QString source,QStr
     auto safe=[](QString s){return QRegularExpression("^[a-zA-Z0-9_-]{1,48}$").match(s).hasMatch();};
     ensure(safe(role)&&safe(b.swath)&&safe(b.pol),"角色、条带或极化名称无效");
     ensure(!sel.isEmpty()&&QDir().mkpath(dest),"请选择 Burst 和可写目录");
-    QTemporaryDir tmp(QDir(dest).filePath(".extract_XXXXXX"));ensure(tmp.isValid(),"无法创建临时目录");
+    productdir::Run tmp(dest,"S1","00_BURST",source,{},b.swath+"_"+b.pol);ensure(tmp.isValid(),"无法创建临时目录");
     QDir dir(tmp.path());
     if(!b.xml.isEmpty())ensure(QFile::copy(b.xml,dir.filePath("annotation.xml")),"无法保存原始 XML");
     QJsonArray bands,items,features;
@@ -253,7 +254,7 @@ inline QString publish(const Band& b,const QVector<int>& sel,QString source,QStr
     }
     stage::save(dir.filePath("burst_footprints.geojson"),{{"type","FeatureCollection"},{"features",features}});
     ensure(!stop(),"已取消");
-    auto name="S1_BURST_"+dir.dirName().right(6);
+    auto name=dir.dirName();
     QJsonObject stack{{"continuous",continuous},{"burstCount",done},{"width",width},{"height",total},
         {"burstStartLines0",offsets},{"azimuthTimes",times},{"debursted",false},{"bursts",items},
         {"swath",b.swath},{"polarization",b.pol},{"source",source},{"crossCheck",reference}};
@@ -280,7 +281,7 @@ inline QString publish(const Band& b,const QVector<int>& sel,QString source,QStr
         stage::save(dir.filePath(continuous?"subset.json":"joint.json"),stack);
     }
     stage::publish(dir,"burst","BurstSLC",source,true,bands,{{"stack",stack},{"bursts",items},{"swath",b.swath},{"polarization",b.pol},{"sourceKind",b.source},{"directory",name}});
-    auto target=QDir(dest).absoluteFilePath(name);
+    auto target=tmp.path();
     for(auto json:{"burst.qsar","burst_quality.json"}){
         auto path=dir.filePath(json);auto doc=stage::read(path);auto history=doc["processingHistory"].toArray();
         ensure(!history.isEmpty(),"处理历史缺失");
@@ -288,7 +289,7 @@ inline QString publish(const Band& b,const QVector<int>& sel,QString source,QStr
         doc["stack"]=stack;doc["processingHistory"]=history;stage::save(path,doc);
     }
     ensure(!stop(),"已取消");
-    ensure(QDir().rename(tmp.path(),target),"无法发布产品目录");
+
     tmp.setAutoRemove(false);return target+"/burst.qsar";
 }
 }

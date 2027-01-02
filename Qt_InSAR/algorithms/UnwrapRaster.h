@@ -1,3 +1,4 @@
+#include "../domain/ProductDirectory.h"
 #include "domain/Version.h"
 #include <QJsonArray>
 #pragma once
@@ -72,7 +73,7 @@ inline QString run(const UnwrappingParams& p,const Progress& progress){
     }
     auto r=solve(phase,weight,w,h,p.minRegionSize,progress);
     require(!p.outputDir.isEmpty() && QDir().mkpath(p.outputDir),"Cannot create output directory");
-    QTemporaryDir dir(QDir(p.outputDir).filePath("S1_unwrap_XXXXXX"));
+    productdir::Run dir(p.outputDir,"S1","05_UNWRAP",p.phasePath,{},p.polarization);
     require(dir.isValid(),"Cannot create unwrap run");
     require(!p.polarization.isEmpty() && !p.polarization.contains('/') && !p.polarization.contains('\\'),"Bad polarization");
     QString base=dir.path()+"/S1_"+p.polarization;

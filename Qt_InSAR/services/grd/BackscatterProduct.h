@@ -1,3 +1,4 @@
+#include "domain/ProductDirectory.h"
 #pragma once
 #include "GrdProcess.h"
 #include <gdal_utils.h>
@@ -24,8 +25,8 @@ struct Product {
         auto src=root["sourceMaster"].toString();
         if(src=="manifest.safe")src=QFileInfo(root["sourcePath"].toString()).dir().dirName();
         auto date=QRegularExpression("([0-9]{8})T[0-9]{6}").match(src).captured(1);
-        p.caption="定标 · "+(date.isEmpty()?dir.dirName():date+" · "+dir.dirName().right(5));
-        if(root.contains("speckle"))p.caption=root["speckle"].toObject()["method"].toString()+" · "+dir.dirName().right(6);
+        p.caption="定标 · "+(date.isEmpty()?dir.dirName():date+" · "+productdir::caption(dir));
+        if(root.contains("speckle"))p.caption=root["speckle"].toObject()["method"].toString()+" · "+productdir::caption(dir);
         QSet<QString> seen;QMap<QString,QString> masks;
         auto resolve=[&](QString name,int w,int h,bool mask){
             require(QRegularExpression("^[a-zA-Z0-9_.-]+[.]tiff?$",QRegularExpression::CaseInsensitiveOption).match(name).hasMatch(),"非法波段文件名");

@@ -1,3 +1,4 @@
+#include "../../domain/ProductDirectory.h"
 #include "domain/Stage.h"
 #include "domain/Version.h"
 #include "InterferogramServiceImpl.h"
@@ -316,7 +317,7 @@ void InterferogramServiceImpl::execute()
             auto order=groups.keys();
             if(order.removeAll("VV"))order.prepend("VV");
             s1ifg::check(QDir().mkpath(outputDir),"Cannot create output directory");
-            QTemporaryDir run(outputDir+"/S1_IFG_XXXXXX");
+            productdir::Run run(outputDir,"S1","02_IFG",mParams.masterQsarPath,mParams.slaveQsarPath,order.join("_"));
             s1ifg::check(run.isValid() && QDir().mkpath(run.path()+"/radar") &&
                 QDir().mkpath(run.path()+"/geocoded"),"Cannot create output folders");
             QJsonArray results;
@@ -382,6 +383,9 @@ void InterferogramServiceImpl::execute()
     }
 
     // 准备子目录
+    productdir::Run legacy(outputDir,"S1","02_IFG",mParams.masterQsarPath,mParams.slaveQsarPath);
+    if(!legacy.isValid()){mRunning=false;emit errorOccurred("无法创建干涉目录");emit finished(false,{});return;}
+    outputDir=legacy.path();
     QString deburstDir = outputDir + "/deburst";
     QString flatDir = outputDir + "/flat";
     QString diffDir = outputDir + "/diff";
@@ -1099,6 +1103,6 @@ void InterferogramServiceImpl::execute()
     }
 
     emit progressChanged(100, QStringLiteral("干涉图生成完成 (%1/%2对)").arg(succeeded).arg(pairs.size()));
-    emit finished(succeeded > 0, qsarPath);
+    legacy.setAutoRemove(false);emit finished(succeeded > 0, qsarPath);
     mRunning = false;
 }

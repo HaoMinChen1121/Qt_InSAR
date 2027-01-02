@@ -1,3 +1,4 @@
+#include "../../domain/ProductDirectory.h"
 #include "algorithms/RifgBaseline.h"
 #include "algorithms/RifgInput.h"
 #include "domain/PhaseScope.h"
@@ -75,9 +76,9 @@ void FilterServiceImpl::execute(){
             if(raw[i]==Z{} || !std::isfinite(std::norm(filtered[i])))filtered[i]=Z{};
             if(filtered[i]!=Z{})phase[i]=std::arg(filtered[i]);
         }
-        QString path=mParams.outputDir.isEmpty()?QFileInfo(mParams.inputProductId).absolutePath()+"/filter":mParams.outputDir;
+        QString path=mParams.outputDir.isEmpty()?QFileInfo(mParams.inputProductId).absolutePath():mParams.outputDir;
         check(QDir().mkpath(path));
-        QTemporaryDir dir(path+(nisar?"/NISAR_FLT_XXXXXX":"/S1_FLT_XXXXXX"));check(dir.isValid());
+        productdir::Run dir(path,nisar?"NISAR":"S1","04_FILTER",mParams.inputProductId,{},mParams.polarization);check(dir.isValid());
         const QString pol=mParams.polarization;
         const QString prefix=(nisar?"NISAR_"+data.history["frequency"].toString()+"_":QStringLiteral("S1_"))+pol+"_";
         QString base=dir.filePath(prefix+"ifg_filtered");

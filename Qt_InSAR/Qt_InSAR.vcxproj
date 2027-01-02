@@ -487,6 +487,7 @@
     <ClInclude Include="domain\Audit75.h" />
     <ClInclude Include="domain\Pair75.h" />
     <ClInclude Include="domain\Phase75.h" />
+    <ClInclude Include="domain\ProductDirectory.h" />
     <ClInclude Include="domain\params\FilterParams.h" />
     <ClInclude Include="domain\params\GeocodingParams.h" />
     <ClInclude Include="domain\params\UnwrappingParams.h" />

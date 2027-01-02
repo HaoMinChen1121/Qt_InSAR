@@ -1,3 +1,4 @@
+#include "../../domain/ProductDirectory.h"
 #pragma once
 #include "GrdLut.h"
 #include <gdal_priv.h>
@@ -75,7 +76,7 @@ inline QString process(const Job& job,Progress& progress){
     require(QSet<QString>(job.keys.begin(),job.keys.end()).size()==job.keys.size(),"输出类型重复");
     auto inv=s1meta::Inventory::read(job.source);
     require(inv.error.isEmpty(),inv.error);
-    QTemporaryDir tmp(QDir(job.folder).absoluteFilePath(".grd-XXXXXX"));
+    productdir::Run tmp(job.folder,"S1","01_GRD_CAL",job.source);
     require(tmp.isValid(),"无法创建工作目录");
     QJsonArray bands,reports;
     int done=0;
@@ -183,9 +184,9 @@ inline QString process(const Job& job,Progress& progress){
         {"reports",reports},{"bands",bands}};
     save(tmp.filePath("calibration_quality.json"),result);
     save(tmp.filePath("calibrated.qsar"),result);
-    QString dir=QDir(job.folder).absoluteFilePath("S1_GRD_CAL_"+QUuid::createUuid().toString(QUuid::WithoutBraces).left(10));
+    QString dir=tmp.path();
     require(!progress.cancel,"任务已取消");
-    require(QDir().rename(tmp.path(),dir),"无法提交输出目录");tmp.setAutoRemove(false);
+tmp.setAutoRemove(false);
     progress.percent=100;return dir+"/calibrated.qsar";
 }
 }

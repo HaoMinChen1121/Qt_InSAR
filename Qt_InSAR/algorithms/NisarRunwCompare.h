@@ -1,3 +1,4 @@
+#include "../domain/ProductDirectory.h"
 #pragma once
 #include "domain/Stage.h"
 #include <algorithm>
@@ -124,7 +125,7 @@ inline QJsonObject compareRunw(QString localUnwrappedQsar,
     ensure(!value.isEmpty() && value == b.meta[key].toVariant().toString(),
            "场景不一致或缺失字段 " + key);
   }
-  QTemporaryDir tmp(QDir(dest).absoluteFilePath("NISAR_RUNW_XXXXXX"));
+  productdir::Run tmp(dest,"NISAR","08_RUNW_COMPARE",localUnwrappedQsar,{},a.meta["polarization"].toString());
   ensure(tmp.isValid(), "无法创建对比输出目录");
   auto create = [&](QString name, QString unit) {
     auto driver = GetGDALDriverManager()->GetDriverByName("GTiff");

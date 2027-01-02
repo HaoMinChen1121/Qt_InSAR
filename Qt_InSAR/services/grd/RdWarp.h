@@ -1,3 +1,4 @@
+#include "../../domain/ProductDirectory.h"
 #pragma once
 #include "RdPlan.h"
 #include "RdFacet.h"
@@ -219,7 +220,7 @@ inline QString execute(const Warp& job,grd::Progress& progress){
     report["sharedGeometry"]=job.dual;
     report["azimuthSeedLut"]=job.predict;
     if(job.rtc)report["layerType"]="Gamma0 RTC TIN Linear";
-    QTemporaryDir tmp(QDir(job.folder).absoluteFilePath(".rd-XXXXXX"));
+    productdir::Run tmp(job.folder,"S1",trial?"06_GRD_RD_TEST":job.rtc?"06_GRD_RTC":"06_GRD_RD",job.input.manifest);
     require(tmp.isValid(),"无法创建临时目录");
     require(!job.mesh||job.globalRtc,"二维积分需距离格网");
     if(job.rtc){
@@ -617,9 +618,9 @@ inline QString execute(const Warp& job,grd::Progress& progress){
     manifest["sourceMaster"]=QFileInfo(job.input.source).fileName();
     provenance::stamp(QDir(tmp.path()),manifest,"GRDTerrainCorrected",job.input.manifest,false);
     grd::save(tmp.filePath("terrain_corrected.qsar"),manifest);
-    auto dest=QDir(job.folder).absoluteFilePath(QString(trial?"GRD_RD_TEST_":job.rtc?"GRD_RD_RTC_EXP_":"GRD_RD_")+QUuid::createUuid().toString(QUuid::WithoutBraces));
+    auto dest=tmp.path();
     require(!progress.cancel,"已取消");
-    require(QDir().rename(tmp.path(),dest),"无法提交地形校正目录");
+
     tmp.setAutoRemove(false);progress.percent=100;return dest;
 }
 }

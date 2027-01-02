@@ -1,3 +1,4 @@
+#include "../domain/ProductDirectory.h"
 #pragma once
 #include "Los.h"
 #include "LosProbe.h"
@@ -88,7 +89,7 @@ inline QString convert(QString file,QString parent,QString unit,QString positive
     ensure((unit=="mm"||unit=="cm"||unit=="m")&&(info.unit.isEmpty()||info.unit==unit),"请核实输入单位");
     ensure((positive=="toward_satellite"||positive=="away_from_satellite")&&(info.positive.isEmpty()||info.positive==positive),"请核实输入正方向");
     const double factor=(unit=="mm"?1.:unit=="cm"?10.:1000.)*(positive=="toward_satellite"?1.:-1.);
-    QTemporaryDir dir(QDir(parent).filePath("LOS_import_XXXXXX"));
+    productdir::Run dir(parent,"LOS","00_IMPORT",file);
     ensure(dir.isValid(),"无法创建成果目录");
     QString name="external_los_disp_mm.tif";
     int w=ds->GetRasterXSize(),h=ds->GetRasterYSize();
