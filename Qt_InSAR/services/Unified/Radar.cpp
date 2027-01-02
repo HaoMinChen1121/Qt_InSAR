@@ -39,12 +39,18 @@ UnwrappingParams unwrapParams(const Request &j,
       p.phasePath = b.file;
       phaseSize = QSize(b.width, b.height);
     }
+    if (b.role == "phase_concentration") {
+      check(p.concentrationPath.isEmpty(), "多个相位集中度波段，请使用单次处理");
+      p.concentrationPath = b.file;
+    }
     if (b.role == "coherence") {
-      check(p.coherencePath.isEmpty(), "多个相干波段");
+      check(p.coherencePath.isEmpty(), "多个相干性波段，请使用单次处理");
       p.coherencePath = b.file;
     }
-    if (b.role == "mask")
+    if (b.role == "mask") {
+      check(p.validity.isEmpty(), "多个有效性掩膜，请使用单次处理");
       p.validity = b.file;
+    }
   }
   check(QFileInfo(p.phasePath).isFile() && QFileInfo(p.coherencePath).isFile(),
         "缺少所选极化的相位或相干性");

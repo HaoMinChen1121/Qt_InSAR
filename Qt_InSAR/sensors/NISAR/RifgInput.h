@@ -1,4 +1,5 @@
 #pragma once
+#include "domain/Polarization.h"
 #include "products/Stage.h"
 #include <QRect>
 #include <complex>
@@ -34,7 +35,7 @@ inline Data load(QString path, QString pol, QRect roi, bool amplitude = false,
   stage::ensure(root["productType"] == "NISAR_RIFG" && root["radar"].toBool(),
                 "请选择雷达坐标的 NISAR RIFG");
   auto meta = root["metadata"].toObject()["nisar"].toObject();
-  stage::ensure(QStringList{"HH", "HV", "VV", "VH"}.contains(pol) &&
+  stage::ensure(platform7::linearChannels().contains(pol) &&
                     meta["polarization"] == pol,
                 "RIFG 极化不匹配");
   stage::ensure(meta["frequency"] == "A" || meta["frequency"] == "B",

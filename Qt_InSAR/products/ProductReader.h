@@ -2,6 +2,27 @@
 #include "domain/SarProduct.h"
 #include "products/ProductDirectory.h"
 namespace platform7 {
+// Shared by the reader, catalog and existing maintenance checks.
+inline const QMap<QString, QString> &auxiliaryRoles() {
+    static const QMap<QString, QString> references{{"phase", "wrapped"},
+                                                   {"coh", "coherence"},
+                                                   {"mask", "mask"},
+                                                   {"ifg", "complex"},
+                                                   {"flat", "flat_complex"},
+                                                   {"flat_phase", "flat_phase"},
+                                                   {"diff", "diff_complex"},
+                                                   {"diff_phase", "wrapped"},
+                                                   {"iq", "iq"}};
+    return references;
+}
+inline workflow::Step productStep(const QJsonObject &root, const QJsonObject &record) {
+  const auto type = root.value("productType").toString();
+  if ((type == "NISAR_RUNW" || type == "NISAR_GUNW") &&
+      root.value("operation") == "los")
+    return workflow::describe("07_LOS");
+  const auto step = workflow::describe(record.value("stage").toString(), type);
+  return step.code.isEmpty() ? workflow::describe({}, type) : step;
+}
 namespace productDetail {
 inline QString resolve(const QDir &dir, QString path) {
   if (path.trimmed().isEmpty())
@@ -54,7 +75,14 @@ inline void metadataFor(SarProduct &out, const QJsonObject &root,
   for (QString key : {"processingHistory", "history"})
     for (auto event : root[key].toArray())
       m.history.append(event);
+  if (m.history.isEmpty()) {
+    for (auto stage : root["stages"].toArray())
+      if (!stage.toString().trimmed().isEmpty())
+        m.history.append(QJsonObject{{"name", stage}});
+  }
   out.sensor = root["sensor"].toString(record["sensor"].toString());
+  // A portable copy's directory can be marked QSAR regardless of the source.
+  if (out.sensor == "QSAR") out.sensor.clear();
   if (out.type.startsWith("ALOS1_") || root["alos"].isObject()) {
     out.sensor = "ALOS1";
     m.nativeFields = root["alos"].toObject();
@@ -77,7 +105,8 @@ inline void metadataFor(SarProduct &out, const QJsonObject &root,
       out.sensor = "S1";
   }
   if (!(m.wavelengthM > 0))
-    m.wavelengthM = 0;
+    m.wavelengthM = root["observation"].toObject()["wavelengthM"].toDouble();
+  if (!(m.wavelengthM > 0)) m.wavelengthM = 0;
   out.domain = root["coordinateDomain"].toString();
   if (out.domain.isEmpty() && root["radar"].isBool())
     out.domain = root["radar"].toBool() ? "radar" : "map";
@@ -90,9 +119,7 @@ inline void metadataFor(SarProduct &out, const QJsonObject &root,
              out.type == "NISAR_RIFG")
       out.domain = "radar";
   }
-  auto step = workflow::describe(record["stage"].toString(), out.type);
-  out.operation =
-      step.code.isEmpty() ? workflow::describe({}, out.type).code : step.code;
+  out.operation = productStep(root, record).code;
 }
 } // namespace productDetail
 
@@ -136,21 +163,18 @@ inline SarProduct describeProduct(QString path, const QJsonObject &root,
       if (!role.isEmpty())
         break;
     }
+    // Older single-band phase manifests predate layerType.
+    if (role.isEmpty() && (out.type == "UnwrappedPhase" ||
+        out.type == "FilteredPhase" || out.type == "GeocodedPhase") &&
+        root["bands"].toArray().size() == 1)
+      role = "phase";
     band.role = productDetail::roleFor(role, out.type, file);
     if (band.unit.isEmpty() && band.role == "los" &&
         (b["name"] == "los_mm" || out.type == "LOSDisplacement"))
       band.unit = "mm";
     out.bands.append(band);
     // Legacy S1 bundles have additional files on a single band entry.
-    static const QMap<QString, QString> references{{"phase", "wrapped"},
-                                                   {"coh", "coherence"},
-                                                   {"mask", "mask"},
-                                                   {"ifg", "complex"},
-                                                   {"flat", "flat_complex"},
-                                                   {"flat_phase", "flat_phase"},
-                                                   {"diff", "diff_complex"},
-                                                   {"diff_phase", "wrapped"},
-                                                   {"iq", "iq"}};
+    const auto &references = auxiliaryRoles();
     for (auto it = references.cbegin(); it != references.cend(); ++it) {
       QString extra = productDetail::resolve(dir, b[it.key()].toString());
       if (extra.isEmpty() || extra == file)

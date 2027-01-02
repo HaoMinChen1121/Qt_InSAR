@@ -198,6 +198,7 @@
     <ClCompile Include="app\SpatialProject.cpp" />
     <ClInclude Include="core\Compute\PhaseBackend.h" />
     <ClInclude Include="domain\params\ProcessingParameters.h" />
+    <ClInclude Include="domain\Polarization.h" />
     <ClCompile Include="app\ApplicationController.cpp" />
     <QtMoc Include="app\ApplicationController.h" />
     <ClInclude Include="app\Configuration\GisRuntime.h" />

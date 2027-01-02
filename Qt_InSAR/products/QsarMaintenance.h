@@ -61,7 +61,7 @@ inline Repair analyze(QString path,QString oldRoot,QString newRoot,Stop stop){
     bool moving=!oldRoot.isEmpty();
     oldRoot=QDir::cleanPath(QDir::fromNativeSeparators(oldRoot));
     QDir target(newRoot);
-    auto resolve=[&](QString value){return QDir::cleanPath(dir.absoluteFilePath(QDir::fromNativeSeparators(value)));};
+    auto resolve=[&](QString value){return platform7::productDetail::resolve(dir,value);};
     auto mapPath=[&](QString path){
         if(!moving)return path;
         QString prefix=oldRoot.endsWith('/')?oldRoot:oldRoot+"/";
@@ -98,7 +98,7 @@ inline Repair analyze(QString path,QString oldRoot,QString newRoot,Stop stop){
         for(int i=0;i<bands.size()&&!stop->load();++i){
             auto b=bands[i].toObject();
             check(b,"file",b,grd?GDT_Float32:GDT_Unknown);
-            for(QString key:{"mask","ifg","coh","phase","flat","flat_phase","diff","diff_phase"})
+            for(const auto &key:platform7::auxiliaryRoles().keys())
                 if(!b[key].toString().isEmpty())check(b,key,b,grd&&key=="mask"?GDT_Byte:GDT_Unknown);
             bands[i]=b;
         }

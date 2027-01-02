@@ -12,8 +12,18 @@ using Notify = std::function<void(int, QJsonObject)>;
 inline QJsonArray run(QVector<Request> jobs, Control &ctl, Dispatch dispatch,
                       Notify notify) {
   check(!jobs.isEmpty(), "任务为空");
-  for (int i = 0; i < jobs.size(); i++)
+  for (int i = 0; i < jobs.size(); ++i)
     jobs[i].validate(i > 0);
+  // Detect invalid links before dispatching any costly task in that chain.
+  // Independent chains remain executable and retain their own results.
+  QMap<int,QString> invalid;
+  int first = 0;
+  for (int i = 1; i < jobs.size(); ++i) {
+    if (!dependsOnPrevious(jobs[i])) { first = i; continue; }
+    auto why = linkError(jobs[i-1], jobs[i]);
+    if (!why.isEmpty() && !invalid.contains(first))
+      invalid.insert(first, QString("第 %1 步  ").arg(i+1) + why);
+  }
   QString last;
   QJsonArray results;
   for (int i = 0; i < jobs.size(); i++) {
@@ -25,7 +35,10 @@ inline QJsonArray run(QVector<Request> jobs, Control &ctl, Dispatch dispatch,
     elapsed.start();
     if (ctl.stop)
       event["state"] = "已取消";
-    else if (!resolvePrevious(j, last))
+    else if (invalid.contains(i)) {
+      event["state"] = "失败";
+      event["error"] = invalid.value(i);
+    } else if (!resolvePrevious(j, last))
       event["state"] = "依赖失败";
     else {
       event = j.json();

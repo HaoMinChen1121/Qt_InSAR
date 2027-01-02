@@ -44,8 +44,6 @@ bool editStep(QWidget *owner, Request &j, bool allowLink) {
     op.addItem(it.key().section('/', 0, 0) + "  ·  " + it.value().title,
                it.key());
   op.setCurrentIndex(qMax(0, op.findData(j.key)));
-  pol.addItems({"VV", "VH", "HH", "HV"});
-  pol.setCurrentText(j.pol);
   f.addRow("卫星与操作", &op);
   f.addRow("极化", &pol);
   QLineEdit first(j.input), second(j.secondary), dest(j.output);
@@ -120,6 +118,11 @@ bool editStep(QWidget *owner, Request &j, bool allowLink) {
   auto update = [&](bool changed) {
     auto key = op.currentData().toString();
     auto spec = registry().value(key);
+    auto selected = changed ? pol.currentText() : j.pol;
+    pol.clear();
+    pol.addItems(channelsFor(key));
+    // A previous channel may not exist on the new input. Require explicit selection.
+    if (!selected.isEmpty()) pol.setCurrentIndex(pol.findText(selected));
     other->setEnabled(spec.pair);
     out->setEnabled(key != "S1/geocode");
     const auto defaults = parameters::defaultsFor(key);
@@ -128,16 +131,18 @@ bool editStep(QWidget *owner, Request &j, bool allowLink) {
       msg = "输出沿用源产品所在目录。";
     if (key == "ALOS1/register_ifg")
       msg = "省略选区将处理整景，行列从 0 开始。";
+    if (key == "NISAR/filter")
+      msg = "RIFG 只接受线极化。选区按列、行、宽、高填写，行列从 0 开始。";
     if (key == "NISAR/import")
       msg = "RUNW / GUNW 必须确认相位符号。RIFG 无需设置符号。";
     if (key == "S1/register" || key == "S1/ifg" || key == "S1/diff_ifg")
       msg = "按原服务处理共同极化。使用 DEM 前请在本机确认高程基准。";
-    if (key.endsWith("/los") || key == "NISAR/filter")
+    if (key.endsWith("/los"))
       msg = "必须填写选区，行列从 0 开始。LOS 采用该参考区中位数。";
     if (key == "NISAR/los")
       msg = "输入 RUNW 或 GUNW HDF5，确认频组、符号及零起始参考区。沿用输入网格。";
     if (key == "ALOS1/geocode")
-      msg = "请提供已转换为椭球高的 DEM。";
+      msg = "请提供椭球高 DEM。若下一步为 LOS，请勾选生成含质量层的地图 QSAR。";
     hint.setText(msg);
     values.clear();
     auto content = new QWidget;

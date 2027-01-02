@@ -63,7 +63,7 @@ inline QString open(QWidget *parent) {
   auto band = new QComboBox;
   band->addItems({"A", "B"});
   auto pol = new QComboBox;
-  pol->addItems({"HH", "VV", "HV", "VH", "RH", "RV", "LH", "LV"});
+  pol->addItems(platform7::nisarProductChannels());
   auto threshold = new QDoubleSpinBox;
   threshold->setRange(0, 1);
   threshold->setDecimals(3);

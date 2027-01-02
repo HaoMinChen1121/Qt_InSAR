@@ -15,7 +15,7 @@ public:
     static const char* kSoftwareVersion;
 
 private:
-    static QString mLastError;
+    static thread_local QString mLastError;
 };
 
 #endif // QSARIO_H

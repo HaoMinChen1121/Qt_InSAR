@@ -1,4 +1,5 @@
 #pragma once
+#include "domain/Polarization.h"
 #include "sensors/Sentinel1/SentinelAdapter.h"
 #include "sensors/NISAR/NisarAdapter.h"
 #include "sensors/ALOS/AlosAdapter.h"
@@ -32,6 +33,11 @@ inline const Operations &registry() {
     return result;
   }();
   return list;
+}
+inline const QStringList &channelsFor(const QString &key) {
+  // RIFG filtering and native unwrap retain their existing linear-only contract.
+  return key == "NISAR/import" || key == "NISAR/los"
+      ? platform7::nisarProductChannels() : platform7::linearChannels();
 }
 struct Request {
   QString key, input, secondary, output, pol;
@@ -69,7 +75,7 @@ struct Request {
           "请检查辅景输入");
     check(key == "S1/geocode" ? output.isEmpty() : QDir::isAbsolutePath(output),
           "请指定绝对输出目录，S1 地理编码沿用原目录并留空");
-    check(QStringList{"HH", "HV", "VV", "VH"}.contains(pol), "请选择有效极化");
+    check(channelsFor(key).contains(pol), "请选择有效极化");
     for (auto k : options.keys()) {
       auto v = options[k];
       check(spec.options.contains(k), "不支持的参数 " + k);

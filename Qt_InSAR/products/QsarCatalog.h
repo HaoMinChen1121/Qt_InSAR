@@ -58,8 +58,7 @@ inline Entry inspect(QString file){
     auto record=productdir::origin(e.path);
     const auto product=platform7::describeProduct(e.path,o,record);
     e.sensor=product.sensor;
-    auto step=workflow::describe(record["stage"].toString(),e.type);
-    if(step.code.isEmpty())step=workflow::describe({},e.type);
+    auto step=platform7::productStep(o,record);
     e.operation=step.title;
     e.label=names.value(e.type,e.type);
     if(e.type.startsWith("ALOS1_")&&!workflow::describe({},e.type).code.isEmpty()){
@@ -73,7 +72,7 @@ inline Entry inspect(QString file){
     if(e.source.isEmpty())e.source=product.metadata.source;
     e.domain=o["coordinateDomain"].toString(o["radar"].toBool()?"雷达":terrain?"地形格网":grd?"原始地距":"未声明");
     if(e.domain=="未声明"&&!product.domain.isEmpty())e.domain=product.domain;
-    auto report=o["report"].toString();
+    auto report=o["report"].toString(o["metadata"].toObject()["quality"].toObject()["detailFile"].toString());
     if(grd){
         auto filter=o["speckle"].toObject();
         report=filter.isEmpty()?"calibration_quality.json":"speckle_quality.json";
@@ -83,7 +82,7 @@ inline Entry inspect(QString file){
         }
     }
     auto dir=QFileInfo(e.path).dir();
-    if(!report.isEmpty())e.report=report+(QFileInfo(dir.filePath(report)).isFile()?"":"（未找到）");
+    if(!report.isEmpty())e.report=report+(QFileInfo(platform7::productDetail::resolve(dir,report)).isFile()?"":"（未找到）");
     auto input=[&](QString relative,QString absolute){
         QStringList candidates;
         for(auto ref:{relative,absolute}){
@@ -102,8 +101,7 @@ inline Entry inspect(QString file){
         if(!filter.isEmpty())input(filter["parentRelative"].toString(),filter["parent"].toString());
         else input({},o["sourcePath"].toString());
     }
-    for(QString key:{"processingHistory","history"}){
-        for(auto item:o[key].toArray()){
+    for(auto item:product.metadata.history){
             auto event=item.toObject();
             if(event.isEmpty())continue;
             QStringList fields;
@@ -112,13 +110,12 @@ inline Entry inspect(QString file){
                 if(!value.isEmpty())fields<<value;
             }
             if(!fields.isEmpty())e.history<<fields.join("  ·  ");
-        }
     }
     if(grd&&e.history.isEmpty())e.history<<QString("%1  ·  %2  ·  %3").arg(e.created,e.label,e.version);
     QSet<QString> seen;
     auto check=[&](QString ref){
         if(ref.isEmpty()){if(!e.notes.contains("波段路径为空"))e.notes<<"波段路径为空";return;}
-        auto path=QDir::cleanPath(dir.absoluteFilePath(ref));
+        auto path=platform7::productDetail::resolve(dir,ref);
         if(seen.contains(path))return;
         seen.insert(path);
         QFileInfo fi(path);
@@ -132,8 +129,8 @@ inline Entry inspect(QString file){
         auto b=v.toObject();
         auto ref=b["file"].toString();
         check(ref);
-        if(!ref.isEmpty())e.outputs<<QDir::cleanPath(dir.absoluteFilePath(ref));
-        for(QString k:{"mask","ifg","coh","phase","flat","flat_phase","diff","diff_phase"})
+        if(!ref.isEmpty())e.outputs<<platform7::productDetail::resolve(dir,ref);
+        for(const auto &k:platform7::auxiliaryRoles().keys())
             if(!b[k].toString().isEmpty())check(b[k].toString());
         e.bands<<QString("%1 %2 %3  %4 × %5  %6").arg(b["subSwath"].toString(),b["polarization"].toString(),
             b["layerType"].toString()).arg(b["width"].toInt()).arg(b["height"].toInt()).arg(ref);

@@ -1,5 +1,6 @@
 #include "products/ProductDirectory.h"
 #pragma once
+#include "domain/Polarization.h"
 #include "sensors/NISAR/NisarCatalog.h"
 #include "sensors/NISAR/NisarCompare.h"
 #include "sensors/NISAR/NisarPair.h"
@@ -36,9 +37,11 @@ inline QJsonObject execute(int mode, QString a, QString b, QString dest,
     if (dates.size() == 2)
       scene = dates.join("_");
   }
+  const bool referenced = mode == 1 && !region.trimmed().isEmpty();
   productdir::Run dir(
       dest, "NISAR",
-      mode == 1   ? "00_" + product
+      referenced  ? QString("07_LOS")
+      : mode == 1 ? "00_" + product
       : mode == 3 ? QString("08_COMPARE")
                   : QString("01_RSLC_IFG"),
       a, mode == 1 ? QString() : b,
@@ -56,7 +59,7 @@ inline QJsonObject execute(int mode, QString a, QString b, QString dest,
     check(fields.size() == 3, "请输入 A HH 0.30");
     QString f = fields[0], pol = fields[1];
     check((f == "A" || f == "B") &&
-              QStringList{"HH", "VV", "HV", "VH", "RH", "RV", "LH", "LV"}
+              platform7::nisarProductChannels()
                   .contains(pol),
           "频率或极化错误");
     auto nums = [&](QString val, int count) {
@@ -122,6 +125,7 @@ inline QJsonObject execute(int mode, QString a, QString b, QString dest,
   result["B"] = b;
   result["parameters"] = param;
   result["reference"] = region;
+  if (referenced) result["operation"] = "los";
   result["window"] = window;
   if (mode == 1)
     result["qsar"] = QDir(out).absoluteFilePath("nisar.qsar");

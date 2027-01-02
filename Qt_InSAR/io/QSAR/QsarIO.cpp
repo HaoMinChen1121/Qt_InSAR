@@ -11,7 +11,7 @@
 #include <QHash>
 #include <QDebug>
 
-QString QsarIO::mLastError;
+thread_local QString QsarIO::mLastError;
 const char* QsarIO::kSoftwareVersion = INSAR_VERSION;
 
 namespace {
@@ -73,6 +73,7 @@ QsarOrbitMeta orbitFromJson(const QJsonObject& jo)
 
 bool QsarIO::write(const QString& filePath, const QsarProduct& product)
 {
+    mLastError.clear();
     QJsonObject root;
     root["format"] = product.format;
     root["schemaVersion"] = product.schemaVersion.isEmpty()
@@ -285,6 +286,7 @@ bool QsarIO::write(const QString& filePath, const QsarProduct& product)
 
 QsarProduct QsarIO::read(const QString& filePath)
 {
+    mLastError.clear();
     QsarProduct p;
     QFile file(filePath);
     if (!file.open(QIODevice::ReadOnly)) {
@@ -302,6 +304,10 @@ QsarProduct QsarIO::read(const QString& filePath)
         return p;
     }
 
+    if (!doc.isObject()) {
+        mLastError = QStringLiteral("QSAR 清单根节点必须是对象");
+        return p;
+    }
     QJsonObject root = doc.object();
     p.format = root["format"].toString();
     p.schemaVersion = root["schemaVersion"].toString();
@@ -518,18 +524,21 @@ QsarProduct QsarIO::read(const QString& filePath)
 
     // 将相对路径补全为绝对路径
     QDir dir = QFileInfo(filePath).absoluteDir();
+    auto resolve = [&](QString &path) {
+        if (!path.isEmpty())
+            path = QDir::cleanPath(dir.absoluteFilePath(path.replace('\\', '/')));
+    };
     for (auto& b : p.bands) {
-        b.file = dir.absoluteFilePath(b.file);
-        if (!b.ifgFile.isEmpty()) b.ifgFile = dir.absoluteFilePath(b.ifgFile);
-        if (!b.cohFile.isEmpty()) b.cohFile = dir.absoluteFilePath(b.cohFile);
-        if (!b.phaseFile.isEmpty()) b.phaseFile = dir.absoluteFilePath(b.phaseFile);
-        if (!b.flatFile.isEmpty()) b.flatFile = dir.absoluteFilePath(b.flatFile);
-        if (!b.flatPhaseFile.isEmpty()) b.flatPhaseFile = dir.absoluteFilePath(b.flatPhaseFile);
-        if (!b.diffFile.isEmpty()) b.diffFile = dir.absoluteFilePath(b.diffFile);
-        if (!b.diffPhaseFile.isEmpty()) b.diffPhaseFile = dir.absoluteFilePath(b.diffPhaseFile);
+        resolve(b.file);
+        resolve(b.ifgFile);
+        resolve(b.cohFile);
+        resolve(b.phaseFile);
+        resolve(b.flatFile);
+        resolve(b.flatPhaseFile);
+        resolve(b.diffFile);
+        resolve(b.diffPhaseFile);
     }
-    if (!m.geometry.file.isEmpty()) m.geometry.file = dir.absoluteFilePath(m.geometry.file);
-    if (!m.quality.detailFile.isEmpty()) m.quality.detailFile = dir.absoluteFilePath(m.quality.detailFile);
-
+    resolve(m.geometry.file);
+    resolve(m.quality.detailFile);
     return p;
 }

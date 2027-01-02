@@ -226,6 +226,8 @@ inline QString catalog(QString reportPath, QJsonObject *baseline = nullptr) {
        data.value("A").toString().replace('\\', '/').section('/', -1)},
       {"metadata", QJsonObject{{"nisar", summary}}},
       {"bands", bands}};
+  if (!wrapped && data["operation"] == "los")
+    root["operation"] = "los";
   QSaveFile output(target);
   const auto bytes = QJsonDocument(root).toJson();
   require(output.open(QIODevice::WriteOnly) &&
