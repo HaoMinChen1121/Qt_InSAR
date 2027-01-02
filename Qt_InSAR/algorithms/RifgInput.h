@@ -28,7 +28,8 @@ struct Data {
   QJsonObject history;
 };
 inline Data load(QString path, QString pol, QRect roi, bool amplitude = false,
-                 QRect looks = {}) {
+                 QRect looks = {}, bool allowEmpty = false,
+                 int *samples = nullptr, double *power = nullptr) {
   auto root = stage::read(path);
   stage::ensure(root["productType"] == "NISAR_RIFG" && root["radar"].toBool(),
                 "请选择雷达坐标的 NISAR RIFG");
@@ -124,15 +125,20 @@ inline Data load(QString path, QString pol, QRect roi, bool amplitude = false,
           sum += c * c;
         }
       }
-    stage::ensure(n >= 100 && sum > 0,
-                  "独立视数估计至少需要 100 个有效相干性样本且不能全零");
-    d.history["looksDiagnostic"] = QJsonObject{
-        {"estimate", n / sum},
-        {"samples", n},
-        {"method",
-         "1/mean(coherence^2), assumes decorrelated water; diagnostic only"},
-        {"radarWindow",
-         QJsonArray{looks.x(), looks.y(), looks.width(), looks.height()}}};
+    if (samples && power) {
+      *samples += n;
+      *power += sum;
+    } else {
+      stage::ensure(n >= 100 && sum > 0,
+                    "独立视数估计至少需要 100 个有效相干性样本且不能全零");
+      d.history["looksDiagnostic"] = QJsonObject{
+          {"estimate", n / sum},
+          {"samples", n},
+          {"method",
+           "1/mean(coherence^2), assumes decorrelated water; diagnostic only"},
+          {"radarWindow",
+           QJsonArray{looks.x(), looks.y(), looks.width(), looks.height()}}};
+    }
   }
   int count = 0;
   for (int i = 0; i < w * h; ++i) {
@@ -153,7 +159,7 @@ inline Data load(QString path, QString pol, QRect roi, bool amplitude = false,
       d.raw[i] = {};
     }
   }
-  stage::ensure(count > 0, "所选 RIFG 区域没有有效相位");
+  stage::ensure(allowEmpty || count > 0, "所选 RIFG 区域没有有效相位");
   d.history["sensor"] = "NISAR";
   d.history["product"] = "RIFG";
   d.history["input"] =

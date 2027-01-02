@@ -16,7 +16,7 @@ struct Job {
   int radius = 48;
   QPoint seed;
   double height = 0, alpha = .6, threshold = .30, looks = 10;
-  int patch = 32;
+  int patch = 32, tile = 2048, halo = 128;
 };
 inline QString local(QString manifest, QString name) {
   ensure(!name.isEmpty() && name == QFileInfo(name).fileName() &&
@@ -223,7 +223,7 @@ inline QString run(Job j, std::atomic_bool &stop,
         } else {
           kind = "UNW";
           report = alosproc::unwrap(p, c, tmp.path(), j.a, j.pol, j.threshold,
-                                    j.looks, stop);
+                                    j.looks, stop, progress, j.tile, j.halo);
         }
       }
     }
@@ -234,9 +234,12 @@ inline QString run(Job j, std::atomic_bool &stop,
           : j.task == 2                   ? "滤波相位"
                                           : "缠绕相位",
           "rad");
-      if (j.task == 3)
+      if (j.task == 3) {
         add(report["components"].toString(), "components", "连通域", "ID");
-      else
+        add("unw_mask.tif", "mask", "掩膜", "ID");
+        add("unw_reliability.tif", "grade", "可靠等级", "ID");
+        add("unw_reason.tif", "reason", "排除原因", "ID");
+      } else
         add(report["coherence"].toString(), "coherence", "相干性", "1");
       if (j.task == 1) {
         add("raw_phase.tif", "raw", "原始干涉相位", "rad");

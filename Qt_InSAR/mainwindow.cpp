@@ -835,6 +835,12 @@ bool MainWindow::showPhaseMetadata(const QString& path,const QString& manifest){
             add("算法",doc["algorithm"]);add("初始化",doc["init"]);add("代价模型",doc["costModel"]);
             add("假设独立视数",doc["looksAssumed"]);add("滤波",doc["filter"]);
             if(doc.contains("snaphuCoverage"))add("可靠覆盖率 (%)",100*doc["snaphuCoverage"].toDouble());add("排除像元",doc["excludedPixels"]);
+            if(doc.contains("tileCount")){
+                add("解缠分块数",doc["tileCount"]);add("单侧重叠（像元）",doc["halo"]);
+                add("弱匹配",doc["weakPairs"]);add("整周冲突",doc["cycleConflicts"]);
+                add("跨缝大于 π 候选",doc["seamDiagnostics"].toObject()["overPiCandidates"]);
+                add("跳过区像元",doc["unprocessedPixels"]);
+            }
             add("终止代价",doc["network"].toObject()["finalCost"]);
         }
         add("坐标",doc["mapGrid"].toBool()?"地图":"雷达");

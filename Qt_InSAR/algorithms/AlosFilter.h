@@ -2,6 +2,7 @@
 #include "../../InSAR_Unwrap/Experiment.h"
 #include "../domain/Provenance.h"
 #include "GoldsteinFilter.h"
+#include "SceneFilter.h"
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -60,69 +61,26 @@ inline QJsonObject filter(QString phase, QString coherence, QString outDir,
   ensure(alpha >= 0 && alpha <= 1 && patch >= 4 && patch <= 256 &&
              !(patch & (patch - 1)) && patch <= w && patch <= h,
          "Goldstein 参数无效");
-  ensure(qint64(w) * h <= 100000000, "请先选择一亿像元以内的干涉区域");
   QTemporaryDir temp(detail::stagePath(outDir));
   ensure(temp.isValid(), "无法创建滤波工作目录");
-  auto read = [&](GDALRasterBand *b) {
-    std::vector<float> v(w * h);
-    ensure(b->RasterIO(GF_Read, 0, 0, w, h, v.data(), w, h, GDT_Float32, 0,
-                       0) == CE_None,
-           "读取雷达波段失败");
-    if (!(b->GetMaskFlags() & GMF_ALL_VALID)) {
-      std::vector<unsigned char> mask(w * h);
-      auto m = b->GetMaskBand();
-      ensure(m && m->RasterIO(GF_Read, 0, 0, w, h, mask.data(), w, h, GDT_Byte,
-                              0, 0) == CE_None,
-             "读取掩膜失败");
-      for (int i = 0; i < w * h; ++i)
-        if (!mask[i])
-          v[i] = -9999;
-    }
-    return v;
-  };
-  auto ph = read(p->GetRasterBand(1)), coh = read(c->GetRasterBand(1));
-  tick(5);
-  std::vector<std::complex<float>> z(w * h);
-  for (int i = 0; i < w * h; ++i)
-    if (std::abs(ph[i]) <= 3.141594f && coh[i] >= 0 && coh[i] <= 1)
-      z[i] = std::polar(1.f, ph[i]);
-  int last = -1;
-  auto y =
-      sar::goldsteinFilter(z.data(), w, h, alpha, patch, 5, 4096, [&](int n) {
-        if (n != last || cancel.load())
-          tick(10 + 80 * n / 100);
-        last = n;
-      });
-  ensure(y.size() == z.size(), "Goldstein 滤波失败，请检查 FFTW 支持");
-  int kept = 0;
-  for (int i = 0; i < w * h; ++i) {
-    if (z[i] != std::complex<float>{} && std::norm(y[i]) > 0 &&
-        std::isfinite(std::norm(y[i]))) {
-      ph[i] = std::arg(y[i]);
-      ++kept;
-    } else
-      ph[i] = coh[i] = -9999;
-  }
-  ensure(kept > 0, "滤波区域没有有效相位");
-  auto save = [&](QString name, float *data) {
-    auto driver = GetGDALDriverManager()->GetDriverByName("GTiff");
-    ensure(driver, "缺少 GTiff 驱动");
-    detail::Raster ds(driver->Create(temp.filePath(name).toUtf8(), w, h, 1,
-                                     GDT_Float32, nullptr),
-                      GDALClose);
-    ensure(bool(ds), "无法创建滤波波段");
-    auto b = ds->GetRasterBand(1);
-    ensure(b->SetNoDataValue(-9999) == CE_None &&
-               b->RasterIO(GF_Write, 0, 0, w, h, data, w, h, GDT_Float32, 0,
-                           0) == CE_None &&
-               b->FlushCache() == CE_None,
-           "写入滤波波段失败");
-  };
   QString a = "filtered_phase.tif", b = "coherence.tif";
-  tick(92);
-  save(a, ph.data());
-  tick(96);
-  save(b, coh.data());
+  auto stats = sceneFilter::run(
+      {w, h}, alpha, patch, false, 0, temp.filePath(a), temp.filePath(b), {},
+      [&](QRect r, QRect) {
+        sceneFilter::Input d;
+        auto ph =
+            sceneFilter::read(p->GetRasterBand(1), r, GDT_Float32, -9999.f);
+        d.coherence =
+            sceneFilter::read(c->GetRasterBand(1), r, GDT_Float32, -9999.f);
+        d.raw.resize(ph.size());
+        for (size_t i = 0; i < ph.size(); ++i)
+          if (std::abs(ph[i]) <= 3.141594f && d.coherence[i] >= 0 &&
+              d.coherence[i] <= 1)
+            d.raw[i] = std::polar(1.f, ph[i]);
+        return d;
+      },
+      [&](int n) { tick(n * 99 / 100); });
+  int kept = stats.quality["commonPixels"].toInt();
   tick(99);
   QDir d(outDir);
   detail::publish(temp.filePath(a), temp.filePath(b), d.absoluteFilePath(a),
@@ -133,6 +91,7 @@ inline QJsonObject filter(QString phase, QString coherence, QString outDir,
           {"filterAlpha", alpha},
           {"filterWindow", patch},
           {"input", "unit phasor"},
+          {"filterQuality", stats.quality},
           {"validPixels", kept},
           {"width", w},
           {"height", h},
@@ -142,15 +101,15 @@ inline QJsonObject filter(QString phase, QString coherence, QString outDir,
 
 inline QJsonObject unwrap(QString phase, QString coherence, QString outDir,
                           QString sourceQsar, QString pol, double threshold,
-                          double looks, std::atomic_bool &cancel) {
+                          double looks, std::atomic_bool &cancel,
+                          std::function<void(int)> progress = {},
+                          int tile = 2048, int halo = 128) {
   using detail::ensure;
   GDALAllRegister();
   auto p = detail::openRadar(phase), c = detail::openRadar(coherence);
   ensure(p->GetRasterXSize() == c->GetRasterXSize() &&
              p->GetRasterYSize() == c->GetRasterYSize(),
          "相位与相干性尺寸不一致");
-  ensure(qint64(p->GetRasterXSize()) * p->GetRasterYSize() <= 40000000,
-         "解缠区域不能超过四千万像元");
   QTemporaryDir stage(detail::stagePath(outDir));
   ensure(stage.isValid(), "无法创建解缠工作目录");
   experiment::Options o;
@@ -168,7 +127,10 @@ inline QJsonObject unwrap(QString phase, QString coherence, QString outDir,
     o.exe.chop(4);
 #endif
   o.filterHistory = "Goldstein";
-  QDir src = QFileInfo(experiment::produce(o, cancel)).dir(), dst(outDir);
+  o.progress = progress;
+  QDir src = QFileInfo(sceneUnwrap::unwrap(o, {}, cancel, tile, halo, "ALOS1"))
+                 .dir(),
+       dst(outDir);
   QFile f(src.filePath("unwrap_quality.json"));
   ensure(f.open(QIODevice::ReadOnly), "无法读取解缠报告");
   auto report = QJsonDocument::fromJson(f.readAll()).object();
@@ -178,7 +140,19 @@ inline QJsonObject unwrap(QString phase, QString coherence, QString outDir,
   ensure(!cancel.load(), "已取消");
   detail::publish(src.filePath(prefix + a), src.filePath(prefix + b),
                   dst.absoluteFilePath(a), dst.absoluteFilePath(b));
+  QStringList moved{dst.absoluteFilePath(a), dst.absoluteFilePath(b)};
+  for (QString key : {"mask", "reliability", "reason"}) {
+    auto file = key + ".tif";
+    auto target = dst.absoluteFilePath("unw_" + file);
+    if (!QFile::rename(src.filePath(prefix + file), target)) {
+      for (auto name : moved)
+        QFile::remove(name);
+      ensure(false, "无法保存解缠质量波段");
+    }
+    moved.append(target);
+  }
   report["output"] = a;
+  report.remove("processingHistory");
   provenance::stamp(dst, report, "UnwrappedPhase", sourceQsar, true);
   report["validPixels"] = report.value("kept");
   report["phase"] = dst.absoluteFilePath(a);
