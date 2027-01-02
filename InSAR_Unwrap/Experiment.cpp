@@ -1,6 +1,7 @@
 #include "../Qt_InSAR/domain/ProductDirectory.h"
 #include "../Qt_InSAR/domain/PhaseScope.h"
 #include "Experiment.h"
+#include <QRegularExpression>
 #include "../Qt_InSAR/algorithms/SceneJobs.h"
 #include "../Qt_InSAR/domain/Provenance.h"
 #include "../Qt_InSAR/algorithms/QualityUnwrap.h"
@@ -165,7 +166,7 @@ static QString one(const Options& o,const std::atomic_bool& stop,bool radar=fals
         use[i]=valid&&c[i]>0&&c[i]>=o.threshold;eligible+=use[i];
         if(!use[i])p[i]=c[i]=0;
     }
-    require(eligible>=100,"Too few eligible pixels");
+    require(eligible >= (o.absoluteComponents ? o.minimumPixels : 100),"Too few eligible pixels");
     Vec asf;
     if(!o.asf.isEmpty())asf=grid.load(o.asf);
     check();
@@ -193,7 +194,7 @@ static QString one(const Options& o,const std::atomic_bool& stop,bool radar=fals
     cfg+=o.mcf?"MCF\n":"MST\n";
     if(o.tileOnly&&o.absoluteComponents){
         // Keep the same minimum irrespective of tile area. Post-check after masking.
-        cfg+="MINCONNCOMPFRAC "+QByteArray::number(std::min(1.,double(o.minimumPixels)/n),'g',15)+"\nMAXNCOMPS 256\n";
+        cfg+="VERBOSE TRUE\nMINCONNCOMPFRAC "+QByteArray::number(std::min(1.,double(o.minimumPixels)/n),'g',15)+"\nMAXNCOMPS "+QByteArray::number(o.maxComponents)+"\n";
     }
     require(o.looks>0&&std::isfinite(o.looks),"Invalid NCORRLOOKS");
     cfg+="NCORRLOOKS "+QByteArray::number(o.looks,'g',10)+"\n";
@@ -229,6 +230,25 @@ static QString one(const Options& o,const std::atomic_bool& stop,bool radar=fals
     if(production){
         QHash<unsigned,int> sizes;
         for(int i=0;i<n;++i)if(use[i]&&cc[i])++sizes[cc[i]];
+        if(o.componentStats){
+            auto &stats=*o.componentStats;
+            int smallRegions=0, removed=0, labelled=0;
+            for(int area:sizes){
+                labelled+=area;
+                if(area<o.minimumPixels){++smallRegions; removed+=area;}
+            }
+            stats["labelledRegions"]=sizes.size();
+            stats["smallRegionsRemoved"]=smallRegions;
+            stats["smallPixelsRemoved"]=removed;
+            stats["solverUnlabelledPixels"]=eligible-labelled;
+            stats["atLimit"]=sizes.size()>=o.maxComponents;
+            const auto match=QRegularExpression("(\\d+) connected components formed").match(QString::fromLocal8Bit(log));
+            if(match.hasMatch()){
+                int formed=match.captured(1).toInt();
+                stats["formed"]=formed;
+                stats["truncatedRegions"]=std::max(0,formed-o.maxComponents);
+            }
+        }
         for(auto& id:cc)if(id&&sizes.value(id)<o.minimumPixels)id=0;
     }
     int count=0;double ss=0;

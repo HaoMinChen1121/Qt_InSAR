@@ -2,7 +2,8 @@
 #include "AlosPair.h"
 namespace alos {
 inline void looks(QDir dir, int rx, int ay, std::atomic_bool &stop,
-                  QString source = {}, QString coherence = {}) {
+                  QString source = {}, QString coherence = {},
+                  QJsonObject *qa = nullptr) {
   using namespace pair690;
   require(rx >= 1 && rx <= 32 && ay >= 1 && ay <= 32, "多视参数无效");
   auto src =
@@ -31,6 +32,8 @@ inline void looks(QDir dir, int rx, int ay, std::atomic_bool &stop,
   require(dst && dst->GetRasterBand(1)->SetNoDataValue(NAN) == CE_None,
           "无法创建多视相位");
   std::vector<float> line(nx);
+  qint64 weak = 0, cancelled = 0, kept = 0;
+  double coherenceSum = 0;
   for (int j = 0; j < ny; j++) {
     require(!stop, "已取消");
     auto block = read(src.get(), QRect(0, j * ay, w, ay));
@@ -54,6 +57,14 @@ inline void looks(QDir dir, int rx, int ay, std::atomic_bool &stop,
           }
         }
       bool reliable = std::abs(sum) > 0 && (!co || 2 * support >= rx * ay);
+      if (reliable) {
+        ++kept;
+        coherenceSum += mean / support;
+      } else if (2 * support < rx * ay) {
+        ++weak;
+      } else {
+        ++cancelled;
+      }
       quality[i] = reliable ? float(mean / support) : NAN;
       line[i] = reliable ? float(std::arg(sum)) : NAN;
     }
@@ -66,6 +77,15 @@ inline void looks(QDir dir, int rx, int ay, std::atomic_bool &stop,
                                             nx, 1, GDT_Float32, 0,
                                             0) == CE_None,
             "多视输出失败");
+  }
+  if (qa && co) {
+    *qa = QJsonObject{{"insufficientSupport", double(weak)},
+                      {"zeroComplexSum", double(cancelled)},
+                      {"validPixels", double(kept)},
+                      {"discardedBottomRows", h % ay},
+                      {"discardedRightColumns", w % rx}};
+    if (kept)
+      (*qa)["meanCoherence"] = coherenceSum / kept;
   }
 }
 } // namespace alos

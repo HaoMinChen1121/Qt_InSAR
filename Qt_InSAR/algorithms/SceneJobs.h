@@ -82,7 +82,7 @@ struct Cache {
                       const std::atomic_bool &stop) {
     QJsonArray args{
         INSAR_VERSION,   sensor,        o.productPol, o.threshold, o.looks,
-        o.minimumPixels, o.diagnostics, o.mcf,        map,         roi.x(),
+        o.minimumPixels, o.maxComponents, o.diagnostics, o.mcf,        map,         roi.x(),
         roi.y(),         roi.width(),   roi.height(), tile,        halo};
     for (auto path : {o.phase, o.coherence, o.validity, o.water, o.exe}) {
       args.append(path);

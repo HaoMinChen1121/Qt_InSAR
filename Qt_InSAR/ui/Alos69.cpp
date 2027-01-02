@@ -52,7 +52,67 @@ bool metadata(QTreeWidget *tree, QString path) {
     add("轨道向量数", QString::number(geo["orbit"].toArray().size()));
   }
   auto report = stage::read(QFileInfo(path).dir().filePath("report.json"));
+  auto ml = report["multilookQuality"].toObject();
+  if (ml.contains("meanCoherence")) {
+    add("多视平均相干性",
+        QString::number(ml["meanCoherence"].toDouble(), 'f', 4));
+    add("多视支撑不足", QString::number(ml["insufficientSupport"].toInt()));
+  }
+  auto fq = report["filterQuality"].toObject();
+  if (fq.contains("residuesBefore"))
+    add("滤波前后残差点", QString("%1 → %2")
+                              .arg(fq["residuesBefore"].toInt())
+                              .arg(fq["residuesAfter"].toInt()));
+  if (report.contains("coherenceSource"))
+    add("相干性来源", report["coherenceSource"].toString());
   if (report.contains("gridCoverage")) {
+    auto reasons = report["reasonCounts"].toArray();
+    if (reasons.size() == 7) {
+      add("输入无效像元", QString::number(reasons.at(1).toInt()));
+      add("候选未保留像元", QString::number(reasons.at(5).toInt()));
+      int eligible = reasons.at(5).toInt() + reasons.at(6).toInt();
+      if (eligible)
+        add("候选保留率",
+            QString::number(100. * reasons.at(6).toInt() / eligible, 'f', 2) +
+                "%");
+    }
+    if (report.contains("maxComponents")) {
+      add("分块边长上限",
+          QString::number(report["maxCore"].toInt()) +
+              (report["adaptiveGrid"].toBool() ? "（自动）" : "（手动）"));
+      add("单块域上限 / 最小面积", QString("%1 / %2")
+                                       .arg(report["maxComponents"].toInt())
+                                       .arg(report["minimumPixels"].toInt()));
+      add("达到上限的分块", QString::number(report["atLimitTiles"].toInt()));
+      add("最大域占有效像元",
+          QString::number(100. * report["largestRegionShareOfKept"].toDouble(),
+                          'f', 2) +
+              "%");
+      if (report.contains("reportedTruncatedRegionsWithHalo"))
+        add("截断域数（含重叠）",
+            QString::number(
+                report["reportedTruncatedRegionsWithHalo"].toInt()));
+    }
+    auto tiles = report["tileTiming"].toArray();
+    if (!tiles.isEmpty()) {
+      auto group = new QTreeWidgetItem(
+          tree, QStringList{"分块质量", "保留率 / 残差密度 / 耗时"});
+      for (auto value : tiles) {
+        auto t = value.toObject(), s = t["coreScope"].toObject();
+        auto pct = [](int a, int b) {
+          return b ? QString::number(100. * a / b, 'f', 2) + "%" : QString("—");
+        };
+        auto label =
+            QString("R%1 C%2").arg(t["row"].toInt()).arg(t["column"].toInt());
+        auto summary = QString("%1 / %2 / %3 s")
+                           .arg(pct(t["kept"].toInt(), s["pixels"].toInt()))
+                           .arg(pct(s["residues"].toInt(), s["cells"].toInt()))
+                           .arg(t["totalMs"].toDouble() / 1000., 0, 'f', 1);
+        auto item = new QTreeWidgetItem(group, QStringList{label, summary});
+        item->setToolTip(1, summary + "\n" +
+                                QString::fromUtf8(QJsonDocument(t).toJson()));
+      }
+    }
     add("整幅解缠有效率",
         QString::number(report["gridCoverage"].toDouble() * 100, 'f', 2) + "%");
     add("相干阈值未通过", QString::number(report["belowThreshold"].toInt()));
@@ -186,9 +246,9 @@ QString open(QWidget *owner, bool process) {
       workers.addItem(QString("最多 %1").arg(n), n);
     workers.setToolTip(
         "缓存及并行上限见工具 → 计算资源设置。自动模式默认初始最多 4 "
-        "个进程，按内存自动调节。选 1 可做串行对照。");
-    tile.addItem("自动（最大 2048）", 2048);
-    for (int n : {512, 1024, 2048, 3072, 4096})
+        "个进程，按 CPU 负载和可选内存保护调节。选 1 可做串行对照。");
+    tile.addItem("自动（1024–2048）", 0);
+    for (int n : {512, 1024, 1280, 1536, 2048, 3072, 4096})
       tile.addItem(QString::number(n), n);
     halo.addItems({"32", "64", "128", "256"});
     halo.setCurrentText("128");
@@ -197,7 +257,17 @@ QString open(QWidget *owner, bool process) {
     layout->addWidget(&halo);
     layout->addWidget(&workers);
     l.addRow("块边长 / 单侧重叠 / 并行", layout);
-    tile.setToolTip("按输入尺寸均分为若干块。内存紧张可选 1024。");
+    tile.setToolTip("自动按影像尺寸和并行名额均分，优先求解残差密集的分块。");
+    QComboBox limit, area;
+    limit.addItems({"256", "1024", "4096"});
+    limit.setCurrentText("4096");
+    area.addItems({"50", "100", "200", "500"});
+    area.setCurrentText("100");
+    area.setToolTip("调小可保留更多小区域。独立区域间可能存在未知整周偏移。");
+    auto controls = new QHBoxLayout;
+    controls->addWidget(&limit);
+    controls->addWidget(&area);
+    l.addRow("每块连通域上限 / 最小像元数", controls);
     halo.setToolTip("每块向相邻区域扩展的像元数，最多为块边长的四分之一。");
     auto update = [&] {
       int t = task.currentIndex();
@@ -236,6 +306,8 @@ QString open(QWidget *owner, bool process) {
       alpha.setEnabled(t == 1);
       patch.setEnabled(t == 1);
       tile.setEnabled(t == 2);
+      limit.setEnabled(t == 2);
+      area.setEnabled(t == 2);
       workers.setEnabled(t == 2);
       halo.setEnabled(t == 2);
       looks.setEnabled(t == 2);
@@ -325,7 +397,9 @@ QString open(QWidget *owner, bool process) {
       j.workers = workers.currentData().toInt();
       j.tile = tile.currentData().toInt();
       j.halo = halo.currentText().toInt();
-      if (j.task == 3 && j.halo > j.tile / 4) {
+      j.maxRegions = limit.currentText().toInt();
+      j.minArea = area.currentText().toInt();
+      if (j.task == 3 && j.tile && j.halo > j.tile / 4) {
         QMessageBox::warning(&d, "解缠",
                              "单侧重叠不能超过解缠块边长的四分之一。");
         return;

@@ -1,5 +1,6 @@
 #pragma once
 #include <QString>
+#include <QJsonObject>
 #include <vector>
 #include <atomic>
 #include <functional>
@@ -16,6 +17,8 @@ struct Options {
     QString mapValidity,productPol, source,filterHistory;
     bool nativeRadar=false,diagnostics=false;
     int minimumPixels=100;
+    int maxComponents=256;
+    QJsonObject *componentStats=nullptr;
     std::function<void(int)> progress;
     QString radarPhase,radarCoh,lookup;
     Tile *data=nullptr;

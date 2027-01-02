@@ -99,11 +99,22 @@ inline QJsonObject filter(QString phase, QString coherence, QString outDir,
           {"coordinateDomain", "radar"}};
 }
 
+// Prefer the coarsest balanced grid that can feed the configured workers.
+inline int adaptiveEdge(int w, int h, int workers, int halo) {
+  for (int edge : {2048, 1536, 1280, 1024}) {
+    int count = ((w + edge - 1) / edge) * ((h + edge - 1) / edge);
+    if (count >= workers || edge == 1024)
+      return std::max(edge, 4 * halo);
+  }
+  return 2048;
+}
+
 inline QJsonObject unwrap(QString phase, QString coherence, QString outDir,
                           QString sourceQsar, QString pol, double threshold,
                           double looks, std::atomic_bool &cancel,
-                          std::function<void(int)> progress = {},
-                          int tile = 2048, int halo = 128, int workers = 16) {
+                          std::function<void(int)> progress = {}, int tile = 0,
+                          int halo = 128, int workers = 16, int minArea = 100,
+                          int maxRegions = 4096) {
   using detail::ensure;
   GDALAllRegister();
   auto p = detail::openRadar(phase), c = detail::openRadar(coherence);
@@ -132,9 +143,24 @@ inline QJsonObject unwrap(QString phase, QString coherence, QString outDir,
   o.filterHistory = "Goldstein";
   o.progress = progress;
   o.parallelLimit = workers;
+  ensure(minArea >= 50 && minArea <= 10000 && maxRegions >= 256 &&
+             maxRegions <= 16384,
+         "连通域参数超出范围");
+  o.minimumPixels = minArea;
+  o.maxComponents = maxRegions;
+  const bool automatic = tile == 0;
+  const auto cfg = compute::policy();
+  const int workerBudget =
+      std::max(1, std::min({16, workers, cfg.maxJobs,
+                            cfg.budget(cfg.unwrap ? cfg.unwrap : 16)}));
+  if (automatic)
+    tile = adaptiveEdge(p->GetRasterXSize(), p->GetRasterYSize(), workerBudget,
+                        halo);
   QJsonObject report;
   sceneUnwrap::unwrap(o, {}, cancel, tile, halo, "ALOS1", false, &report);
   QString a = "unw_phase.tif", b = "conncomp.tif";
+  report["adaptiveGrid"] = automatic;
+  report["planningWorkers"] = workerBudget;
   provenance::stamp(dst, report, "UnwrappedPhase", sourceQsar, true);
   report["validPixels"] = report.value("kept");
   report["phase"] = dst.absoluteFilePath(a);

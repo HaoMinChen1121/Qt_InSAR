@@ -17,7 +17,8 @@ struct Job {
   int radius = 48;
   QPoint seed;
   double height = 0, alpha = .6, threshold = .30, looks = 10;
-  int patch = 32, tile = 2048, halo = 128, workers = 16;
+  int patch = 32, tile = 0, minArea = 100, maxRegions = 4096, halo = 128,
+      workers = 16;
 };
 inline QString local(QString manifest, QString name) {
   ensure(!name.isEmpty() && name == QFileInfo(name).fileName() &&
@@ -233,13 +234,14 @@ inline QString run(Job j, std::atomic_bool &stop,
           }
           ensure(rx >= 1 && rx <= 32 && ay >= 1 && ay <= 32,
                  "输入多视参数不合法");
+          QJsonObject looksQuality;
           std::unique_ptr<QTemporaryDir> work;
           if (rx * ay > 1) {
             work.reset(
                 new QTemporaryDir(alosproc::detail::stagePath(tmp.path())));
             ensure(work->isValid(), "无法创建多视缓存");
             alos::looks(QDir(work->path()), rx, ay, stop,
-                        local(j.a, "wrapped_complex.tif"), c);
+                        local(j.a, "wrapped_complex.tif"), c, &looksQuality);
             p = work->filePath("ml_phase.tif");
             c = work->filePath("ml_coherence.tif");
           }
@@ -247,6 +249,8 @@ inline QString run(Job j, std::atomic_bool &stop,
           m["gridAzLooks"] = ay;
           report = alosproc::filter(p, c, tmp.path(), j.alpha, j.patch, stop,
                                     progress);
+          if (!looksQuality.isEmpty())
+            report["multilookQuality"] = looksQuality;
           m["width"] = report["width"];
           m["height"] = report["height"];
           report["gridRangeLooks"] = rx;
@@ -261,7 +265,16 @@ inline QString run(Job j, std::atomic_bool &stop,
           kind = "UNW";
           report = alosproc::unwrap(p, c, tmp.path(), j.a, j.pol, j.threshold,
                                     j.looks, stop, progress, j.tile, j.halo,
-                                    j.workers);
+                                    j.workers, j.minArea, j.maxRegions);
+          auto prior =
+              stage::read(QFileInfo(j.a).dir().filePath("report.json"));
+          for (auto key : {"filterQuality", "multilookQuality",
+                           "gridRangeLooks", "gridAzLooks", "phaseSource",
+                           "coherenceSource", "filterAlpha", "filterWindow"})
+            if (prior.contains(key))
+              report[key] = prior.value(key);
+          report["looksSource"] =
+              "user NCORRLOOKS, independent of grid decimation";
         }
       }
     }

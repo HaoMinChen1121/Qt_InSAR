@@ -298,25 +298,64 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
     QString skip;
     int kept = 0;
     qint64 peakBytes = 0;
-    QJsonObject scope;
+    QJsonObject scope, componentStats;
+    int rank = 0, excluded = 0;
+    double cost = 0;
     bool reused = false;
     int retries = 0;
     qint64 totalMs = 0, solverMs = 0;
   };
   std::vector<Info> info(n);
   sceneJobs::Stats stats;
+  auto coreAt = [&](int i) {
+    int y = i / nx, x = i % nx;
+
+    auto boundary = [](int index, int length, int count) {
+      return int(qint64(index) * length / count);
+    };
+    int x0 = boundary(x, w, nx), x1 = boundary(x + 1, w, nx),
+        y0 = boundary(y, h, ny), y1 = boundary(y + 1, h, ny);
+    return QRect(roi.x() + x0, roi.y() + y0, x1 - x0, y1 - y0);
+  };
+  std::vector<int> order;
+  QElapsedTimer plan;
+  plan.start();
+  if (live && sensor == "ALOS1")
+    live->label("预估分块残差与求解负载");
+  for (int i = 0; i < n; ++i) {
+    order.push_back(i);
+    if (sensor != "ALOS1")
+      continue;
+    tick(0);
+    // Include the preceding row/column so every 2x2 cell is counted once.
+    QRect core = coreAt(i);
+    QRect r = core.adjusted(-1, -1, 0, 0).intersected(roi);
+    std::vector<float> ph, co, val;
+    crop(o.phase, r, ph);
+    crop(o.coherence, r, co);
+    crop(o.validity, r, val);
+    auto &s = info[i].scope;
+    s = phaseScope::measure(
+        ph.data(), co.data(), val.empty() ? nullptr : val.data(), r.width(),
+        r.height(), o.threshold, core.translated(-r.topLeft()));
+    // Prioritize many residues, with an extra penalty for dense residues.
+    double residues = s["residues"].toDouble();
+    info[i].cost =
+        s["pixels"].toDouble() +
+        100 * residues * (1 + 50 * residues / std::max(1, s["cells"].toInt()));
+  }
+  std::stable_sort(order.begin(), order.end(),
+                   [&](int a, int b) { return info[a].cost > info[b].cost; });
+  for (int k = 0; k < n; ++k)
+    info[order[k]].rank = k + 1;
+  const auto planMs = plan.elapsed();
   auto solve = [&](int i, const std::atomic_bool &abort) {
     int y = i / nx, x = i % nx;
     QDir tmp(cache.root.filePath(QString("R%1_C%2")
                                      .arg(y + 1, 3, 10, QChar('0'))
                                      .arg(x + 1, 3, 10, QChar('0'))));
     ensure(!QFileInfo(tmp.path()).isSymLink(), "缓存路径异常");
-    auto boundary = [](int index, int length, int count) {
-      return int(qint64(index) * length / count);
-    };
-    int x0 = boundary(x, w, nx), x1 = boundary(x + 1, w, nx),
-        y0 = boundary(y, h, ny), y1 = boundary(y + 1, h, ny);
-    QRect core(roi.x() + x0, roi.y() + y0, x1 - x0, y1 - y0);
+    QRect core = coreAt(i);
     auto r =
         core.adjusted(-overlap, -overlap, overlap, overlap).intersected(roi);
     auto &block = blocks[i];
@@ -328,6 +367,7 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
         old["files"].toObject() ==
             sceneJobs::checks(tmp, o.diagnostics, abort)) {
       info[i].scope = old["scope"].toObject();
+      info[i].componentStats = old["componentStats"].toObject();
       info[i].reused = true;
       block.base = tmp.path() + "/";
       return;
@@ -341,6 +381,8 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
         local.output = tmp.path();
         local.tileOnly = true;
         local.absoluteComponents = sensor == "ALOS1";
+        if (local.absoluteComponents)
+          local.componentStats = &info[i].componentStats;
         qint64 last = 0;
         local.processMemory = [&](qint64 bytes, qint64 high) {
           stats.observe(last, bytes, high);
@@ -372,18 +414,21 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
           local.validity = crop(o.validity, r, val);
           local.water = crop(o.water, r, water);
           ensure(co.size() == ph.size(), "缺少相干性输入");
-          auto scope = phaseScope::measure(ph.data(), co.data(),
-                                           val.empty() ? nullptr : val.data(),
-                                           r.width(), r.height(), o.threshold,
-                                           core.translated(-r.topLeft()));
-          info[i].scope = scope;
+          if (sensor != "ALOS1")
+            info[i].scope = phaseScope::measure(
+                ph.data(), co.data(), val.empty() ? nullptr : val.data(),
+                r.width(), r.height(), o.threshold,
+                core.translated(-r.topLeft()));
+
           local.data = &data;
           experiment::produce(local, abort);
         }
 
         auto checks = sceneJobs::checks(tmp, o.diagnostics, abort);
         ensure(!checks.isEmpty(), "分块输出不完整");
-        stage::save(marker, {{"files", checks}, {"scope", info[i].scope}});
+        stage::save(marker, {{"componentStats", info[i].componentStats},
+                             {"files", checks},
+                             {"scope", info[i].scope}});
         block.base = tmp.path() + "/";
         return;
       } catch (const std::exception &e) {
@@ -404,7 +449,8 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
   };
   if (live)
     live->label("分块解缠");
-  auto worker = [&](int i, const std::atomic_bool &abort) {
+  auto worker = [&](int rank, const std::atomic_bool &abort) {
+    const int i = order[rank];
     if (live)
       live->set(i, compute::Running);
     QElapsedTimer elapsed;
@@ -426,8 +472,8 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
     }
   };
   sceneJobs::run(n, o.parallelLimit,
-                 (w + nx - 1) / nx + std::min(2, nx - 1) * overlap,
-                 stats, worker, tick, stop,
+                 (w + nx - 1) / nx + std::min(2, nx - 1) * overlap, stats,
+                 worker, tick, stop,
                  (h + ny - 1) / ny + std::min(2, ny - 1) * overlap);
   if (live) {
     live->target = 0;
@@ -509,6 +555,7 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
       extra.emplace_back(
           key, band(key, key == "raw_unw_phase" ? "phase" : key, GDT_Float32));
   std::map<int, unsigned> global;
+  std::vector<int> areas(1);
   int kept = 0;
   double squares = 0;
   // Compare adjacent pixels on opposite sides of the retained tile cores.
@@ -543,6 +590,9 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
           m.second = graph.nodes[id].delta;
         }
         c[j] = m.first;
+        if (areas.size() <= m.first)
+          areas.resize(m.first + 1);
+        ++areas[m.first];
         p[j] = float(double(p[j]) + tau * m.second);
         double err = std::remainder(double(p[j]) - src[j], tau);
         squares += err * err;
@@ -606,8 +656,10 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
       }
       if (key == "reason")
         for (auto value : v)
-          if (value < 7)
+          if (value < 7) {
             ++reasonCounts[value];
+            info[i].excluded += value == 5;
+          }
       io(d, r, v, GF_Write);
     };
     copy("mask", mask);
@@ -679,9 +731,33 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
   }
   qa["fewEligibleTiles"] = few;
   qa["noComponentTiles"] = none;
-  if (sensor == "ALOS1")
+  if (sensor == "ALOS1") {
     qa["componentPolicy"] =
-        "minimumPixels per tile, max 256 independent regions";
+        QString("min %1 eligible pixels, max %2 components per expanded tile")
+            .arg(o.minimumPixels)
+            .arg(o.maxComponents);
+    qa["maxComponents"] = o.maxComponents;
+    qa["planningMs"] = double(planMs);
+    qa["invalidPixels"] = reasonCounts[1];
+    qa["candidateRetention"] = double(kept) / (kept + reasonCounts[5]);
+    int largest = *std::max_element(areas.begin(), areas.end());
+    qa["largestRegionPixels"] = largest;
+    qa["largestRegionShareOfKept"] = double(largest) / kept;
+    QJsonArray counts;
+    for (size_t k = 1; k < areas.size(); ++k)
+      counts.append(areas[k]);
+    qa["regionPixelsByIdFrom1"] = counts;
+    int saturated = 0, truncated = 0, measured = 0;
+    for (const auto &v : info) {
+      saturated += v.componentStats["atLimit"].toBool();
+      truncated += v.componentStats["truncatedRegions"].toInt();
+      measured += v.componentStats.contains("formed");
+    }
+    qa["atLimitTiles"] = saturated;
+    qa["formationStatsTiles"] = measured;
+    if (measured)
+      qa["reportedTruncatedRegionsWithHalo"] = truncated;
+  }
 
   qa["commonScope"] = QJsonObject{{"pixels", scopedPixels},
                                   {"cells", scopedCells},
@@ -715,6 +791,10 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
                     {"retries", info[i].retries},
                     {"skipReason", info[i].skip},
                     {"coreScope", info[i].scope},
+                    {"dispatchRank", info[i].rank},
+                    {"estimatedCost", info[i].cost},
+                    {"componentStatsWithHalo", info[i].componentStats},
+                    {"excludedCorePixels", info[i].excluded},
                     {"kept", info[i].kept},
                     {"empty", blocks[i].base.isEmpty()}});
   qa["tileTiming"] = timing;
