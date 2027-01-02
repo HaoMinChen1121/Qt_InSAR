@@ -426,8 +426,9 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
     }
   };
   sceneJobs::run(n, o.parallelLimit,
-                 std::max((w + nx - 1) / nx, (h + ny - 1) / ny) + 2 * overlap,
-                 stats, worker, tick, stop);
+                 (w + nx - 1) / nx + std::min(2, nx - 1) * overlap,
+                 stats, worker, tick, stop,
+                 (h + ny - 1) / ny + std::min(2, ny - 1) * overlap);
   if (live) {
     live->target = 0;
     {

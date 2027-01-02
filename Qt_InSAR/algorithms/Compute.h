@@ -23,6 +23,7 @@ struct Policy {
   int cpu = 85, mem = 80, maxJobs = 16, initial = 4, threads = 18, reserve = 2,
       filter = 0, unwrap = 0, geo = 0;
   double floorGB = 2.5;
+  bool memoryGuard = false;
   bool multi = true, automatic = true, clean = true, resume = true, gpu = false;
   QString path = defaultPath();
   int budget(int requested = 0) const {
@@ -52,6 +53,7 @@ struct Policy {
     FIELD(geo);
     FIELD(multi);
     FIELD(automatic);
+    FIELD(memoryGuard);
     FIELD(clean);
     FIELD(resume);
     FIELD(path);

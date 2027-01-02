@@ -127,6 +127,17 @@ constexpr qint64 MiB = 1024LL * 1024;
 struct Ramp {
   int desired = 0, stable = 0;
   QString reason;
+  int dispatch(const compute::Policy &p, int cap, int active, Memory m, int cpu,
+               qint64 estimate, qint64 residentBytes, qint64 peak) {
+    if (p.memoryGuard)
+      return update(p, cap, active, m, cpu, estimate, residentBytes, peak);
+    const bool first = desired == 0;
+    if (first)
+      desired = std::min(cap, p.initial);
+    return scale(p, cap, cap, cpu, first, false);
+  }
+
+  // Memory-protected scheduling only.
   int update(const compute::Policy &p, int cap, int active, Memory m, int cpu,
              qint64 estimate, qint64 residentBytes, qint64 peak) {
     const bool first = desired == 0;
@@ -150,9 +161,28 @@ struct Ramp {
     if (spare < 0 || room == 0) {
       stable = 0;
       desired = std::max(1, std::min(desired, active - 2));
-      reason = "内存不足，停止补派并等待释放";
+      if (active == 0) {
+        // The utilization target limits expansion. Allow one worker when
+        // the system is below target and its estimate fits above the floor.
+        const qint64 need = std::max(floor + per, m.available - spare);
+        if (m.available >= need) {
+          reason = "按最低预留启动单块，暂不扩容";
+          return 1;
+        }
+        reason = QString("等待内存，单块预计需可用 %1 GiB，尚缺 %2 MiB")
+                     .arg(need / (1024. * MiB), 0, 'f', 2)
+                     .arg((need - m.available + MiB - 1) / MiB);
+      } else {
+        reason = "内存压力较高，等待运行中的分块完成";
+      }
       return 0;
     }
+    return scale(p, cap, room, cpu, first, peak == 0);
+  }
+
+private:
+  int scale(const compute::Policy &p, int cap, int room, int cpu, bool first,
+            bool awaitingPeak) {
     if (!p.automatic) {
       reason = room < cap ? "保留最低可用内存" : "手动并行上限";
       return room;
@@ -169,7 +199,7 @@ struct Ramp {
       reason = "已达配置或处理器上限";
       stable = 0;
     } else if (cpu < 0 || first) {
-      reason = "等待负载及内存采样";
+      reason = "等待 CPU 负载采样";
       stable = 0;
     } else if (cpu > p.cpu - 5) {
       reason = "接近 CPU 目标，保持并行数";
@@ -177,8 +207,8 @@ struct Ramp {
     } else if (room < desired + 1) {
       reason = "预留内存后不足以继续扩容";
       stable = 0;
-    } else if (++stable < (peak ? 3 : 6)) {
-      reason = peak ? "负载稳定性采样" : "等待子进程峰值采样";
+    } else if (++stable < (awaitingPeak ? 6 : 3)) {
+      reason = awaitingPeak ? "等待子进程峰值采样" : "负载稳定性采样";
     } else {
       desired = std::min(room, desired + 2);
       stable = 0;
@@ -207,13 +237,13 @@ inline QSemaphore &permits() {
 }
 template <class Work, class Tick>
 void run(int n, int requested, int side, Stats &stats, Work work, Tick tick,
-         const std::atomic_bool &stop) {
+         const std::atomic_bool &stop, int rows = 0) {
   auto cfg = compute::policy();
   auto live = compute::current;
   const int cap = std::max(
       1, std::min({16, requested, cfg.budget(cfg.unwrap ? cfg.unwrap : 16),
                    cfg.maxJobs}));
-  const qint64 per = 256LL * 1024 * 1024 + qint64(side) * side * 240;
+  const qint64 per = 256LL * 1024 * 1024 + qint64(side) * (rows > 0 ? rows : side) * 240;
   compute::Cpu cpu;
   QElapsedTimer sample;
   sample.start();
@@ -245,7 +275,7 @@ void run(int n, int requested, int side, Stats &stats, Work work, Tick tick,
         sample.restart();
         auto mem = memory();
         int old = desired;
-        desired = ramp.update(cfg, cap, count, mem, cpu.last, per, rss, peak);
+        desired = ramp.dispatch(cfg, cap, count, mem, cpu.last, per, rss, peak);
         if (old != desired && stats.decisions.size() < 1024)
           stats.decisions.append(
               QJsonObject{{"ms", double(elapsed.elapsed())},

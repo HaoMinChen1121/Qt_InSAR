@@ -80,6 +80,8 @@ inline void settings(QWidget *parent) {
       gpu("尝试 CUDA 相位提取（实验性，失败回退 CPU）");
   form.addRow(&multi);
   form.addRow(&automatic);
+  QCheckBox guard("启用解缠内存保护（内存不足时限制派发）");
+  form.addRow(&guard);
   auto spin = [&](QString name, int min, int max) {
     auto s = new QSpinBox;
     s->setRange(min, max);
@@ -102,6 +104,12 @@ inline void settings(QWidget *parent) {
        filter = spin("滤波相位计算线程", 0, 18),
        unwrap = spin("解缠并行数", 0, 16),
        geo = spin("ALOS 地理编码线程", 0, 18);
+  auto refreshGuard = [&] {
+    floorBox.setEnabled(guard.isChecked());
+    mem->setEnabled(guard.isChecked() && automatic.isChecked());
+  };
+  QObject::connect(&guard, &QCheckBox::toggled, &d, refreshGuard);
+  QObject::connect(&automatic, &QCheckBox::toggled, &d, refreshGuard);
   reserve->setSpecialValueText("");
   QLineEdit path;
   QPushButton browse("浏览");
@@ -115,10 +123,12 @@ inline void settings(QWidget *parent) {
   form.addRow(&resume);
   form.addRow(&gpu);
   form.addRow(
-      new QLabel("新任务生效。内存不足时暂停派发，已运行的分块继续计算。"));
+      new QLabel("新任务生效。关闭保护后仅监测内存，高并行可能导致换页或内存不足。"));
   auto load = [&] {
     multi.setChecked(p.multi);
     automatic.setChecked(p.automatic);
+    guard.setChecked(p.memoryGuard);
+    refreshGuard();
     clean.setChecked(p.clean);
     resume.setChecked(p.resume);
     gpu.setChecked(p.gpu);
@@ -153,6 +163,7 @@ inline void settings(QWidget *parent) {
     }
     p.multi = multi.isChecked();
     p.automatic = automatic.isChecked();
+    p.memoryGuard = guard.isChecked();
     p.clean = clean.isChecked();
     p.resume = resume.isChecked();
     p.gpu = gpu.isChecked();
@@ -332,12 +343,13 @@ public:
                                  .arg(longest / 1000., 0, 'f', 1)
                            : "耗时统计中";
     metrics.setText(
-        QString("允许并行 %1   CPU 目标 %2%   内存目标 %3%   预留 %4 GiB\n调度 "
+        QString("允许并行 %1   CPU 目标 %2%   %3\n调度 "
                 "· %5\nSNAPHU 工作集 %6 MiB   单进程峰值 %7 MiB   %8")
             .arg(cap)
             .arg(cfg.cpu)
-            .arg(cfg.mem)
-            .arg(cfg.floorGB)
+            .arg(!cfg.memoryGuard ? QString("内存仅监测，不限制派发")
+                 : cfg.automatic ? QString("内存目标 %1%   预留 %2 GiB").arg(cfg.mem).arg(cfg.floorGB)
+                                 : QString("预留 %1 GiB").arg(cfg.floorGB))
             .arg(why)
             .arg(rss / sceneJobs::MiB)
             .arg(peak / sceneJobs::MiB)
