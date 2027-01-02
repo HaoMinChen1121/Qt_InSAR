@@ -3,11 +3,12 @@
 #include "../domain/Version.h"
 #include "AlosCeos.h"
 #include "AlosFilter.h"
-#include "AlosPair.h"
+#include "AlosLooks.h"
 namespace alosflow {
 using stage::ensure;
 struct Job {
-  int task = 0;
+  int task = 0, rangeLooks = 1, azLooks = 1;
+  QString geoid, basePath;
   QString a, b, parent, dem, pol = "HH";
   QRect roi;
   bool manual = false, fullScene = false;
@@ -35,6 +36,47 @@ inline QString member(QString path, QString type, QString pol) {
 }
 inline QString run(Job j, std::atomic_bool &stop,
                    std::function<void(int)> progress) {
+  if (j.task == 6) {
+    auto root = stage::read(j.a);
+    auto m = root["alos"].toObject();
+    ensure(root["productType"].toString() == "ALOS1_IFG" &&
+               !m["manual"].toBool() && m["dem"].toString().isEmpty() &&
+               !j.dem.isEmpty(),
+           "请选择自动配准的常高 IFG 和 DEM");
+    member(j.a, "phase", j.pol);
+    j.basePath = j.a;
+    j.task = 1;
+    j.manual = false;
+    j.fullScene = false;
+    j.a = root["source"].toString();
+    j.b = m["secondarySource"].toString();
+    j.roi = QRect(m["col"].toInt(), m["row"].toInt(), m["width"].toInt(),
+                  m["height"].toInt());
+    j.height = m["heightM"].toDouble();
+  }
+  if (j.task == 1 && !j.dem.isEmpty() && j.basePath.isEmpty()) {
+    ensure(!j.manual, "手动模式不支持 DEM");
+    Job basic = j;
+    basic.dem.clear();
+    basic.geoid.clear();
+    j.basePath = run(basic, stop, [&](int v) {
+      if (progress)
+        progress(v / 2);
+    });
+    j.task = 6;
+    j.a = j.basePath;
+    try {
+      return run(j, stop, [&](int v) {
+        if (progress)
+          progress(50 + v / 2);
+      });
+    } catch (const std::exception &e) {
+      throw std::runtime_error(QString("基础 IFG 已保存到 %1。差分处理失败，%2")
+                                   .arg(j.basePath, QString::fromUtf8(e.what()))
+                                   .toUtf8()
+                                   .constData());
+    }
+  }
   ensure(j.task >= 0 && j.task <= 4 && !j.parent.isEmpty() &&
              QDir().mkpath(j.parent),
          "请选择可写输出目录");
@@ -125,11 +167,25 @@ inline QString run(Job j, std::atomic_bool &stop,
         sec = alosgeo::fromJson(n["geometry"].toObject());
       } else
         ensure(j.dem.isEmpty(), "仅配准模式不能使用 DEM");
-      report =
-          alos::pair(member(j.a, "amplitude", j.pol),
-                     member(j.b, "amplitude", j.pol), j.roi, tmp.path(), &stop,
-                     progress, j.seed, j.radius, j.manual ? nullptr : &ref,
-                     j.manual ? nullptr : &sec, j.height, j.dem);
+      QJsonObject saved;
+      if (!j.basePath.isEmpty()) {
+        auto old = stage::read(j.basePath)["alos"].toObject();
+        ensure(old["sceneId"].toString() == a &&
+                   old["secondary"].toString() == b,
+               "基础配准影像不匹配");
+        saved =
+            stage::read(QFileInfo(j.basePath).dir().filePath("report.json"));
+        ensure(saved.contains("residualAffineXY") &&
+                   saved["width"].toInt() == j.roi.width() &&
+                   saved["height"].toInt() == j.roi.height(),
+               "基础配准报告缺失或尺寸不匹配");
+        m["baseIFG"] = j.basePath;
+      }
+      report = alos::pair(member(j.a, "amplitude", j.pol),
+                          member(j.b, "amplitude", j.pol), j.roi, tmp.path(),
+                          &stop, progress, j.seed, j.radius,
+                          j.manual ? nullptr : &ref, j.manual ? nullptr : &sec,
+                          j.height, j.dem, j.geoid, saved);
       m["secondary"] = b;
       m["secondarySource"] = j.b;
       m["manual"] = j.manual;
@@ -165,20 +221,48 @@ inline QString run(Job j, std::atomic_bool &stop,
     }
     if (j.task != 4) {
       add(report["phase"].toString(), "phase",
-          j.task == 3   ? "解缠相位"
-          : j.task == 2 ? "滤波相位"
-                        : "缠绕相位",
+          j.task == 1 && !j.dem.isEmpty() ? "差分相位"
+          : j.task == 3                   ? "解缠相位"
+          : j.task == 2                   ? "滤波相位"
+                                          : "缠绕相位",
           "rad");
       if (j.task == 3)
         add(report["components"].toString(), "components", "连通域", "ID");
       else
         add(report["coherence"].toString(), "coherence", "相干性", "1");
+      if (j.task == 1) {
+        add("raw_phase.tif", "raw", "原始干涉相位", "rad");
+        if (!j.manual)
+          add("flat_phase.tif", "flat", "平地模型相位", "rad");
+        add("alos_reason.tif", "reason", "有效性与排除原因", "ID");
+        if (!j.dem.isEmpty()) {
+          add("terrain_phase.tif", "terrain", "地形模型相位", "rad");
+          add("slope_risk.tif", "risk", "地形风险候选", "ID");
+          report["baseIFG"] = j.basePath;
+        }
+        report["geoid"] = j.geoid;
+        ensure(j.rangeLooks >= 1 && j.rangeLooks <= 32 && j.azLooks >= 1 &&
+                   j.azLooks <= 32,
+               "多视参数范围 1–32");
+        if (j.rangeLooks * j.azLooks > 1) {
+          alos::looks(dir, j.rangeLooks, j.azLooks, stop);
+          m["rangeLooks"] = j.rangeLooks;
+          m["azLooks"] = j.azLooks;
+          add("ml_phase.tif", "multilook", "多视相位", "rad");
+          auto ml = bands.last().toObject();
+          ml["width"] = j.roi.width() / j.rangeLooks;
+          ml["height"] = j.roi.height() / j.azLooks;
+          bands.replace(bands.size() - 1, ml);
+        }
+      }
     }
   }
   ensure(!stop.load(), "已取消");
   m["title"] =
       "ALOS-1 " + kind + " · " + m["sceneId"].toString() +
       (m.contains("secondary") ? " / " + m["secondary"].toString() : QString());
+  if (j.task == 1 && !j.dem.isEmpty())
+    m["title"] = "D-" + m["title"].toString();
   QJsonObject result{{"format", "QSAR-1.0"},
                      {"productType", "ALOS1_" + kind},
                      {"softwareVersion", INSAR_VERSION},

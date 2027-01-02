@@ -238,6 +238,8 @@
     <ClInclude Include="algorithms\AlosFlow.h" />
     <ClInclude Include="algorithms\AlosGeometry.h" />
     <ClInclude Include="algorithms\AlosPair.h" />
+    <ClInclude Include="algorithms\AlosLooks.h" />
+    <ClInclude Include="algorithms\AlosSurface.h" />
     <ClInclude Include="ui\Deformation\LosDialog.h" />
     <ClInclude Include="ui\Deformation\LosOpen.h" />
     <ClInclude Include="ui\Deformation\PointDock.h" />
@@ -319,6 +321,7 @@
     <ClInclude Include="ui\NisarWindow.h" />
     <ClInclude Include="ui\Alos69.h" />
     <ClInclude Include="ui\AlosAspect.h" />
+    <ClInclude Include="ui\AlosReview.h" />
     <ClInclude Include="IconManager.h" />
     <ClInclude Include="icons6528\InsarIcon.h" />
     <ClInclude Include="algorithms\RadarGeocode.h" />

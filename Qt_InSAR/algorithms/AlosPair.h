@@ -1,3 +1,5 @@
+#include "AlosSurface.h"
+#include <map>
 #pragma once
 #include "AlosGeometry.h"
 #include "NisarPair.h" // existing native separable radix-2 transform
@@ -296,7 +298,8 @@ inline QJsonObject pair(QString reference, QString secondary, QRect roi,
                         QPoint seed = QPoint(), int radius = 48,
                         const alosgeo::Model *master = nullptr,
                         const alosgeo::Model *slave = nullptr,
-                        double height = 0, QString demPath = {}) {
+                        double height = 0, QString demPath = {},
+                        QString geoid = {}, QJsonObject base = {}) {
   using namespace pair690;
   auto update = [&](int p) {
     if (progress)
@@ -314,7 +317,8 @@ inline QJsonObject pair(QString reference, QString secondary, QRect roi,
           "ALOS 搜索半径或初始偏移无效");
   require(bool(master) == bool(slave) && (master || demPath.isEmpty()),
           "ALOS 几何校正需要双景轨道");
-  terrain::Raster dem;
+  alos698::Surface surface{master, slave};
+  bool terrainMode = !demPath.isEmpty();
   if (master) {
     require(QSize(master->width, master->height) == bounds(a.get()).size() &&
                 QSize(slave->width, slave->height) == bounds(b.get()).size() &&
@@ -323,54 +327,51 @@ inline QJsonObject pair(QString reference, QString secondary, QRect roi,
                 std::abs(master->dr / slave->dr - 1) < .01 &&
                 std::abs(master->dt / slave->dt - 1) < .01,
             "ALOS 轨道模型尺寸、波长或采样间隔不匹配");
-    if (!demPath.isEmpty()) {
-      OGRSpatialReference geo;
-      geo.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
-      require(geo.importFromEPSG(4326) == OGRERR_NONE &&
-                  dem.open(demPath, &geo) && !dem.m.evidence.orthometric,
-              "请提供可读取的椭球高 DEM（米）");
-    }
+    if (terrainMode)
+      surface.init(demPath, geoid, roi, height);
   }
   int step = demPath.isEmpty() ? 64 : 16;
   int nx = (w - 2) / step + 1, ny = (h - 2) / step + 1;
   std::vector<QPointF> mesh((nx + 1) * (ny + 1));
+  std::vector<QPointF> flat(mesh.size()), localOffset(mesh.size());
+  std::vector<float> hazard(mesh.size(), NAN);
   if (master)
     for (int j = 0; j <= ny; ++j) {
       update(15 * j / ny);
       for (int i = 0; i <= nx; ++i) {
-        double x = roi.x() + i * (w - 1.) / nx, y = roi.y() + j * (h - 1.) / ny,
-               z = height;
-        auto &node = mesh[j * (nx + 1) + i];
-        node = {NAN, NAN};
-        for (int k = 0; k < 8; ++k) {
-          double lon, lat, col, row;
-          if (!master->ground(x, y, z, lon, lat))
-            break;
-          if (!demPath.isEmpty()) {
-            double d;
-            if (!dem.sample(true, lon, lat, 0, d) || !(std::abs(d) < 15000))
-              break;
-            if (std::abs(d - z) > .25) {
-              z = d;
-              continue;
+        double x = roi.x() + i * (w - 1.) / nx, y = roi.y() + j * (h - 1.) / ny;
+        int k = j * (nx + 1) + i, code;
+        flat[k] = surface.point(x, y, height, false, code);
+        double z;
+        mesh[k] =
+            terrainMode ? surface.point(x, y, height, true, code, &z) : flat[k];
+        if (terrainMode && !code) {
+          double l, r, t, b, h1, h2;
+          if (master->ground(x - 4, y, z, l, t) &&
+              master->ground(x + 4, y, z, r, b) &&
+              surface.elevation(l, t, h1) && surface.elevation(r, b, h2)) {
+            double dist =
+                       (alosgeo::xyz(l, t, z) - alosgeo::xyz(r, b, z)).norm(),
+                   si = 8 * master->dr / dist;
+            if (si > 0 && si < 1) {
+              double tangent = si / std::sqrt(1 - si * si),
+                     slope = (h2 - h1) / dist;
+              hazard[k] = slope >= tangent ? 1 : slope <= -1 / tangent ? 2 : 0;
             }
           }
-          if (slave->radar(lon, lat, z, col, row) && std::abs(col) < 1e7 &&
-              std::abs(row) < 1e7)
-            node = {col - x, row - y};
-          break;
         }
       }
     }
-  auto predict = [&](double u, double v) {
+  auto interpolate = [&](const std::vector<QPointF> &grid, double u, double v) {
     double p = (u + .5) * nx, q = (v + .5) * ny;
     int i = std::min(nx - 1, int(p)), j = std::min(ny - 1, int(q));
     p -= i;
     q -= j;
-    const auto *t = mesh.data() + j * (nx + 1) + i;
+    const auto *t = grid.data() + j * (nx + 1) + i;
     return (1 - q) * ((1 - p) * t[0] + p * t[1]) +
            q * ((1 - p) * t[nx + 1] + p * t[nx + 2]);
   };
+  auto predict = [&](double u, double v) { return interpolate(mesh, u, v); };
   std::vector<Tie> ties;
   int n = std::clamp(std::min(w, h) / 3, 48, 128) & ~1;
   const int cols = w > 4096 ? 7 : 5, rows = h > 8192 ? 11 : h > 4096 ? 7 : 5;
@@ -378,56 +379,104 @@ inline QJsonObject pair(QString reference, QString secondary, QRect roi,
   double rms = 0;
   Affine fit;
   const int initialRadius = radius;
-  for (;;) {
-    ++attempts;
-    geometryPoints = 0;
-    ties.clear();
-    for (int j = 0; j < rows; ++j)
-      for (int i = 0; i < cols; ++i) {
-        update((attempts == 1 ? 15 : 28) +
-               (attempts == 1 ? 13 : 12) * (j * cols + i) / (rows * cols));
-        // Cell centres avoid zero-padded borders and missing slave overlap.
-        int x = n / 2 + int((w - n) * (i + .5) / cols),
-            y = n / 2 + int((h - n) * (j + .5) / rows);
-        Tie t{x / (w - 1.) - .5, y / (h - 1.) - .5, 0, 0, 0};
-        auto d = predict(t.u, t.v);
-        if (!std::isfinite(d.x()) || !std::isfinite(d.y()))
-          continue;
-        ++geometryPoints;
-        if (match(a.get(), b.get(), x + roi.x(), y + roi.y(),
-                  seed.x() + qRound(d.x()), seed.y() + qRound(d.y()), n, radius,
-                  t)) {
-          t.x -= d.x();
-          t.y -= d.y();
-          ties.push_back(t);
-        }
-      }
-    try {
-      fit = robustFit(ties, used, rms);
-      break;
-    } catch (const std::runtime_error &e) {
-      if (geometryPoints >= 5 && radius < 192) {
-        radius = 192;
-        continue;
-      }
-      auto msg = QString("配准失败，网格 %1 点，几何有效 %2 点，匹配 %3 "
-                         "点，搜索半径 %4 像元。")
-                     .arg(rows * cols)
-                     .arg(geometryPoints)
-                     .arg(int(ties.size()))
-                     .arg(radius);
-      msg +=
-          geometryPoints < 5
-              ? QString(
-                    "请检查双景轨道、DEM 覆盖及高程基准，或先不带 DEM 测试。")
-              : QString::fromUtf8(e.what());
-      throw std::runtime_error(msg.toUtf8().constData());
+  if (!base.isEmpty()) {
+    auto f = base["residualAffineXY"].toArray();
+    require(f.size() == 6 && terrainMode, "缺少基础配准模型");
+    fit.c = {f[0].toDouble(), f[1].toDouble()};
+    fit.u = {f[2].toDouble(), f[3].toDouble()};
+    fit.v = {f[4].toDouble(), f[5].toDouble()};
+    for (auto v : base["controls"].toArray()) {
+      auto t = v.toArray();
+      if (t.size() == 6)
+        ties.push_back({t[0].toDouble(), t[1].toDouble(), t[2].toDouble(),
+                        t[3].toDouble(), t[4].toDouble()});
     }
-  }
+    used = base["inliers"].toInt();
+    rms = base["fitRmsPx"].toDouble();
+    geometryPoints = base["geometryPoints"].toInt();
+  } else
+    for (;;) {
+      ++attempts;
+      geometryPoints = 0;
+      ties.clear();
+      for (int j = 0; j < rows; ++j)
+        for (int i = 0; i < cols; ++i) {
+          update((attempts == 1 ? 15 : 28) +
+                 (attempts == 1 ? 13 : 12) * (j * cols + i) / (rows * cols));
+          // Cell centres avoid zero-padded borders and missing slave overlap.
+          int x = n / 2 + int((w - n) * (i + .5) / cols),
+              y = n / 2 + int((h - n) * (j + .5) / rows);
+          Tie t{x / (w - 1.) - .5, y / (h - 1.) - .5, 0, 0, 0};
+          auto d = predict(t.u, t.v);
+          if (!std::isfinite(d.x()) || !std::isfinite(d.y()))
+            continue;
+          ++geometryPoints;
+          if (match(a.get(), b.get(), x + roi.x(), y + roi.y(),
+                    seed.x() + qRound(d.x()), seed.y() + qRound(d.y()), n,
+                    radius, t)) {
+            t.x -= d.x();
+            t.y -= d.y();
+            ties.push_back(t);
+          }
+        }
+      try {
+        fit = robustFit(ties, used, rms);
+        break;
+      } catch (const std::runtime_error &e) {
+        if (geometryPoints >= 5 && radius < 192) {
+          radius = 192;
+          continue;
+        }
+        auto msg = QString("配准失败，网格 %1 点，几何有效 %2 点，匹配 %3 "
+                           "点，搜索半径 %4 像元。")
+                       .arg(rows * cols)
+                       .arg(geometryPoints)
+                       .arg(int(ties.size()))
+                       .arg(radius);
+        msg +=
+            geometryPoints < 5
+                ? QString(
+                      "请检查双景轨道、DEM 覆盖及高程基准，或先不带 DEM 测试。")
+                : QString::fromUtf8(e.what());
+        throw std::runtime_error(msg.toUtf8().constData());
+      }
+    }
+  // Residuals measured against the constant surface already include terrain
+  // displacement.
+  std::vector<Tie> anchors;
+  if (terrainMode)
+    for (auto t : ties) {
+      auto e = QPointF(t.x, t.y) - fit.at(t.u, t.v) - predict(t.u, t.v) +
+               interpolate(flat, t.u, t.v);
+      if (error(fit, t) < .8 && std::hypot(e.x(), e.y()) < .5) {
+        t.x = e.x();
+        t.y = e.y();
+        anchors.push_back(t);
+      }
+    }
+  if (anchors.size() >= 5)
+    for (int j = 0; j <= ny; j++)
+      for (int i = 0; i <= nx; i++) {
+        double weight = 0;
+        QPointF sum;
+        int count = 0;
+        for (auto t : anchors) {
+          double dist =
+              std::hypot(t.u + .5 - double(i) / nx, t.v + .5 - double(j) / ny);
+          if (dist >= .34)
+            continue;
+          double a = (.34 - dist) * (.34 - dist) / (.0025 + dist * dist);
+          sum += a * QPointF(t.x, t.y);
+          weight += a;
+          count++;
+        }
+        if (count >= 3)
+          localOffset[j * (nx + 1) + i] = sum / (weight + 1.);
+      }
   QDir dir(outputDir);
   require(!outputDir.isEmpty() && dir.mkpath("."), "ALOS 输出目录创建失败");
-  const qint64 outputBytes =
-      qint64((w + 255) / 256) * ((h + 255) / 256) * 256 * 256 * 16;
+  const qint64 outputBytes = qint64((w + 255) / 256) * ((h + 255) / 256) * 256 *
+                             256 * (terrainMode ? 36 : 28);
   QStorageInfo store(dir.absolutePath());
   if (store.isValid() && store.isReady() && store.bytesAvailable() >= 0 &&
       store.bytesAvailable() < outputBytes + 16777216)
@@ -438,11 +487,14 @@ inline QJsonObject pair(QString reference, QString secondary, QRect roi,
   QTemporaryDir tmp(dir.absoluteFilePath(".pair-XXXXXX"));
   require(tmp.isValid(), "ALOS 暂存目录创建失败");
   QStringList names{"wrapped_phase_rad.tif", "coherence.tif",
-                    "wrapped_complex.tif"};
+                    "wrapped_complex.tif",   "flat_phase.tif",
+                    "alos_reason.tif",       "raw_phase.tif"};
+  if (terrainMode)
+    names << "terrain_phase.tif" << "slope_risk.tif";
   auto driver = GetGDALDriverManager()->GetDriverByName("GTiff");
   require(driver, "缺少 GTiff 驱动");
   std::vector<Dataset> ds;
-  for (int i = 0; i < 3; ++i) {
+  for (int i = 0; i < names.size(); ++i) {
     require(!QFile::exists(dir.filePath(names[i])), "ALOS 输出已存在");
     char tiles[] = "TILED=YES";
     char *options[] = {tiles, nullptr};
@@ -455,6 +507,8 @@ inline QJsonObject pair(QString reference, QString secondary, QRect roi,
       require(ds.back()->GetRasterBand(1)->SetNoDataValue(NAN) == CE_None,
               "ALOS NoData 设置失败");
   }
+  std::array<int, 7> reasons{};
+  int refined = 0, overlap = 0;
   int valid = 0;
   double cohSum = 0;
   for (int top = 0; top < h; top += 256)
@@ -467,7 +521,42 @@ inline QJsonObject pair(QString reference, QString secondary, QRect roi,
           count = core.width() * core.height();
       auto ref = pair690::read(a.get(), tile);
       std::vector<QPointF> loc(tw * th);
-      std::vector<double> correction(tw * th);
+      std::vector<double> correction(tw * th), flatCorr(tw * th);
+      std::vector<float> reason(tw * th, 1), flatBand(count, NAN),
+          terrainBand(count, NAN), raw(count, NAN), codes(count),
+          risk(count, NAN);
+
+      struct Node {
+        QPointF d;
+        int code;
+      };
+      std::map<std::pair<int, int>, Node> finer;
+      auto refine = [&](int x, int y, int &code) {
+        int l = (x - roi.x()) / 4 * 4 + roi.x(),
+            t = (y - roi.y()) / 4 * 4 + roi.y();
+        int r = std::min(l + 4, roi.right()), b = std::min(t + 4, roi.bottom());
+        QPointF result;
+        code = 0;
+        for (int xx : {l, r})
+          for (int yy : {t, b}) {
+            auto key = std::make_pair(xx, yy);
+            if (!finer.count(key)) {
+              Node node;
+              node.d = surface.point(xx, yy, height, true, node.code);
+              finer[key] = node;
+              ++refined;
+            }
+            auto node = finer[key];
+            if (node.code) {
+              code = node.code;
+              return QPointF(NAN, NAN);
+            }
+            result += node.d *
+                      ((r == l ? .5 : 1. - std::abs(xx - x) / double(r - l)) *
+                       (b == t ? .5 : 1. - std::abs(yy - y) / double(b - t)));
+          }
+        return result;
+      };
       for (int j = 0; j < th; ++j)
         for (int i = 0; i < tw; ++i) {
           int k = j * tw + i, x = i + tile.x(), y = j + tile.y();
@@ -478,12 +567,33 @@ inline QJsonObject pair(QString reference, QString secondary, QRect roi,
           double u = (x - roi.x()) / (w - 1.) - .5,
                  v = (y - roi.y()) / (h - 1.) - .5;
           auto d = predict(u, v);
-          auto s = loc[k] = QPointF(x, y) + d + fit.at(u, v);
+          auto fd = interpolate(flat, u, v);
+          int code = 0;
+          if (terrainMode && !std::isfinite(d.x()))
+            d = refine(x, y, code);
+          if (code || !std::isfinite(fd.x()) || !std::isfinite(d.x())) {
+            reason[k] = code ? code : 4;
+            ref[k] = {};
+            continue;
+          }
+          reason[k] = 5;
+          auto s = loc[k] =
+              QPointF(x, y) + d + fit.at(u, v) +
+              (terrainMode ? interpolate(localOffset, u, v) : QPointF());
+          if (master)
+            flatCorr[k] = -12.566370614359172 *
+                          ((slave->r0 - master->r0) + (x + fd.x()) * slave->dr -
+                           x * master->dr) /
+                          master->wavelength;
+
           if (!(s.x() >= 0 && s.y() >= 0 && s.x() < b->GetRasterXSize() &&
                 s.y() < b->GetRasterYSize())) {
             ref[k] = {};
             continue;
           }
+          reason[k] = 6;
+          if (core.contains(x, y))
+            ++overlap;
           box |= QRect(int(s.x()) - 3, int(s.y()) - 3, 8, 8);
           // Remove only the range phase predicted by the physical model.
           if (master)
@@ -530,6 +640,18 @@ inline QJsonObject pair(QString reference, QString secondary, QRect roi,
           if (support < 24 || !(aa * bb > 0 && std::isfinite(aa * bb)))
             continue;
           int idx = (y - core.y()) * core.width() + x - core.x();
+          reason[k] = 0;
+          flatBand[idx] =
+              float(std::remainder(-flatCorr[k], 6.283185307179586));
+          raw[idx] = float(std::remainder(std::arg(cross[k]) - correction[k],
+                                          6.283185307179586));
+          if (terrainMode) {
+            terrainBand[idx] = float(
+                std::remainder(flatCorr[k] - correction[k], 6.283185307179586));
+            risk[idx] =
+                hazard[qRound((y - roi.y()) * double(ny) / (h - 1)) * (nx + 1) +
+                       qRound((x - roi.x()) * double(nx) / (w - 1))];
+          }
           ifg[idx] = cross[k];
           phase[idx] = std::arg(cross[k]);
           coh[idx] = float(std::min(1., std::abs(sum) / std::sqrt(aa * bb)));
@@ -546,13 +668,27 @@ inline QJsonObject pair(QString reference, QString secondary, QRect roi,
       save(0, phase.data());
       save(1, coh.data());
       save(2, ifg.data());
+      for (int j = 0; j < core.height(); ++j)
+        for (int i = 0; i < core.width(); ++i) {
+          int flag = int(
+              reason[(j + core.y() - tile.y()) * tw + i + core.x() - tile.x()]);
+          codes[j * core.width() + i] = flag;
+          ++reasons[flag];
+        }
+      save(3, flatBand.data());
+      save(4, codes.data());
+      save(5, raw.data());
+      if (terrainMode) {
+        save(6, terrainBand.data());
+        save(7, risk.data());
+      }
     }
   require(valid > 0, "ALOS 配准后没有有效像元");
   for (auto &d : ds)
     require(d->GetRasterBand(1)->FlushCache() == CE_None, "ALOS 栅格刷新失败");
   ds.clear();
   update(99);
-  for (int i = 0; i < 3; ++i)
+  for (int i = 0; i < names.size(); ++i)
     if (!QFile::rename(tmp.filePath(names[i]), dir.filePath(names[i]))) {
       for (int j = 0; j < i; ++j)
         QFile::remove(dir.filePath(names[j]));
@@ -560,7 +696,7 @@ inline QJsonObject pair(QString reference, QString secondary, QRect roi,
     }
   if (progress)
     progress(100);
-  auto d = fit.c + predict(0, 0);
+  auto d = fit.c + predict(0, 0) + interpolate(localOffset, 0, 0);
   QJsonArray controls;
   for (auto t : ties)
     controls.append(QJsonArray{t.u, t.v, t.x, t.y, t.peak, error(fit, t)});
@@ -573,6 +709,25 @@ inline QJsonObject pair(QString reference, QString secondary, QRect roi,
       {"offsetX", d.x()},
       {"offsetY", d.y()},
       {"validPixels", double(valid)},
+      {"overlapPixels", overlap},
+      {"baseFitReused", !base.isEmpty()},
+      {"reasonCounts",
+       QJsonArray{reasons[0], reasons[1], reasons[2], reasons[3], reasons[4],
+                  reasons[5], reasons[6]}},
+      {"reasonLabels",
+       "valid,master,DEM/geoid missing,nonconvergence,geometry,outside "
+       "slave,resampling/support"},
+      {"preflightFraction", terrainMode ? QJsonValue(surface.samples / 289.)
+                                        : QJsonValue(QJsonValue::Null)},
+      {"initialDEM", terrainMode ? QJsonValue(surface.initial)
+                                 : QJsonValue(QJsonValue::Null)},
+      {"datum", surface.datum},
+      {"geoid", geoid},
+      {"localAnchors", int(anchors.size())},
+      {"roots", surface.success},
+      {"bracketRoots", surface.bracket},
+      {"rootFailures", surface.failed},
+      {"refinedNodes", refined},
       {"validFraction", double(valid) / (w * h)},
       {"ties", int(ties.size())},
       {"searchRadius", radius},

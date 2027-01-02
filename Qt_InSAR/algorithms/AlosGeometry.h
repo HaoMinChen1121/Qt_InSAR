@@ -103,14 +103,29 @@ struct Model {
     Vec p;
     if (!at(row * dt, s) || !tops::ground(s, r0 + col * dr, h, p))
       return false;
-    lon = std::atan2(p.y, p.x) / rad;
-    double rho = std::hypot(p.x, p.y), phi = std::atan2(p.z, rho * (1 - e2));
-    for (int k = 0; k < 5; ++k) {
-      double t = std::sin(phi);
-      phi = std::atan2(p.z + major * e2 * t / std::sqrt(1 - e2 * t * t), rho);
+    // Refine the expanded-ellipsoid seed on the exact geodetic height
+    // surface. The tangent lies in both the range sphere and Doppler plane.
+    for (int iteration = 0; iteration < 4; iteration++) {
+      lon = std::atan2(p.y, p.x) / rad;
+      double rho = std::hypot(p.x, p.y), phi = std::atan2(p.z, rho * (1 - e2));
+      for (int k = 0; k < 5; ++k) {
+        double t = std::sin(phi);
+        phi = std::atan2(p.z + major * e2 * t / std::sqrt(1 - e2 * t * t), rho);
+      }
+      lat = phi / rad;
+      const Vec target = xyz(lon, lat, h);
+      if ((target - p).norm() < 1e-5)
+        return true;
+      Vec look = p - s.pos, tangent = s.vel.cross(look);
+      Vec up{std::cos(phi) * std::cos(lon * rad),
+             std::cos(phi) * std::sin(lon * rad), std::sin(phi)};
+      double deriv = tangent.dot(up);
+      if (!(std::abs(deriv) > 1e-8))
+        return false;
+      look = look + tangent * ((target - p).dot(up) / deriv);
+      p = s.pos + look * ((r0 + col * dr) / look.norm());
     }
-    lat = phi / rad;
-    return std::isfinite(lon) && std::isfinite(lat);
+    return false;
   }
   bool radar(double lon, double lat, double h, double &col, double &row) const {
     if (!(std::abs(lat) <= 90 && std::abs(lon) <= 180 && std::abs(h) < 20000))

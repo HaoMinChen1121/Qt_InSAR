@@ -109,6 +109,8 @@
     <ClInclude Include="algorithms\AlosFlow.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\AlosGeometry.h"><Filter>algorithms</Filter></ClInclude>
     <ClInclude Include="algorithms\AlosPair.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\AlosLooks.h"><Filter>algorithms</Filter></ClInclude>
+    <ClInclude Include="algorithms\AlosSurface.h"><Filter>algorithms</Filter></ClInclude>
   </ItemGroup>
   <!-- controllers -->
   <ItemGroup>
@@ -452,6 +454,7 @@
     <ClInclude Include="ui\NisarWindow.h"><Filter>ui</Filter></ClInclude>
     <ClInclude Include="ui\Alos69.h"><Filter>ui</Filter></ClInclude>
     <ClInclude Include="ui\AlosAspect.h"><Filter>ui</Filter></ClInclude>
+    <ClInclude Include="ui\AlosReview.h"><Filter>ui</Filter></ClInclude>
   </ItemGroup>
   <!-- ui\BurstExtract -->
   <ItemGroup>

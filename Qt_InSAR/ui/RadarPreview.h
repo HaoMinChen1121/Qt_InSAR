@@ -33,6 +33,8 @@ namespace radarPreview {
 using DS=std::unique_ptr<GDALDataset,decltype(&GDALClose)>;
 inline DS read(const QString& f){return DS(static_cast<GDALDataset*>(GDALOpen(f.toUtf8(),GA_ReadOnly)),GDALClose);}
 inline QString legend(QString n){
+if(n=="alos_reason.tif")return "0 有效  1 主景无效  2 高程缺失  3 未收敛  4 几何异常  5 辅景越界  6 支撑不足";
+if(n=="slope_risk.tif")return "0 未检出  1 叠掩候选  2 阴影候选";
     if(n.contains("_interp_reason"))return "1 双线性  2 中心无编号  3 越界  4 邻点无效  5 邻点无编号  6 跨域";
     if(n.contains("_los_reason"))return "1 无效  2 低等级  3 无域  4 其他域  5 保留";
     if(n.contains("_los_cycle_candidates"))return "1 左邻  2 上邻  3 双向  4 ASF  5 ASF及左邻  6 ASF及上邻  7 ASF及双向";
@@ -51,7 +53,7 @@ using nisarView::NisarStyle;
 inline NisarStyle nisarStyle(const QFileInfo &info,QJsonObject* entry=nullptr){
     const QString n=info.fileName();
     if(info.dir().exists("alos.qsar")){
-        if(n=="wrapped_phase_rad.tif"||n=="filtered_phase.tif")return NisarStyle::Wrapped;
+        if(n.endsWith("_phase.tif")||n=="wrapped_phase_rad.tif"||n=="filtered_phase.tif")return NisarStyle::Wrapped;
         if(n=="unw_phase.tif")return NisarStyle::Unwrapped;
         if(n=="conncomp.tif")return NisarStyle::Components;
         if(n=="coherence.tif")return NisarStyle::Coherence;
@@ -408,7 +410,8 @@ public:
         const bool alos=!power&&folder.exists("alos.qsar");
         if(alos){
             auto root=stage::read(folder.filePath("alos.qsar"));
-            ratio=alosui::spacing(root["alos"].toObject()).ratio();
+            auto meta=root["alos"].toObject();ratio=alosui::spacing(meta).ratio();
+if(info.fileName()=="ml_phase.tif")ratio*=double(meta["azLooks"].toInt(1))/std::max(1,meta["rangeLooks"].toInt(1));
         }
         if(alos&&info.completeBaseName().endsWith("_amplitude")){
             for(auto item:stage::read(folder.filePath("alos.qsar"))["bands"].toArray()){

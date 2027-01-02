@@ -2,6 +2,7 @@
 #include "../algorithms/AlosAudit.h"
 #include "../algorithms/AlosFlow.h"
 #include "AlosAspect.h"
+#include "AlosReview.h"
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -49,8 +50,17 @@ bool metadata(QTreeWidget *tree, QString path) {
     add("轨道向量数", QString::number(geo["orbit"].toArray().size()));
   }
   auto report = stage::read(QFileInfo(path).dir().filePath("report.json"));
-  for (auto key : {"validPixels", "meanCoherence", "fitRmsPx", "inliers",
-                   "phaseReference", "snaphuRewrapRMSE", "looksAssumed"})
+  if (report["baseFitReused"].toBool()) {
+    add("DEM 预检覆盖率",
+        QString::number(100 * report["preflightFraction"].toDouble(), 'f', 2) +
+            "%");
+    add("初始高程 (m)", QString::number(report["initialDEM"].toDouble()));
+    add("高程基准", report["datum"].toString());
+  }
+  for (auto key :
+       {"validFraction", "overlapPixels", "localAnchors", "rootFailures",
+        "bracketRoots", "validPixels", "meanCoherence", "fitRmsPx", "inliers",
+        "phaseReference", "snaphuRewrapRMSE", "looksAssumed"})
     if (report.contains(key))
       add(key, report[key].toVariant().toString());
   add("质量报告", QFileInfo(path).dir().filePath("report.json"));
@@ -82,7 +92,8 @@ QString open(QWidget *owner, bool process) {
     QFormLayout l(&d);
     QComboBox task, pol;
     task.addItems({"双景配准与干涉图 · 两份 SLC", "Goldstein 滤波 · IFG",
-                   "SNAPHU 解缠 · FILTERED", "地理编码 · UNW"});
+                   "SNAPHU 解缠 · FILTERED", "地理编码 · UNW",
+                   "复用常高 IFG · DEM 差分"});
     pol.addItems({"HH", "HV"});
     l.addRow("处理阶段", &task);
     auto path = [&](QString title, QString initial, int mode) {
@@ -106,7 +117,8 @@ QString open(QWidget *owner, bool process) {
       return e;
     };
     auto a = path("输入 / 主景", last, 0), b = path("辅景", "", 0),
-         dem = path("椭球高 DEM（米）", "", 1),
+         dem = path("DEM（米，默认椭球高）", "", 1),
+         geoid = path("正高转换用 N 格网（米）", "", 1),
          out = path("输出父目录", settings.value("alos1/out").toString(), 2);
     l.addRow("极化", &pol);
     QComboBox scope, search;
@@ -131,7 +143,13 @@ QString open(QWidget *owner, bool process) {
     QComboBox patch;
     patch.addItems({"32", "64", "128"});
     l.addRow("列 行 宽 高", &roi);
-    l.addRow("无 DEM 时参考高（米）", &height);
+    height.setValue(1500);
+    l.addRow("基础配准参考椭球高（米）", &height);
+    QSpinBox rx, ay;
+    for (auto box : {&rx, &ay})
+      box->setRange(1, 32);
+    l.addRow("距离向多视", &rx);
+    l.addRow("方位向多视", &ay);
     l.addRow(&manual);
     l.addRow("辅减主 Δ列 Δ行", &seed);
     l.addRow("滤波强度", &alpha);
@@ -164,8 +182,13 @@ QString open(QWidget *owner, bool process) {
         roi.setPlaceholderText("从 0 起算，输入列 行 宽 高");
       manual.setEnabled(!t);
       seed.setEnabled(!t && manual.isChecked());
-      dem->parentWidget()->setEnabled(t == 3 || (!t && !manual.isChecked()));
-      height.setEnabled(!t && !manual.isChecked() && dem->text().isEmpty());
+      dem->parentWidget()->setEnabled(t == 3 || t == 4 ||
+                                      (!t && !manual.isChecked()));
+      height.setEnabled(!t && !manual.isChecked());
+      geoid->parentWidget()->setEnabled(
+          (t == 4 || (!t && !manual.isChecked())) && !dem->text().isEmpty());
+      rx.setEnabled(!t || t == 4);
+      ay.setEnabled(!t || t == 4);
       alpha.setEnabled(t == 1);
       patch.setEnabled(t == 1);
       looks.setEnabled(t == 2);
@@ -185,6 +208,15 @@ QString open(QWidget *owner, bool process) {
     update();
     QPushButton audit("按 ALOS_7.csv 核验七景 ZIP 与轨道（只读）");
     l.addRow(&audit);
+    QPushButton compare("检查输入 IFG · 控制点残差与 DEM 卷帘");
+    l.addRow(&compare);
+    QObject::connect(&compare, &QPushButton::clicked, &d, [&]() {
+      try {
+        review(&d, a->text().trimmed());
+      } catch (const std::exception &e) {
+        QMessageBox::warning(&d, "检查", QString::fromUtf8(e.what()));
+      }
+    });
     QObject::connect(&audit, &QPushButton::clicked, &d, [&] {
       auto csv = QFileDialog::getOpenFileName(&d, "选择随包 tests/ALOS_7.csv",
                                               {}, "CSV (*.csv)");
@@ -227,13 +259,16 @@ QString open(QWidget *owner, bool process) {
         }
         return v.size() == n ? v : QVector<int>();
       };
-      j.task = task.currentIndex() + 1;
+      j.task = task.currentIndex() == 4 ? 6 : task.currentIndex() + 1;
+      j.geoid = geoid->isEnabled() ? geoid->text().trimmed() : QString();
+      j.rangeLooks = rx.value();
+      j.azLooks = ay.value();
       j.a = a->text().trimmed();
       j.b = b->text().trimmed();
       j.parent = out->text().trimmed();
       j.pol = pol.currentText();
       j.dem = dem->isEnabled() ? dem->text().trimmed() : QString();
-      j.manual = manual.isChecked();
+      j.manual = j.task == 1 && manual.isChecked();
       j.height = height.value();
       j.alpha = alpha.value();
       j.patch = patch.currentText().toInt();
