@@ -15,12 +15,12 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QProgressDialog>
-#include <memory>
 #include <QPushButton>
 #include <QSettings>
 #include <QThread>
 #include <QTreeWidget>
 #include <QtConcurrent/QtConcurrentRun>
+#include <memory>
 namespace alosui {
 bool metadata(QTreeWidget *tree, QString path) {
   auto root = stage::read(QFileInfo(path).dir().filePath("alos.qsar"));
@@ -169,11 +169,11 @@ QString open(QWidget *owner, bool process) {
     l.addRow("相干阈值", &threshold);
     l.addRow("有效视数（假设值）", &looks);
     QComboBox tile, halo, workers;
-    workers.addItem("自动（最多 4）", 4);
-    for (int n : {1, 2, 3})
+    workers.addItem("自动（最多 16）", 16);
+    for (int n = 1; n < 16; ++n)
       workers.addItem(QString("最多 %1").arg(n), n);
     workers.setToolTip(
-        "缓存及并行上限见工具 → 计算资源设置。自动模式初始最多 2 "
+        "缓存及并行上限见工具 → 计算资源设置。自动模式默认初始最多 4 "
         "个进程，按内存自动调节。选 1 可做串行对照。");
     tile.addItem("自动（最大 2048）", 2048);
     for (int n : {512, 1024, 2048, 3072, 4096})
@@ -366,8 +366,8 @@ QString open(QWidget *owner, bool process) {
     running->show();
   } else {
     bar = std::make_unique<QProgressDialog>(
-        j.task == 1 ? "ALOS-1 · 配准与干涉图生成" : "ALOS-1 · 正在处理",
-        "取消", 0, 0, owner);
+        j.task == 1 ? "ALOS-1 · 配准与干涉图生成" : "ALOS-1 · 正在处理", "取消",
+        0, 0, owner);
     bar->setWindowModality(Qt::ApplicationModal);
     bar->setAutoClose(false);
     QObject::connect(bar.get(), &QProgressDialog::canceled, bar.get(),

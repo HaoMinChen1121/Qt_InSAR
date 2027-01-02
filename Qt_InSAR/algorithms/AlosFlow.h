@@ -16,7 +16,7 @@ struct Job {
   int radius = 48;
   QPoint seed;
   double height = 0, alpha = .6, threshold = .30, looks = 10;
-  int patch = 32, tile = 2048, halo = 128, workers = 4;
+  int patch = 32, tile = 2048, halo = 128, workers = 16;
 };
 inline QString local(QString manifest, QString name) {
   ensure(!name.isEmpty() && name == QFileInfo(name).fileName() &&

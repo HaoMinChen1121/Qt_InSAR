@@ -200,9 +200,13 @@ static QString one(const Options& o,const std::atomic_bool& stop,bool radar=fals
     child.setProcessChannelMode(QProcess::MergedChannels);
     child.start(o.exe,{"phase.bin",QString::number(grid.w),"-c","corr.bin","-f","run.conf","-o","result.bin"});
     require(child.waitForStarted(),child.errorString());
+    auto sampleChild=[&]{if(o.processMemory){auto m=compute::resident(child.processId());o.processMemory(m.first,m.second);}};
+    sampleChild();
     while(!child.waitForFinished(200)&&child.state()!=QProcess::NotRunning){
+        sampleChild();
         if(stop){child.kill();child.waitForFinished();check();}
     }
+    if(o.processMemory)o.processMemory(0,0);
     auto log=child.readAll();writeFile(file("snaphu.log"),log.data(),log.size());
     require(child.exitStatus()==QProcess::NormalExit&&!child.exitCode(),"SNAPHU failed "+QString::fromLocal8Bit(log.right(1500)));
     Vec sn(n);std::vector<unsigned> cc(n);

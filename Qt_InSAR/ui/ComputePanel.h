@@ -5,6 +5,7 @@
 #include <QCloseEvent>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDoubleSpinBox>
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QHeaderView>
@@ -87,13 +88,20 @@ inline void settings(QWidget *parent) {
     form.addRow(name, s);
     return s;
   };
+  QDoubleSpinBox floorBox;
+  floorBox.setRange(.5, 128);
+  floorBox.setDecimals(1);
+  floorBox.setSingleStep(.5);
+  form.addRow("最低预留内存 (GiB)", &floorBox);
+  auto threads = spin("CPU 线程上限", 1, 18),
+       initial = spin("自动模式初始并行数", 1, 16);
   auto cpu = spin("CPU 目标 (%)", 10, 100), mem = spin("内存目标 (%)", 30, 95),
-       jobs = spin("最大并行任务数", 1, 4),
+       jobs = spin("最大并行任务数", 1, 16),
        reserve =
            spin("保留逻辑处理器", 0, qMax(1, QThread::idealThreadCount() - 1)),
-       filter = spin("滤波相位计算线程", 0, 12),
-       unwrap = spin("解缠并行数", 0, 4),
-       geo = spin("ALOS 地理编码线程", 0, 12);
+       filter = spin("滤波相位计算线程", 0, 18),
+       unwrap = spin("解缠并行数", 0, 16),
+       geo = spin("ALOS 地理编码线程", 0, 18);
   reserve->setSpecialValueText("");
   QLineEdit path;
   QPushButton browse("浏览");
@@ -106,14 +114,17 @@ inline void settings(QWidget *parent) {
   form.addRow(&clean);
   form.addRow(&resume);
   form.addRow(&gpu);
-  form.addRow(new QLabel(
-      "新任务生效。自动调度至少保留一个求解进程，资源目标为软限制。"));
+  form.addRow(
+      new QLabel("新任务生效。内存不足时暂停派发，已运行的分块继续计算。"));
   auto load = [&] {
     multi.setChecked(p.multi);
     automatic.setChecked(p.automatic);
     clean.setChecked(p.clean);
     resume.setChecked(p.resume);
     gpu.setChecked(p.gpu);
+    threads->setValue(p.threads);
+    initial->setValue(p.initial);
+    floorBox.setValue(p.floorGB);
     cpu->setValue(p.cpu);
     mem->setValue(p.mem);
     jobs->setValue(p.maxJobs);
@@ -145,6 +156,9 @@ inline void settings(QWidget *parent) {
     p.clean = clean.isChecked();
     p.resume = resume.isChecked();
     p.gpu = gpu.isChecked();
+    p.threads = threads->value();
+    p.initial = initial->value();
+    p.floorGB = floorBox.value();
     p.cpu = cpu->value();
     p.mem = mem->value();
     p.maxJobs = jobs->value();
@@ -162,6 +176,9 @@ class Monitor : public QDialog {
 public:
   std::shared_ptr<Live> job;
   Cpu cpu;
+  CoreLoad cores;
+  Policy cfg = policy();
+  QLabel metrics, loads;
   QLabel title, summary, resources, legend;
   QTableWidget grid;
   QProgressBar bar;
@@ -169,14 +186,19 @@ public:
   QTimer timer;
   explicit Monitor(std::shared_ptr<Live> j) : job(j) {
     setWindowTitle("SNAPHU · 整景并行解缠");
-    resize(580, 510);
+    resize(720, 680);
     auto box = new QVBoxLayout(this);
     box->addWidget(&title);
     box->addWidget(&bar);
     box->addWidget(&grid);
     box->addWidget(&legend);
     box->addWidget(&summary);
+    box->addWidget(new QLabel(hardware()));
     box->addWidget(&resources);
+    box->addWidget(&metrics);
+    loads.setWordWrap(true);
+    loads.setMaximumHeight(72);
+    box->addWidget(&loads);
     auto line = new QHBoxLayout;
     box->addLayout(line);
     for (auto b : {&back, &pause, &stop}) {
@@ -218,6 +240,13 @@ public:
     QMutexLocker lock(&j.mutex);
     int nx = j.nx, ny = j.ny, n = j.cells.size();
     auto cells = j.cells, steps = j.steps;
+    auto starts = j.startMs, durations = j.elapsedMs;
+    auto why = j.reason;
+    int cap = j.allowed;
+    auto rss = j.rss, peak = j.peak;
+    auto now = j.clock.elapsed();
+    qint64 longest = 0, total = 0;
+    int timed = 0;
     QString header = QString("%1 · %2    %3 × %4    分块 %5 × %6")
                          .arg(j.sensor, j.stage)
                          .arg(j.w)
@@ -254,15 +283,27 @@ public:
         grid.setItem(i / nx, i % nx, item);
         item->setTextAlignment(Qt::AlignCenter);
       }
-      if (item->data(Qt::UserRole).toInt() == 1 + k * 100 + steps[i])
+      bool working = k == Running || k == Retry;
+      auto ms = working ? now - starts.value(i, now) : durations.value(i, -1);
+      if (k == Done && ms >= 0) {
+        total += ms;
+        ++timed;
+        longest = std::max(longest, ms);
+      }
+      if (!working && item->data(Qt::UserRole).toInt() == k + 1)
         continue;
-      item->setData(Qt::UserRole, 1 + k * 100 + steps[i]);
+      item->setData(Qt::UserRole, k + 1);
       item->setBackground(QColor(colors[k]));
-      item->setForeground(QColor(k == 0 || k == 4 ? "black" : "white"));
-      item->setText(k == Running ? (steps[i] >= 70   ? "后处理"
-                                    : steps[i] >= 20 ? "求解"
-                                                     : "准备")
-                                 : names[k]);
+      item->setForeground(
+          QColor(k == Waiting || k == Retry ? "black" : "white"));
+      QString status = k == Running ? (steps[i] >= 70   ? "后处理"
+                                       : steps[i] >= 20 ? "求解"
+                                                        : "准备")
+                                    : names[k];
+      if ((working || k == Done) && ms >= 0)
+        status += QString(" %1s").arg(ms / 1000);
+      item->setText(k == Done ? names[k] : status);
+      item->setToolTip(status);
     }
     int active = counts[Running] + counts[Retry],
         done = counts[Done] + counts[Reused], left = counts[Waiting] + active;
@@ -282,6 +323,24 @@ public:
                         .arg(counts[Empty])
                         .arg(j.target.load())
                         .arg(eta));
+    auto coreText = cores.sample();
+    loads.setText("逻辑处理器负载  " + coreText);
+    loads.setToolTip(coreText);
+    QString timing = timed ? QString("已完成块平均 %1 s   最长 %2 s")
+                                 .arg(total / 1000. / timed, 0, 'f', 1)
+                                 .arg(longest / 1000., 0, 'f', 1)
+                           : "耗时统计中";
+    metrics.setText(
+        QString("允许并行 %1   CPU 目标 %2%   内存目标 %3%   预留 %4 GiB\n调度 "
+                "· %5\nSNAPHU 工作集 %6 MiB   单进程峰值 %7 MiB   %8")
+            .arg(cap)
+            .arg(cfg.cpu)
+            .arg(cfg.mem)
+            .arg(cfg.floorGB)
+            .arg(why)
+            .arg(rss / sceneJobs::MiB)
+            .arg(peak / sceneJobs::MiB)
+            .arg(timing));
     auto usage = cpu.sample();
     resources.setText(
         "CPU " +

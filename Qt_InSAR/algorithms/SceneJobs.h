@@ -123,11 +123,86 @@ inline QJsonObject checks(const QDir &d, bool diagnostics,
   }
   return result;
 }
+constexpr qint64 MiB = 1024LL * 1024;
+struct Ramp {
+  int desired = 0, stable = 0;
+  QString reason;
+  int update(const compute::Policy &p, int cap, int active, Memory m, int cpu,
+             qint64 estimate, qint64 residentBytes, qint64 peak) {
+    const bool first = desired == 0;
+    if (first)
+      desired = std::min(cap, p.initial);
+    if (!m.total) {
+      reason = "内存采样不可用，限制为单进程";
+      return 1;
+    }
+    const auto floor = qint64(p.floorGB * 1024 * MiB);
+    const auto spare =
+        m.available - std::max(floor, p.automatic
+                                          ? m.total * (100 - p.mem) / 100
+                                          : qint64(0));
+    // Reserve space for workers still reading input or growing their solver
+    // heaps.
+    const auto per =
+        peak > 0 ? std::max(estimate / 3, peak * 5 / 4 + 192 * MiB) : estimate;
+    const auto free = spare - std::max<qint64>(0, active * per - residentBytes);
+    int room = std::min(cap, active + int(std::max<qint64>(0, free) / per));
+    if (spare < 0 || room == 0) {
+      stable = 0;
+      desired = std::max(1, std::min(desired, active - 2));
+      reason = "内存不足，停止补派并等待释放";
+      return 0;
+    }
+    if (!p.automatic) {
+      reason = room < cap ? "保留最低可用内存" : "手动并行上限";
+      return room;
+    }
+    if (cpu >= p.cpu) {
+      desired = std::max(1, desired - 2);
+      stable = 0;
+      reason = "CPU 达到目标，降低并行数";
+    } else if (desired > room) {
+      desired = room;
+      stable = 0;
+      reason = "按可用内存降低并行数";
+    } else if (desired >= cap) {
+      reason = "已达配置或处理器上限";
+      stable = 0;
+    } else if (cpu < 0 || first) {
+      reason = "等待负载及内存采样";
+      stable = 0;
+    } else if (cpu > p.cpu - 5) {
+      reason = "接近 CPU 目标，保持并行数";
+      stable = 0;
+    } else if (room < desired + 1) {
+      reason = "预留内存后不足以继续扩容";
+      stable = 0;
+    } else if (++stable < (peak ? 3 : 6)) {
+      reason = peak ? "负载稳定性采样" : "等待子进程峰值采样";
+    } else {
+      desired = std::min(room, desired + 2);
+      stable = 0;
+      reason = "资源充足，增加并行数";
+    }
+    return std::min(desired, room);
+  }
+};
 struct Stats {
+  QJsonArray decisions;
+  QMutex mutex;
+  qint64 rss = 0, peakBytes = 0;
+  int allowed = 0;
+  void observe(qint64 &last, qint64 now, qint64 high) {
+    QMutexLocker lock(&mutex);
+    rss += now - last;
+    last = now;
+    peakBytes = std::max(peakBytes, high);
+  }
+
   int peak = 0, reused = 0, retries = 0;
 };
 inline QSemaphore &permits() {
-  static QSemaphore gate(4);
+  static QSemaphore gate(16);
   return gate;
 }
 template <class Work, class Tick>
@@ -136,7 +211,8 @@ void run(int n, int requested, int side, Stats &stats, Work work, Tick tick,
   auto cfg = compute::policy();
   auto live = compute::current;
   const int cap = std::max(
-      1, std::min({4, requested, cfg.budget(cfg.unwrap), cfg.maxJobs}));
+      1, std::min({16, requested, cfg.budget(cfg.unwrap ? cfg.unwrap : 16),
+                   cfg.maxJobs}));
   const qint64 per = 256LL * 1024 * 1024 + qint64(side) * side * 240;
   compute::Cpu cpu;
   QElapsedTimer sample;
@@ -145,26 +221,56 @@ void run(int n, int requested, int side, Stats &stats, Work work, Tick tick,
   std::atomic_bool abort(false);
   std::vector<std::future<void>> active;
   active.reserve(cap);
+  stats.allowed = cap;
+  QElapsedTimer elapsed;
+  elapsed.start();
+  Ramp ramp;
+  int desired = -1;
   int next = 0, done = 0;
   try {
     while (done < n) {
       ensure(!stop, "已取消分块解缠");
       int count = int(active.size());
-      if (sample.elapsed() >= 1000) {
-        cpu.sample();
-        sample.restart();
-      }
       ensure(!live || !live->cancel, "已取消");
-      int target = cfg.automatic
-                       ? std::min((done || cpu.last >= 0) ? cap : 2,
-                                  limit(memory(), count, cap, per, cfg.mem))
-                       : cap;
-      if (cfg.automatic && cpu.last >= cfg.cpu)
-        target = std::min(target, std::max(1, count - 1));
+      qint64 rss, peak;
+      {
+        QMutexLocker lock(&stats.mutex);
+        rss = stats.rss;
+        peak = stats.peakBytes;
+      }
+      bool paused = live && live->paused;
+      if (!paused && (desired < 0 || sample.elapsed() >= 1000)) {
+        if (desired >= 0)
+          cpu.sample();
+        sample.restart();
+        auto mem = memory();
+        int old = desired;
+        desired = ramp.update(cfg, cap, count, mem, cpu.last, per, rss, peak);
+        if (old != desired && stats.decisions.size() < 1024)
+          stats.decisions.append(
+              QJsonObject{{"ms", double(elapsed.elapsed())},
+                          {"target", desired},
+                          {"active", count},
+                          {"cpuPct", cpu.last},
+                          {"availableMiB", double(mem.available) / MiB},
+                          {"reason", ramp.reason}});
+      }
+      if (paused) {
+        desired = -1;
+        ramp.stable = 0;
+      }
+      int target = paused ? 0 : desired;
       if (live) {
-        if (live->paused)
-          target = 0;
+        QMutexLocker lock(&live->mutex);
+        live->allowed = cap;
+        live->rss = rss;
+        live->peak = peak;
         live->target = target;
+        live->reason = paused      ? "已暂停派发"
+                       : next == n ? "所有分块已派发"
+                       : count < target && !permits().available()
+                           ? "等待全局空闲进程名额"
+                           : ramp.reason;
       }
       while (next < n && int(active.size()) < target &&
              permits().tryAcquire()) {

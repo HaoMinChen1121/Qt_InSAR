@@ -103,7 +103,7 @@ inline QJsonObject unwrap(QString phase, QString coherence, QString outDir,
                           QString sourceQsar, QString pol, double threshold,
                           double looks, std::atomic_bool &cancel,
                           std::function<void(int)> progress = {},
-                          int tile = 2048, int halo = 128, int workers = 4) {
+                          int tile = 2048, int halo = 128, int workers = 16) {
   using detail::ensure;
   GDALAllRegister();
   auto p = detail::openRadar(phase), c = detail::openRadar(coherence);

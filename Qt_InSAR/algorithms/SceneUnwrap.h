@@ -295,6 +295,7 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
   };
   std::vector<Block> blocks(n);
   struct Info {
+    qint64 peakBytes = 0;
     QJsonObject scope;
     bool reused = false;
     int retries = 0;
@@ -337,6 +338,16 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
         auto local = o;
         local.output = tmp.path();
         local.tileOnly = true;
+        qint64 last = 0;
+        local.processMemory = [&](qint64 bytes, qint64 high) {
+          stats.observe(last, bytes, high);
+          info[i].peakBytes = std::max(info[i].peakBytes, high);
+        };
+        struct Reset {
+          sceneJobs::Stats &s;
+          qint64 &v;
+          ~Reset() { s.observe(v, 0, 0); }
+        } reset{stats, last};
         QElapsedTimer solver;
         local.progress = [&, attempt](int v) {
           if (v == 20)
@@ -408,6 +419,15 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
   sceneJobs::run(n, o.parallelLimit,
                  std::max((w + nx - 1) / nx, (h + ny - 1) / ny) + 2 * overlap,
                  stats, worker, tick, stop);
+  if (live) {
+    live->target = 0;
+    {
+      QMutexLocker lock(&live->mutex);
+      live->rss = 0;
+      live->reason = "正在合并成果";
+    }
+    live->label("重叠区整周校正与连通域合并");
+  }
   Graph graph;
   std::vector<Edge> edges;
   QJsonArray skipped;
@@ -426,10 +446,6 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
       compare(blocks, i - 1, i, graph, edges);
     if (y)
       compare(blocks, i - nx, i, graph, edges);
-  }
-  if (live) {
-    live->target = 0;
-    live->label("重叠区整周校正与连通域合并");
   }
   tick(81);
   std::stable_sort(
@@ -646,14 +662,19 @@ inline QString unwrap(const experiment::Options &o, QRect roi,
   qa["snaphuRewrapRMSE"] = qa.value("rewrapRmseRad");
   QJsonArray timing;
   for (int i = 0; i < n; i++)
-    timing.append(QJsonObject{{"row", i / nx + 1},
-                              {"column", i % nx + 1},
-                              {"totalMs", double(info[i].totalMs)},
-                              {"solverStageMs", double(info[i].solverMs)},
-                              {"reused", info[i].reused},
-                              {"retries", info[i].retries},
-                              {"empty", blocks[i].base.isEmpty()}});
+    timing.append(
+        QJsonObject{{"row", i / nx + 1},
+                    {"column", i % nx + 1},
+                    {"totalMs", double(info[i].totalMs)},
+                    {"peakWorkingSetBytes", double(info[i].peakBytes)},
+                    {"solverStageMs", double(info[i].solverMs)},
+                    {"reused", info[i].reused},
+                    {"retries", info[i].retries},
+                    {"empty", blocks[i].base.isEmpty()}});
   qa["tileTiming"] = timing;
+  qa["dispatchChanges"] = stats.decisions;
+  qa["workerLimit"] = stats.allowed;
+  qa["peakSolverBytes"] = double(stats.peakBytes);
   qa["peakWorkers"] = stats.peak;
   qa["resumedTiles"] = stats.reused;
   qa["retries"] = stats.retries;

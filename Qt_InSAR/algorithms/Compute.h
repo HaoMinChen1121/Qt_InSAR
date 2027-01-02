@@ -9,6 +9,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <psapi.h>
 #endif
 namespace compute {
 inline QString defaultPath() {
@@ -19,14 +20,15 @@ inline QString defaultPath() {
 #endif
 }
 struct Policy {
-  int cpu = 85, mem = 80, maxJobs = 4, reserve = 2, filter = 0, unwrap = 0,
-      geo = 0;
+  int cpu = 85, mem = 80, maxJobs = 16, initial = 4, threads = 18, reserve = 2,
+      filter = 0, unwrap = 0, geo = 0;
+  double floorGB = 2.5;
   bool multi = true, automatic = true, clean = true, resume = true, gpu = false;
   QString path = defaultPath();
   int budget(int requested = 0) const {
     int n = qMax(1, QThread::idealThreadCount());
-    return multi ? std::max(1, std::min({12, n - reserve, n * cpu / 100,
-                                         requested ? requested : 12}))
+    return multi ? std::max(1, std::min({threads, n - reserve,
+                                         requested ? requested : 18}))
                  : 1;
   }
   void sync(bool save = false) {
@@ -38,6 +40,9 @@ struct Policy {
         v = s.value(key, v).template value<std::decay_t<decltype(v)>>();
     };
 #define FIELD(x) field(#x, x)
+    FIELD(threads);
+    FIELD(initial);
+    FIELD(floorGB);
     FIELD(cpu);
     FIELD(mem);
     FIELD(maxJobs);
@@ -51,6 +56,10 @@ struct Policy {
     FIELD(resume);
     FIELD(path);
     FIELD(gpu);
+    threads = std::clamp(threads, 1, 18);
+    initial = std::clamp(initial, 1, 16);
+    maxJobs = std::clamp(maxJobs, 1, 16);
+    floorGB = std::clamp(floorGB, .5, 128.);
 #undef FIELD
   }
 };
@@ -90,7 +99,94 @@ struct Cpu {
   }
 };
 enum State { Waiting, Running, Done, Failed, Retry, Empty, Reused };
+struct CoreLoad {
+  QVector<QPair<quint64, quint64>> previous;
+  QString sample() {
+    QVector<QPair<quint64, quint64>> now;
+#ifdef Q_OS_WIN
+    struct Times {
+      LARGE_INTEGER idle, kernel, user, dpc, interrupt;
+      ULONG count;
+    };
+    using Query = LONG(WINAPI *)(ULONG, PVOID, ULONG, PULONG);
+    static auto query = reinterpret_cast<Query>(GetProcAddress(
+        GetModuleHandleW(L"ntdll.dll"), "NtQuerySystemInformation"));
+    std::vector<Times> times(256);
+    ULONG bytes = 0;
+    if (query && query(8, times.data(), ULONG(times.size() * sizeof(Times)),
+                       &bytes) >= 0) {
+      for (size_t i = 0; i < bytes / sizeof(Times) && i < times.size(); i++) {
+        auto &v = times[i];
+        now.append(qMakePair(quint64(v.kernel.QuadPart + v.user.QuadPart),
+                             quint64(v.idle.QuadPart)));
+      }
+    }
+#elif defined(Q_OS_LINUX)
+    QFile f("/proc/stat");
+    if (f.open(QIODevice::ReadOnly))
+      for (auto line : f.readAll().split('\n')) {
+        auto a = line.simplified().split(' ');
+        if (!a[0].startsWith("cpu") || a[0].size() == 3)
+          continue;
+        quint64 total = 0;
+        for (int j = 1; j <= 8; j++)
+          total += a.value(j).toULongLong();
+        now.append(qMakePair(total, a.value(4).toULongLong() +
+                                        a.value(5).toULongLong()));
+      }
+#endif
+    QStringList loads;
+    for (int i = 0; i < now.size(); i++) {
+      auto old = previous.value(i);
+      auto dt = now[i].first - old.first, di = now[i].second - old.second;
+      loads << QString("%1·%2").arg(i).arg(
+          old.first && dt && di <= dt
+              ? QString::number(100 - 100 * di / dt) + "%"
+              : "—");
+    }
+    previous = now;
+    return loads.isEmpty() ? QString("不可用") : loads.join("   ");
+  }
+};
+inline QPair<qint64, qint64> resident(qint64 pid) {
+  qint64 currentBytes = 0, peak = 0;
+#ifdef Q_OS_WIN
+  using Counters = PROCESS_MEMORY_COUNTERS;
+  using Read = BOOL(WINAPI *)(HANDLE, Counters *, DWORD);
+  static auto read = reinterpret_cast<Read>(GetProcAddress(
+      GetModuleHandleW(L"kernel32.dll"), "K32GetProcessMemoryInfo"));
+  if (read && pid > 0) {
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ,
+                           FALSE, DWORD(pid));
+    if (h) {
+      Counters c{};
+      c.cb = sizeof(c);
+      if (read(h, &c, sizeof(c))) {
+        currentBytes = c.WorkingSetSize;
+        peak = c.PeakWorkingSetSize;
+      }
+      CloseHandle(h);
+    }
+  }
+#elif defined(Q_OS_LINUX)
+  QFile f(QString("/proc/%1/status").arg(pid));
+  if (f.open(QIODevice::ReadOnly))
+    for (auto l : f.readAll().split('\n')) {
+      auto a = l.simplified().split(' ');
+      if (a[0] == "VmRSS:")
+        currentBytes = a.value(1).toLongLong() * 1024;
+      if (a[0] == "VmHWM:")
+        peak = a.value(1).toLongLong() * 1024;
+    }
+#endif
+  return {currentBytes, std::max(peak, currentBytes)};
+}
 struct Live {
+  QString reason = "正在准备";
+  int allowed = 0;
+  qint64 rss = 0, peak = 0;
+  QVector<qint64> startMs, elapsedMs;
+
   QMutex mutex;
   QString sensor, stage = "正在准备输入";
   int w = 0, h = 0, nx = 0, ny = 0;
@@ -105,6 +201,14 @@ struct Live {
   }
   void set(int i, int state, int step = 0) {
     QMutexLocker l(&mutex);
+    if (startMs.size() != cells.size()) {
+      startMs.fill(-1, cells.size());
+      elapsedMs.fill(-1, cells.size());
+    }
+    if (startMs[i] < 0)
+      startMs[i] = clock.elapsed();
+    if (state != Running && state != Retry)
+      elapsedMs[i] = clock.elapsed() - startMs[i];
     cells[i] = state;
     steps[i] = step;
   }
